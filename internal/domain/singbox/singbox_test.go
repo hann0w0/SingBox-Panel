@@ -385,6 +385,50 @@ func TestTUICOfficialParametersStayAligned(t *testing.T) {
 	}
 }
 
+func TestTUICDefaultsALPNToH3(t *testing.T) {
+	st := InboundSettings{
+		CongestionControl: "bbr",
+		TLS:               TLSSettings{Enabled: true, ServerName: "example.com", CertificatePath: "cert.pem", KeyPath: "key.pem"},
+	}
+	user := ProxyUser{Name: "user", UUID: "bf000d23-0752-40b4-affe-68f7707a9661", Password: "secret"}
+
+	inRaw, err := BuildInbound(InboundInput{Tag: "tuic", Type: "tuic", ListenPort: 443, Settings: st, Users: []ProxyUser{user}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inbound map[string]any
+	_ = json.Unmarshal(inRaw, &inbound)
+	inTLS, _ := inbound["tls"].(map[string]any)
+	inALPN, _ := inTLS["alpn"].([]any)
+	if len(inALPN) != 1 || inALPN[0] != "h3" {
+		t.Fatalf("TUIC inbound default alpn = %v, want [h3]", inALPN)
+	}
+
+	outRaw, err := BuildClientOutbound(ClientNode{
+		Name: "tuic", Server: "1.2.3.4", ServerPort: 443, Type: "tuic", Settings: st, User: user,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outbound map[string]any
+	_ = json.Unmarshal(outRaw, &outbound)
+	outTLS, _ := outbound["tls"].(map[string]any)
+	outALPN, _ := outTLS["alpn"].([]any)
+	if len(outALPN) != 1 || outALPN[0] != "h3" {
+		t.Fatalf("TUIC client default alpn = %v, want [h3]", outALPN)
+	}
+
+	link, err := BuildShareLink(ClientNode{
+		Name: "tuic", Server: "1.2.3.4", ServerPort: 443, Type: "tuic", Settings: st, User: user,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(link, "alpn=h3") {
+		t.Fatalf("TUIC share link missing default alpn=h3: %s", link)
+	}
+}
+
 func TestTrojanFallbackAndALPN(t *testing.T) {
 	st := InboundSettings{
 		TLS:            TLSSettings{Enabled: true, ServerName: "example.com", ALPN: []string{"h2", "http/1.1"}, CertificatePath: "cert.pem", KeyPath: "key.pem"},

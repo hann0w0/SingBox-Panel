@@ -807,6 +807,7 @@ export function inboundSettingsToNativeJson(
     if (settings.tls.server_name) tlsObj.server_name = settings.tls.server_name
     else delete tlsObj.server_name
     if (settings.tls.alpn?.length) tlsObj.alpn = settings.tls.alpn
+    else if (type === 'tuic') tlsObj.alpn = ['h3']
     else delete tlsObj.alpn
     if (settings.tls.certificate_path) tlsObj.certificate_path = settings.tls.certificate_path
     else delete tlsObj.certificate_path

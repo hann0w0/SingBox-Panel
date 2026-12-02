@@ -321,6 +321,8 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 		}
 		if len(st.TLS.ALPN) > 0 {
 			base["alpn"] = st.TLS.ALPN
+		} else {
+			base["alpn"] = []string{"h3"}
 		}
 		if st.TLS.ClientInsecure() {
 			base["skip-cert-verify"] = true

@@ -337,6 +337,9 @@ func BuildInbound(in InboundInput) (json.RawMessage, error) {
 		}
 		m["users"] = users
 		if tls != nil {
+			if len(tls.ALPN) == 0 {
+				tls.ALPN = []string{"h3"}
+			}
 			m["tls"] = tls
 		}
 		cc := in.Settings.CongestionControl

@@ -172,7 +172,7 @@ export function toForm(ib: Inbound | null): FormVals {
     gecko_min_packet_size: s.gecko_min_packet_size ?? undefined,
     gecko_max_packet_size: s.gecko_max_packet_size ?? undefined,
     tls_mode,
-    tls_alpn: tls.alpn?.join(', '),
+    tls_alpn: tls.alpn?.join(', ') || (ib?.type === 'tuic' ? 'h3' : undefined),
     reality_handshake_server: tls.reality?.handshake_server || undefined,
     reality_handshake_port: tls.reality?.handshake_server_port || undefined,
     reality_max_time_difference: tls.reality?.max_time_difference ?? '',
@@ -321,7 +321,7 @@ export function assembleSettings(
     delete s.tls
   } else {
     const mode = v.tls_mode
-    const alpn = parseALPN(v.tls_alpn)
+    const alpn = parseALPN(v.tls_alpn) ?? (type === 'tuic' ? ['h3'] : undefined)
     if (mode === 'none' || !mode) {
       delete s.tls
     } else if (mode === 'reality') {
@@ -894,6 +894,12 @@ export default function InboundForm({
                 const currentTls = form.getFieldValue('tls_mode')
                 if (!currentTls || !allowed.includes(currentTls) || (!inbound && t === 'vless' && currentTls === 'none')) {
                   form.setFieldValue('tls_mode', t === 'vless' && allowed.includes('reality') ? 'reality' : allowed[0])
+                }
+                const currentAlpn = String(form.getFieldValue('tls_alpn') ?? '').trim()
+                if (t === 'tuic' && !currentAlpn) {
+                  form.setFieldValue('tls_alpn', 'h3')
+                } else if (t !== 'tuic' && type === 'tuic' && currentAlpn === 'h3') {
+                  form.setFieldValue('tls_alpn', undefined)
                 }
                 jsonField('listen_port', randomPort())
                 jsonField('flow', 'xtls-rprx-vision')

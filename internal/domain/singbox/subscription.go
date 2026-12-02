@@ -104,6 +104,8 @@ func buildClientTLS(t TLSSettings, server, nodeType string) map[string]any {
 	}
 	if len(t.ALPN) > 0 {
 		tls["alpn"] = t.ALPN
+	} else if nodeType == "tuic" {
+		tls["alpn"] = []string{"h3"}
 	}
 	if t.ClientInsecure() {
 		tls["insecure"] = true
@@ -607,6 +609,8 @@ func BuildShareLink(n ClientNode) (string, error) {
 		q.Set("sni", clientSNI(t, sniHost))
 		if len(t.ALPN) > 0 {
 			q.Set("alpn", strings.Join(t.ALPN, ","))
+		} else {
+			q.Set("alpn", "h3")
 		}
 		if t.ClientInsecure() {
 			q.Set("allow_insecure", "1")

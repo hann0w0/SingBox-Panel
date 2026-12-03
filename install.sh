@@ -53,7 +53,7 @@ BOOTSTRAP_ADMIN_PASSWORD=""
 VERIFY_ATTESTATION="${SINGBOX_PANEL_VERIFY_ATTESTATION:-0}"
 PASSWORD_STDIN=0
 PASSWORD_FILE=""
-CURL_DOWNLOAD_ARGS=(--fail --silent --show-error --location --connect-timeout 10 --max-time 300 --retry 3 --retry-delay 2 --retry-connrefused)
+CURL_DOWNLOAD_ARGS=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 10 --max-time 300 --retry 3 --retry-delay 2 --retry-connrefused)
 
 usage() {
   cat <<'EOF'

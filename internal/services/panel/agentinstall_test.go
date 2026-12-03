@@ -42,9 +42,11 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		"PrivateTmp=true",
 		"UMask=0077",
 		"--connect-timeout 10",
+		"--proto '=https' --proto-redir '=https' --tlsv1.2",
 		"--retry 3",
 		`for elevate in sudo doas; do`,
 		`exec "$elevate" sh -c`,
+		`wget -qO- "$0/api/agent/install.sh"`,
 	} {
 		if !strings.Contains(agentInstallScript, required) {
 			t.Fatalf("install script is missing transactional step %q", required)

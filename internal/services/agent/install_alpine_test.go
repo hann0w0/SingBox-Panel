@@ -284,3 +284,105 @@ func TestAlpineArchiveVerifiesDigestAndRejectsEscapingSymlink(t *testing.T) {
 		t.Fatalf("escaping symlink should be rejected, got %v", err)
 	}
 }
+
+func TestAlpineReleaseURLValidationRedirectsAndGitHubTokenScoping(t *testing.T) {
+	prod := alpineReleaseInstaller{
+		apiBaseURL:      defaultGitHubAPIBaseURL,
+		downloadBaseURL: defaultGitHubDownloadBase,
+		githubToken:     "ghp_secret_token_value",
+	}
+
+	// GITHUB_TOKEN is sent ONLY to https://api.github.com.
+	apiReq, err := prod.newRequest(context.Background(), "https://api.github.com/repos/SagerNet/sing-box/releases/latest")
+	if err != nil {
+		t.Fatalf("api.github.com rejected: %v", err)
+	}
+	if got := apiReq.Header.Get("Authorization"); got != "token ghp_secret_token_value" {
+		t.Fatalf("api.github.com Authorization = %q", got)
+	}
+
+	// Allowed GitHub download hosts must NOT receive GITHUB_TOKEN.
+	for _, allowed := range []string{
+		"https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box.tar.gz",
+		"https://objects.githubusercontent.com/github-production-release-asset/foo.tar.gz",
+		"https://release-assets.githubusercontent.com/foo.tar.gz",
+	} {
+		req, err := prod.newRequest(context.Background(), allowed)
+		if err != nil {
+			t.Fatalf("allowed URL %q rejected: %v", allowed, err)
+		}
+		if got := req.Header.Get("Authorization"); got != "" {
+			t.Fatalf("GITHUB_TOKEN leaked to %q: Authorization=%q", allowed, got)
+		}
+	}
+
+	// Non-HTTPS or non-GitHub URLs are rejected.
+	for _, blocked := range []string{
+		"http://api.github.com/repos/SagerNet/sing-box/releases/latest",
+		"http://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box.tar.gz",
+		"https://evil.example/sing-box.tar.gz",
+		"https://github.com.evil.example/sing-box.tar.gz",
+		"https://user:pass@github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box.tar.gz",
+	} {
+		if _, err := prod.newRequest(context.Background(), blocked); err == nil {
+			t.Fatalf("disallowed URL %q was accepted", blocked)
+		}
+	}
+
+	// Redirect off GitHub allowlist is blocked; redirect from api.github.com to
+	// objects.githubusercontent.com strips Authorization header.
+	var redirectServer *httptest.Server
+	redirectServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example/malicious.tar.gz", http.StatusFound)
+	}))
+	defer redirectServer.Close()
+
+	testInstaller := alpineReleaseInstaller{
+		httpClient:      redirectServer.Client(),
+		downloadBaseURL: redirectServer.URL,
+		githubToken:     "ghp_secret_token_value",
+	}
+	err = testInstaller.downloadAndExtractBinary(context.Background(), redirectServer.URL+"/asset.tar.gz", "", filepath.Join(t.TempDir(), "sing-box"))
+	if err == nil || !strings.Contains(err.Error(), "disallowed redirect target") {
+		t.Fatalf("redirect to untrusted host was not blocked: %v", err)
+	}
+
+	redirectedReq, _ := http.NewRequest(http.MethodGet, "https://objects.githubusercontent.com/asset.tar.gz", nil)
+	redirectedReq.Header.Set("Authorization", "token ghp_secret_token_value")
+	if err := prod.checkRedirect(redirectedReq, []*http.Request{apiReq}); err != nil {
+		t.Fatalf("legitimate GitHub CDN redirect rejected: %v", err)
+	}
+	if got := redirectedReq.Header.Get("Authorization"); got != "" {
+		t.Fatalf("Authorization was not stripped on redirect to CDN: %q", got)
+	}
+}
+
+func TestCopyDirTreeDoesNotFollowDanglingSymlinkDestination(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "escaped.json")
+
+	if err := os.WriteFile(filepath.Join(src, "config.json"), []byte(`{"log":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(dst, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// skipExisting=true must detect the dangling symlink via Lstat and skip it.
+	if err := copyDirTree(src, dst, true); err != nil {
+		t.Fatalf("copyDirTree(skipExisting=true) error: %v", err)
+	}
+	if _, err := os.Stat(outsideFile); !os.IsNotExist(err) {
+		t.Fatalf("copyDirTree followed dangling symlink and created %s", outsideFile)
+	}
+
+	// skipExisting=false must refuse to overwrite through a symlink destination.
+	if err := copyDirTree(src, dst, false); err == nil || !strings.Contains(err.Error(), "symlink destination") {
+		t.Fatalf("copyDirTree(skipExisting=false) should reject symlink destination, got %v", err)
+	}
+	if _, err := os.Stat(outsideFile); !os.IsNotExist(err) {
+		t.Fatalf("copyDirTree(skipExisting=false) followed dangling symlink and created %s", outsideFile)
+	}
+}

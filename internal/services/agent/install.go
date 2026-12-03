@@ -180,6 +180,7 @@ func (i singboxInstaller) installScript(ctx context.Context, channel, version st
 	output, err := i.run(ctx, "curl", "-fsSL", "--output", path,
 		"--proto", "=https",
 		"--proto-redir", "=https",
+		"--tlsv1.2",
 		"--max-redirs", "5",
 		"--max-filesize", fmt.Sprintf("%d", maxSingboxInstallScriptBytes),
 		"--connect-timeout", "15",
@@ -240,15 +241,31 @@ func pkgName(channel string) string {
 	return "sing-box"
 }
 
-func (i singboxInstaller) installAPT(ctx context.Context, channel string) (string, error) {
-	script := `set -e
+const sagernetAPTGPGFingerprint = "2C317FBD5D886B4E89BAE8DA6D9152172A2B2F0C"
+
+func installAPTScript(channel string) string {
+	return `set -e
 mkdir -p /etc/apt/keyrings
-curl -fsSL https://sing-box.app/gpg.key -o /etc/apt/keyrings/sagernet.asc
-chmod a+r /etc/apt/keyrings/sagernet.asc
+key_tmp="$(mktemp /etc/apt/keyrings/.sagernet.asc.XXXXXX)"
+trap 'rm -f "$key_tmp"' EXIT
+curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 --connect-timeout 15 --max-time 60 https://sing-box.app/gpg.key -o "$key_tmp"
+if command -v gpg >/dev/null 2>&1; then
+  fpr="$( (gpg --show-keys --with-colons "$key_tmp" 2>/dev/null || gpg --import --import-options show-only --with-colons "$key_tmp" 2>/dev/null) | awk -F: '$1 == "fpr" { print toupper($10); exit }' )"
+  if [ "$fpr" != "` + sagernetAPTGPGFingerprint + `" ]; then
+    echo "SagerNet GPG key fingerprint mismatch: got ${fpr:-empty}" >&2
+    exit 1
+  fi
+fi
+chmod a+r "$key_tmp"
+mv -f "$key_tmp" /etc/apt/keyrings/sagernet.asc
+trap - EXIT
 printf '%s\n' 'Types: deb' 'URIs: https://deb.sagernet.org/' 'Suites: *' 'Components: *' 'Enabled: yes' 'Signed-By: /etc/apt/keyrings/sagernet.asc' > /etc/apt/sources.list.d/sagernet.sources
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y ` + pkgName(channel)
-	return i.run(ctx, "sh", "-c", script)
+}
+
+func (i singboxInstaller) installAPT(ctx context.Context, channel string) (string, error) {
+	return i.run(ctx, "sh", "-c", installAPTScript(channel))
 }
 
 func (i singboxInstaller) installDNF(ctx context.Context, channel string) (string, error) {

@@ -86,7 +86,59 @@ func defaultAlpineHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSHandshakeTimeout = 15 * time.Second
 	transport.ResponseHeaderTimeout = 30 * time.Second
-	return &http.Client{Transport: transport}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if _, err := validateAlpineReleaseURL(req.URL.String()); err != nil {
+				return fmt.Errorf("disallowed redirect target: %w", err)
+			}
+			if !isGitHubAPIURL(req.URL) {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+	}
+}
+
+func isAllowedAlpineReleaseHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	switch h {
+	case "api.github.com", "github.com",
+		"objects.githubusercontent.com",
+		"release-assets.githubusercontent.com",
+		"github-releases.githubusercontent.com":
+		return true
+	}
+	return strings.HasSuffix(h, ".githubusercontent.com") && len(h) > len(".githubusercontent.com")
+}
+
+func isGitHubAPIURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "https") &&
+		strings.EqualFold(u.Hostname(), "api.github.com") &&
+		(u.Port() == "" || u.Port() == "443")
+}
+
+func validateAlpineReleaseURL(rawURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("invalid release URL %q: %w", rawURL, err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return nil, fmt.Errorf("refusing non-HTTPS release URL %q", rawURL)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("refusing release URL with credentials %q", rawURL)
+	}
+	if !isAllowedAlpineReleaseHost(u.Hostname()) {
+		return nil, fmt.Errorf("refusing release URL host %q outside GitHub allowlist", u.Hostname())
+	}
+	return u, nil
 }
 
 func installAlpineRelease(ctx context.Context, channel, version string) (string, error) {
@@ -118,10 +170,63 @@ func alpineReleaseArch(goarch string) (string, error) {
 }
 
 func (a alpineReleaseInstaller) client() *http.Client {
-	if a.httpClient != nil {
-		return a.httpClient
+	base := a.httpClient
+	if base == nil {
+		base = defaultAlpineHTTPClient()
 	}
-	return defaultAlpineHTTPClient()
+	copied := *base
+	copied.CheckRedirect = a.checkRedirect
+	return &copied
+}
+
+func (a alpineReleaseInstaller) matchesCustomBase(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	for _, pair := range [][2]string{
+		{a.apiBaseURL, defaultGitHubAPIBaseURL},
+		{a.downloadBaseURL, defaultGitHubDownloadBase},
+	} {
+		configured := strings.TrimRight(strings.TrimSpace(pair[0]), "/")
+		if configured == "" || strings.EqualFold(configured, pair[1]) {
+			continue
+		}
+		baseURL, err := url.Parse(configured)
+		if err != nil || baseURL.Scheme == "" || baseURL.Host == "" {
+			continue
+		}
+		if strings.EqualFold(u.Scheme, baseURL.Scheme) && strings.EqualFold(u.Host, baseURL.Host) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a alpineReleaseInstaller) validateRequestURL(rawURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("invalid release URL %q: %w", rawURL, err)
+	}
+	if u.User != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("invalid release URL %q", rawURL)
+	}
+	if a.matchesCustomBase(u) {
+		return u, nil
+	}
+	return validateAlpineReleaseURL(rawURL)
+}
+
+func (a alpineReleaseInstaller) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if _, err := a.validateRequestURL(req.URL.String()); err != nil {
+		return fmt.Errorf("disallowed redirect target: %w", err)
+	}
+	if !isGitHubAPIURL(req.URL) {
+		req.Header.Del("Authorization")
+	}
+	return nil
 }
 
 func (a alpineReleaseInstaller) install(ctx context.Context, channel, version string) (string, error) {
@@ -240,13 +345,17 @@ func (a alpineReleaseInstaller) install(ctx context.Context, channel, version st
 	return strings.Join(logLines, "\n"), nil
 }
 
-func (a alpineReleaseInstaller) newRequest(ctx context.Context, url string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (a alpineReleaseInstaller) newRequest(ctx context.Context, rawURL string) (*http.Request, error) {
+	u, err := a.validateRequestURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "singbox-panel-agent")
-	if a.githubToken != "" {
+	if a.githubToken != "" && isGitHubAPIURL(req.URL) {
 		req.Header.Set("Authorization", "token "+a.githubToken)
 	}
 	return req, nil
@@ -667,6 +776,9 @@ func copyDirTree(srcDir, dstDir string, skipExisting bool) error {
 			return err
 		}
 		if d.IsDir() {
+			if dstInfo, lstatErr := os.Lstat(dst); lstatErr == nil && dstInfo.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing symlink directory destination %q", rel)
+			}
 			return os.MkdirAll(dst, info.Mode().Perm())
 		}
 		fileCount++
@@ -700,10 +812,15 @@ func copyDirTree(srcDir, dstDir string, skipExisting bool) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		if skipExisting {
-			if _, statErr := os.Stat(dst); statErr == nil {
+		if dstInfo, lstatErr := os.Lstat(dst); lstatErr == nil {
+			if skipExisting {
 				return nil
 			}
+			if dstInfo.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to overwrite symlink destination %q", rel)
+			}
+		} else if !errors.Is(lstatErr, os.ErrNotExist) {
+			return lstatErr
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err

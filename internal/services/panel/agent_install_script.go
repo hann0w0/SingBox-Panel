@@ -25,7 +25,7 @@ if [ "$(id -u)" != "0" ]; then
   esac
   for elevate in sudo doas; do
     command -v "$elevate" >/dev/null 2>&1 || continue
-    exec "$elevate" sh -c 'if command -v curl >/dev/null 2>&1; then curl -fsSL "$0/api/agent/install.sh"; else wget -qO- "$0/api/agent/install.sh"; fi | sh -s -- "$@"' "$panel_url" "$@"
+    exec "$elevate" sh -c 'if command -v curl >/dev/null 2>&1; then curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 "$0/api/agent/install.sh"; else wget -qO- "$0/api/agent/install.sh"; fi | sh -s -- "$@"' "$panel_url" "$@"
   done
   echo "run this command as root or install sudo/doas" >&2
   exit 1
@@ -45,7 +45,9 @@ TRANSACTION_STARTED=0; COMMITTED=0
 HAD_BIN=0; HAD_CONFIG=0; HAD_UNIT=0; WAS_ACTIVE=0; WAS_ENABLED=0
 
 curl_agent() {
-  curl --fail --silent --show-error --location --connect-timeout 10 --max-time 300 \
+  curl --fail --silent --show-error --location \
+    --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --connect-timeout 10 --max-time 300 \
     --retry 3 --retry-delay 2 --retry-connrefused "$@"
 }
 

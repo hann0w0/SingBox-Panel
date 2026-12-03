@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -257,7 +258,7 @@ func TestInstallScriptHardensCurlFlagsAndValidatesPayload(t *testing.T) {
 		t.Fatalf("expected invalid script error, got %v", err)
 	}
 	joined := strings.Join(curlArgs, " ")
-	for _, want := range []string{"--proto =https", "--proto-redir =https", "--max-redirs 5", "--max-filesize"} {
+	for _, want := range []string{"--proto =https", "--proto-redir =https", "--tlsv1.2", "--max-redirs 5", "--max-filesize"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("curl args missing %q: %s", want, joined)
 		}
@@ -277,5 +278,25 @@ func TestInstallScriptHardensCurlFlagsAndValidatesPayload(t *testing.T) {
 	_, err = installer2.install(context.Background(), protocol.ChannelStable, "", protocol.MethodScript)
 	if err == nil || !strings.Contains(err.Error(), "SHA256 mismatch") {
 		t.Fatalf("expected SHA256 mismatch error, got %v", err)
+	}
+}
+
+func TestInstallAPTScriptHardensCurlAndPinsGPGFingerprint(t *testing.T) {
+	script := installAPTScript(protocol.ChannelStable)
+	for _, required := range []string{
+		"--proto '=https' --proto-redir '=https' --tlsv1.2",
+		"https://sing-box.app/gpg.key",
+		sagernetAPTGPGFingerprint,
+		"mv -f \"$key_tmp\" /etc/apt/keyrings/sagernet.asc",
+		"apt-get install -y sing-box",
+	} {
+		if !strings.Contains(script, required) {
+			t.Fatalf("APT install script missing %q:\n%s", required, script)
+		}
+	}
+	cmd := exec.Command("sh", "-n")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("APT install script syntax error: %v\n%s", err, out)
 	}
 }

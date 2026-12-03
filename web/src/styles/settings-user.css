@@ -35,6 +35,7 @@
 .settings-auth { background: var(--console-surface); }
 .settings-auth-code { font-size: 15px; font-weight: 600; letter-spacing: 1.5px; color: var(--console-ink); }
 .settings-alert { margin-top: 12px; }
+.settings-cloud-section { margin-top: 16px; }
 .settings-cloud { margin-top: 32px; }
 .settings-count { margin-left: 8px; color: var(--console-faint); font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; }
 .settings-files { max-height: 420px; overflow-y: auto; }

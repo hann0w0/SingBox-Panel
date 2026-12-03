@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DialogHost } from '../../../components/kit'
+import { DialogHost, message } from '../../../components/kit'
 import Settings, { compareVersions } from './Settings'
 import {
+  downloadBackup,
   getMaintenanceInfo,
   getOneDriveStatus,
   listPanelReleases,
@@ -49,6 +50,7 @@ beforeEach(() => {
     files: [],
   } as never)
   vi.mocked(listPanelReleases).mockResolvedValue([])
+  vi.mocked(downloadBackup).mockResolvedValue(undefined as never)
   vi.mocked(restoreBackup).mockResolvedValue({ ok: true, message: 'ok', restarting: false } as never)
 })
 
@@ -87,16 +89,38 @@ describe('Settings', () => {
     await waitFor(() => expect(restoreBackup).toHaveBeenCalledWith(file))
   })
 
-  it('shows error state with retry button when version info fails to load', async () => {
+  it('shows error state with retry button without duplicate toast when version info fails to load', async () => {
+    const errorToast = vi.spyOn(message, 'error')
     vi.mocked(getMaintenanceInfo).mockRejectedValueOnce(new Error('network down'))
 
     render(<Settings />)
 
     expect(await screen.findByText('加载失败')).toBeTruthy()
     expect(screen.getByText('network down')).toBeTruthy()
+    expect(errorToast).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect((await screen.findAllByText('v1.0.17')).length).toBeGreaterThan(0)
+    errorToast.mockRestore()
+  })
+
+  it('keeps local backup available while OneDrive status fails and retries without duplicate toast', async () => {
+    const errorToast = vi.spyOn(message, 'error')
+    vi.mocked(getOneDriveStatus).mockRejectedValueOnce(new Error('onedrive timeout'))
+
+    render(<Settings />)
+    fireEvent.click(screen.getByRole('tab', { name: '备份' }))
+
+    expect(await screen.findByText('本地备份')).toBeTruthy()
+    expect(await screen.findByText('onedrive timeout')).toBeTruthy()
+    expect(errorToast).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '下载' }))
+    await waitFor(() => expect(downloadBackup).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('OneDrive')).toBeTruthy()
+    errorToast.mockRestore()
   })
 
   it('orders pre-release versions before final releases without breaking edge tags', () => {

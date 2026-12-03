@@ -188,4 +188,22 @@ describe('server remarks', () => {
       expect(row?.textContent).toContain('1.00 KB/s')
     })
   })
+
+  it('renders filtered empty state when no servers match online or offline filter', async () => {
+    render(<MemoryRouter><Servers /></MemoryRouter>)
+    await screen.findByText('Frankfurt')
+
+    fireEvent.click(screen.getByRole('tab', { name: /^在线/ }))
+    expect(await screen.findByText('暂无在线服务器')).toBeTruthy()
+    expect(screen.queryByRole('list')).toBeNull()
+
+    vi.mocked(getServersMeta).mockResolvedValueOnce(metadata([{ ...server, online: true, load1: 0.25 }]))
+    cleanup()
+    render(<MemoryRouter><Servers /></MemoryRouter>)
+    await screen.findByText('Frankfurt')
+
+    fireEvent.click(screen.getByRole('tab', { name: /^离线/ }))
+    expect(await screen.findByText('暂无离线服务器')).toBeTruthy()
+    expect(screen.queryByRole('list')).toBeNull()
+  })
 })

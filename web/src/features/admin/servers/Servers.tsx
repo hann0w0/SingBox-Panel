@@ -473,6 +473,13 @@ export default function Servers() {
   const totalDown = online.reduce((sum, s) => sum + (s.traffic_available ? s.traffic_download_rate ?? 0 : 0), 0)
   const totalUp = online.reduce((sum, s) => sum + (s.traffic_available ? s.traffic_upload_rate ?? 0 : 0), 0)
   const shown = servers.filter((s) => filter === 'all' || (filter === 'online') === s.online)
+  const emptyDescription = servers.length === 0
+    ? '暂无服务器'
+    : filter === 'online'
+      ? '暂无在线服务器'
+      : filter === 'offline'
+        ? '暂无离线服务器'
+        : '暂无服务器'
   const open_ = (s: Server) => openServer(s)
   // Reordering a filtered view would move servers relative to hidden rows.
   const canSort = filter === 'all'
@@ -507,7 +514,7 @@ export default function Servers() {
           <Button type="primary" icon={<Plus />} onClick={openCreate}>新增服务器</Button>
         </>}
       />
-      <RequestState loading={loading} error={loadError} hasData={servers.length > 0} empty={!loading && !loadError && servers.length === 0} emptyDescription="暂无服务器" onRetry={() => load()}>
+      <RequestState loading={loading} error={loadError} hasData={servers.length > 0} empty={shown.length === 0} emptyDescription={emptyDescription} onRetry={() => load()}>
       <div className="srv-list" role="list">
         {shown.map((s) => {
           const memPct = s.mem_total ? Math.round((s.mem_used / s.mem_total) * 100) : null

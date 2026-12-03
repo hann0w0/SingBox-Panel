@@ -992,3 +992,53 @@ func TestRewriteJWTSecretHandlesSpacingAndMultilineScalars(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverPendingRestoreSkipsNonSQLiteDrivers(t *testing.T) {
+	dir := t.TempDir()
+	// Even if a DSN contains a path that would trigger a filesystem error (NUL byte)
+	// or coincides with a corrupted marker file on disk, non-SQLite drivers must
+	// short-circuit without touching the filesystem or leaking the DSN in errors.
+	markerBase := filepath.Join(dir, "colliding-dsn")
+	if err := os.WriteFile(markerBase+restoreMarkerSuffix, []byte("not-valid-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name   string
+		driver string
+		dsn    string
+	}{
+		{name: "mysql-dsn", driver: "mysql", dsn: "user:super-secret-pass@tcp(127.0.0.1:3306)/panel?parseTime=true"},
+		{name: "postgres-dsn", driver: "postgres", dsn: "postgres://user:super-secret-pass@db.internal:5432/panel?sslmode=require"},
+		{name: "mysql-mixed-case-with-nul", driver: "MySQL", dsn: "user:secret\x00@tcp(127.0.0.1:3306)/panel"},
+		{name: "postgres-colliding-marker", driver: "POSTGRES", dsn: markerBase},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.PanelConfig{
+				Database: config.DatabaseConfig{
+					Driver: tc.driver,
+					DSN:    tc.dsn,
+				},
+			}
+			if err := RecoverPendingRestore(cfg, ""); err != nil {
+				t.Fatalf("RecoverPendingRestore(%q) returned unexpected error: %v", tc.driver, err)
+			}
+		})
+	}
+
+	// Empty driver defaults to SQLite and must still inspect the marker.
+	for _, driver := range []string{"", "sqlite", "SQLITE"} {
+		t.Run("sqlite-driver-"+driver, func(t *testing.T) {
+			cfg := config.PanelConfig{
+				Database: config.DatabaseConfig{
+					Driver: driver,
+					DSN:    markerBase,
+				},
+			}
+			if err := RecoverPendingRestore(cfg, ""); err == nil {
+				t.Fatalf("RecoverPendingRestore(%q) skipped corrupted sqlite marker", driver)
+			}
+		})
+	}
+}

@@ -1127,6 +1127,9 @@ func syncParentDirectory(path string) error {
 // after the restored database was renamed but before jwt_secret was persisted,
 // finish the secret write. Unknown file states are rejected instead of guessed.
 func RecoverPendingRestore(cfg config.PanelConfig, cfgPath string) error {
+	if driver := strings.TrimSpace(cfg.Database.Driver); driver != "" && !strings.EqualFold(driver, "sqlite") {
+		return nil
+	}
 	dbPath := sqliteFilePath(cfg.Database.DSN)
 	if dbPath == "" {
 		return nil

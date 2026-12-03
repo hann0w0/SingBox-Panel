@@ -345,14 +345,9 @@ export default function Servers() {
       okType: 'danger',
       content: `确认从面板移除「${s.name}」？服务器上的程序和配置不受影响。`,
       onOk: async () => {
-        try {
-          await deleteServer(s.id)
-          message.success('面板节点已删除')
-          load()
-        } catch (e) {
-          message.error(errMsg(e))
-          throw e
-        }
+        await deleteServer(s.id)
+        message.success('面板节点已删除')
+        load()
       },
     })
   }

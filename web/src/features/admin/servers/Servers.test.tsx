@@ -1,16 +1,18 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { createServer, getOverview, getServersMeta, updateServer } from '../../../lib/api'
+import { createServer, deleteServer, getOverview, getServersMeta, updateServer } from '../../../lib/api'
 import { copyToClipboard } from '../../../lib/util'
 import type { Server } from '../../../lib/types'
+import { DialogHost, Modal } from '../../../components/kit/dialogs'
+import { message } from '../../../components/kit/feedback'
 import Servers from './Servers'
 import { ServerOverviewCard } from './ServerOverviewCard'
 
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', () => ({
-  createServer: vi.fn(), updateServer: vi.fn(), getServersMeta: vi.fn(), getOverview: vi.fn(),
+  createServer: vi.fn(), deleteServer: vi.fn(), updateServer: vi.fn(), getServersMeta: vi.fn(), getOverview: vi.fn(),
   errMsg: (error: Error) => error.message, isCanceledRequest: () => false,
 }))
 vi.mock('../../../lib/util', async (original) => ({
@@ -48,7 +50,7 @@ beforeEach(() => {
   vi.mocked(updateServer).mockResolvedValue({ ok: true })
   vi.mocked(createServer).mockResolvedValue({ server, install_command: 'install-agent', public_url: '' })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); Modal.destroyAll(); vi.unstubAllGlobals() })
 
 describe('server remarks', () => {
   it('keeps addresses out of the row and shows them in the network popover', async () => {
@@ -205,5 +207,20 @@ describe('server remarks', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^离线/ }))
     expect(await screen.findByText('暂无离线服务器')).toBeTruthy()
     expect(screen.queryByRole('list')).toBeNull()
+  })
+
+  it('shows server deletion failure inline in the confirm dialog without a duplicate toast', async () => {
+    const errorToast = vi.spyOn(message, 'error')
+    vi.mocked(deleteServer).mockRejectedValueOnce(new Error('删除失败：节点繁忙'))
+    render(<MemoryRouter><Servers /><DialogHost /></MemoryRouter>)
+    await screen.findByText('Frankfurt')
+
+    fireEvent.click(screen.getByRole('button', { name: '删除 Frankfurt' }))
+    const dialog = screen.getByRole('alertdialog', { name: '删除服务器' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('删除失败：节点繁忙')
+    expect(errorToast).not.toHaveBeenCalled()
   })
 })

@@ -172,6 +172,7 @@ describe('user subscription dashboard', () => {
   })
 
   it('keeps the original links and nodes when the reset request fails', async () => {
+    const errorToast = vi.spyOn(message, 'error')
     vi.mocked(resetSub).mockRejectedValueOnce(new Error('重置失败'))
     mount()
     await screen.findByText('Tokyo')
@@ -179,6 +180,7 @@ describe('user subscription dashboard', () => {
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '重置' }))
     await screen.findByRole('alert')
     expect(screen.getByRole('alertdialog').textContent).toContain('重置失败')
+    expect(errorToast).not.toHaveBeenCalled()
     expect(getUserNodes).toHaveBeenCalledTimes(1)
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '取消' }))
     expect(screen.getByText('Tokyo')).toBeTruthy()

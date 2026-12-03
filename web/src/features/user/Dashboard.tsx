@@ -147,19 +147,14 @@ export default function Dashboard() {
     content: '旧链接将立即失效，并更换你在多用户节点上的连接凭证。旧节点配置在同步后失效；离线节点将在重连后同步，请更新客户端订阅。',
     okText: '重置', okButtonProps: { danger: true }, cancelText: '取消',
     onOk: async () => {
-      try {
-        const result = await resetSub()
-        if (!mounted.current) return
-        setSubUrl(result.subscription_url)
-        setResetSync(result.sync)
-        setSelectedNode(null)
-        nodeRequest.setData([])
-        load()
-        message.success('订阅链接已重置，请更新客户端订阅')
-      } catch (error) {
-        message.error(errMsg(error))
-        throw error
-      }
+      const result = await resetSub()
+      if (!mounted.current) return
+      setSubUrl(result.subscription_url)
+      setResetSync(result.sync)
+      setSelectedNode(null)
+      nodeRequest.setData([])
+      load()
+      message.success('订阅链接已重置，请更新客户端订阅')
     },
   })
 

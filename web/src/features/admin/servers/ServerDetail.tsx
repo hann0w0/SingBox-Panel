@@ -594,7 +594,6 @@ export default function ServerDetail() {
           scheduleLoad(6000)
         } catch (e) {
           if (currentSIDRef.current !== targetSID) return
-          message.error(errMsg(e))
           throw e
         }
       },
@@ -622,7 +621,6 @@ export default function ServerDetail() {
           message.success('Sing-box 已卸载，配置和面板数据已保留')
         } catch (e) {
           if (currentSIDRef.current !== targetSID) return
-          message.error(errMsg(e))
           throw e
         } finally {
           if (currentSIDRef.current === targetSID) setBusy('')

@@ -2,16 +2,18 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, testOutbound, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
 import { TooltipProvider } from '../../../components/ui/tooltip'
+import { DialogHost, Modal } from '../../../components/kit/dialogs'
+import { message } from '../../../components/kit/feedback'
 
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), testOutbound: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -20,7 +22,14 @@ vi.mock('./RoutingForms', () => ({
 }))
 vi.mock('./ServerDialogs', () => ({ ConfigEditorModal: () => null, ImportPreviewModal: () => null, InstallSingboxModal: () => null }))
 vi.mock('./NodeFormatsModal', () => ({ NodeFormatsExportModal: () => null }))
-vi.mock('./ServerOverviewCard', () => ({ ServerOverviewCard: () => null }))
+vi.mock('./ServerOverviewCard', () => ({
+  ServerOverviewCard: ({ onUninstallAgent, onUninstallSingbox }: { onUninstallAgent?: () => void; onUninstallSingbox?: () => void }) => (
+    <div>
+      <button type="button" onClick={onUninstallAgent}>触发卸载 Agent</button>
+      <button type="button" onClick={onUninstallSingbox}>触发卸载 sing-box</button>
+    </div>
+  ),
+}))
 vi.mock('./ServerTraffic', () => ({ default: () => null }))
 vi.mock('../logs/Logs', () => ({ default: () => null }))
 
@@ -34,7 +43,7 @@ function SwitchServer() {
   const navigate = useNavigate()
   return <button onClick={() => navigate('/admin/servers/2/rules')}>切换服务器</button>
 }
-const mount = (path = '/admin/servers/1/rules') => render(<MemoryRouter initialEntries={[path]}><TooltipProvider><SwitchServer /><Routes><Route path="/admin/servers/:id/:section?" element={<ServerDetail />} /></Routes></TooltipProvider></MemoryRouter>)
+const mount = (path = '/admin/servers/1/rules') => render(<MemoryRouter initialEntries={[path]}><TooltipProvider><SwitchServer /><Routes><Route path="/admin/servers/:id/:section?" element={<ServerDetail />} /></Routes><DialogHost /></TooltipProvider></MemoryRouter>)
 const alice: ServerAuthUser = { id: 1, name: 'alice', auth_user: 'auth-alice' }
 const bob: ServerAuthUser = { id: 2, name: 'bob', auth_user: 'auth-bob' }
 
@@ -50,7 +59,7 @@ beforeEach(() => {
   vi.mocked(listRules).mockResolvedValue([])
   vi.mocked(listServerAuthUsers).mockResolvedValue([bob])
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); Modal.destroyAll(); vi.unstubAllGlobals() })
 
 it('stages inbound toggles and shows the saved state after reloading', async () => {
   const inbound: Inbound = {
@@ -251,4 +260,25 @@ it('opens an accessible detail popover for outbound connectivity errors and inco
   const noteTrigger = await screen.findByRole('button', { name: '仅解析，查看详情' })
   fireEvent.click(noteTrigger)
   expect(await screen.findByText('UDP only: resolved DNS without handshake')).toBeTruthy()
+})
+
+it('shows uninstall agent and sing-box failures inline in the confirm dialog without duplicate toasts', async () => {
+  const errorToast = vi.spyOn(message, 'error')
+  vi.mocked(uninstallAgent).mockRejectedValueOnce(new Error('Agent 卸载失败'))
+  vi.mocked(uninstallSingbox).mockRejectedValueOnce(new Error('sing-box 卸载失败'))
+  mount('/admin/servers/1')
+  await screen.findByRole('button', { name: '触发卸载 Agent' })
+
+  fireEvent.click(screen.getByRole('button', { name: '触发卸载 Agent' }))
+  const agentDialog = screen.getByRole('alertdialog')
+  fireEvent.click(within(agentDialog).getByRole('button', { name: /确认卸载 Agent/ }))
+  expect((await within(agentDialog).findByRole('alert')).textContent).toContain('Agent 卸载失败')
+  expect(errorToast).not.toHaveBeenCalled()
+  fireEvent.click(within(agentDialog).getByRole('button', { name: '取消' }))
+
+  fireEvent.click(screen.getByRole('button', { name: '触发卸载 sing-box' }))
+  const sbDialog = screen.getByRole('alertdialog')
+  fireEvent.click(within(sbDialog).getByRole('button', { name: /确认卸载/ }))
+  expect((await within(sbDialog).findByRole('alert')).textContent).toContain('sing-box 卸载失败')
+  expect(errorToast).not.toHaveBeenCalled()
 })

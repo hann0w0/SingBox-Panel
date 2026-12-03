@@ -17,11 +17,20 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 	serverHost := strings.Trim(strings.TrimSpace(n.server), "[]")
 	sni := sniOf(st, strings.Trim(strings.TrimSpace(n.sniHost()), "[]"))
 	net := "tcp"
-	switch st.Transport.Type {
+	supportedTransport := true
+	switch strings.ToLower(strings.TrimSpace(st.Transport.Type)) {
+	case "", "tcp":
+		net = "tcp"
 	case "ws":
 		net = "ws"
-	case "httpupgrade":
+	case "httpupgrade", "http-upgrade":
 		net = "http-upgrade"
+	case "grpc":
+		net = "grpc"
+	case "http":
+		net = "http"
+	default:
+		supportedTransport = false
 	}
 	trOpts := func() map[string]any {
 		o := map[string]any{}
@@ -48,6 +57,78 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 		}
 		return o
 	}
+	grpcOpts := func() map[string]any {
+		o := map[string]any{}
+		if st.Transport.ServiceName != "" {
+			o["grpc-service-name"] = st.Transport.ServiceName
+		}
+		return o
+	}
+	httpOpts := func() map[string]any {
+		o := map[string]any{}
+		if st.Transport.Method != "" {
+			o["method"] = st.Transport.Method
+		}
+		if st.Transport.Path != "" {
+			o["path"] = []string{st.Transport.Path}
+		}
+		headerValues := st.Transport.HeaderValuesMap()
+		headers := map[string][]string{}
+		var hostValues []string
+		if hosts := headerValues["Host"]; len(hosts) > 0 {
+			hostValues = append([]string(nil), hosts...)
+		}
+		for key, values := range headerValues {
+			if len(values) == 0 {
+				continue
+			}
+			if strings.EqualFold(key, "host") {
+				if len(hostValues) == 0 {
+					hostValues = append([]string(nil), values...)
+				}
+				continue
+			}
+			headers[key] = append([]string(nil), values...)
+		}
+		if len(hostValues) == 0 {
+			for _, h := range st.Transport.HostList {
+				if h != "" {
+					hostValues = append(hostValues, h)
+				}
+			}
+		}
+		if len(hostValues) > 0 {
+			headers["Host"] = hostValues
+		}
+		if len(headers) > 0 {
+			o["headers"] = headers
+		}
+		return o
+	}
+	applyTransportOpts := func(dst map[string]any, setNetwork bool) {
+		switch net {
+		case "ws":
+			if setNetwork {
+				dst["network"] = "ws"
+			}
+			dst["ws-opts"] = trOpts()
+		case "http-upgrade":
+			if setNetwork {
+				dst["network"] = "http-upgrade"
+			}
+			dst["http-upgrade-opts"] = trOpts()
+		case "grpc":
+			if setNetwork {
+				dst["network"] = "grpc"
+			}
+			dst["grpc-opts"] = grpcOpts()
+		case "http":
+			if setNetwork {
+				dst["network"] = "http"
+			}
+			dst["http-opts"] = httpOpts()
+		}
+	}
 	fp := st.TLS.Fingerprint
 	if fp == "" {
 		fp = "chrome"
@@ -56,6 +137,9 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 	base := map[string]any{"name": name, "server": serverHost, "port": n.port}
 	switch n.typ {
 	case "vless":
+		if !supportedTransport {
+			return nil
+		}
 		base["type"] = "vless"
 		base["uuid"] = u.UUID
 		base["network"] = net
@@ -77,12 +161,11 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 				base["skip-cert-verify"] = true
 			}
 		}
-		if net == "ws" {
-			base["ws-opts"] = trOpts()
-		} else if net == "http-upgrade" {
-			base["http-upgrade-opts"] = trOpts()
-		}
+		applyTransportOpts(base, false)
 	case "vmess":
+		if !supportedTransport {
+			return nil
+		}
 		base["type"] = "vmess"
 		base["uuid"] = u.UUID
 		base["alterId"] = st.VMessAlterID
@@ -103,12 +186,11 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 				base["skip-cert-verify"] = true
 			}
 		}
-		if net == "ws" {
-			base["ws-opts"] = trOpts()
-		} else if net == "http-upgrade" {
-			base["http-upgrade-opts"] = trOpts()
-		}
+		applyTransportOpts(base, false)
 	case "trojan":
+		if !supportedTransport {
+			return nil
+		}
 		base["type"] = "trojan"
 		base["password"] = u.Password
 		base["sni"] = sni
@@ -129,13 +211,7 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 			}
 			base["reality-opts"] = realityOpts
 		}
-		if net == "ws" {
-			base["network"] = "ws"
-			base["ws-opts"] = trOpts()
-		} else if net == "http-upgrade" {
-			base["network"] = "http-upgrade"
-			base["http-upgrade-opts"] = trOpts()
-		}
+		applyTransportOpts(base, true)
 	case "shadowsocks":
 		base["type"] = "ss"
 		base["cipher"] = st.Method

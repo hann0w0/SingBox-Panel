@@ -59,18 +59,43 @@ func surgeProxies(nodes []node) (lines, names, skipped []string) {
 	return lines, names, skipped
 }
 
+// validSurgeALPNToken validates one TLS ALPN protocol token before rendering
+// it into a Surge proxy line. Rejecting quotes, commas, equals signs,
+// whitespace, and control characters prevents parameter or line injection
+// while allowing standard identifiers such as h2, http/1.1, and h3.
+func validSurgeALPNToken(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+		switch r {
+		case '"', '\'', ',', '=', ';', '#', '\\':
+			return false
+		}
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // surgeALPN renders the ALPN argument for Surge TLS policies. Returns an
 // empty string when the node has no ALPN configured (Surge then uses its
-// protocol default); multi-value lists are quoted per the Surge manual.
+// protocol default) or contains an invalid token; multi-value lists are quoted
+// per the Surge manual.
 func surgeALPN(alpn []string) string {
 	if len(alpn) == 0 {
 		return ""
 	}
-	v := strings.Join(alpn, ",")
-	if strings.Contains(v, ",") {
-		v = `"` + v + `"`
+	for _, token := range alpn {
+		if !validSurgeALPNToken(token) {
+			return ""
+		}
 	}
-	return ", alpn=" + v
+	return ", alpn=" + surgeValue(strings.Join(alpn, ","))
 }
 
 func surgeProxy(n node, name string) string {
@@ -161,6 +186,11 @@ func surgeHasUnquotableValue(n node) bool {
 		singbox.SSClientPassword(st, u.Password), singbox.SnellClientPSK(st, u.Password),
 	} {
 		if strings.Contains(v, `"`) {
+			return true
+		}
+	}
+	for _, v := range st.TLS.ALPN {
+		if !validSurgeALPNToken(v) {
 			return true
 		}
 	}
@@ -315,10 +345,15 @@ func surgeProxyUnchecked(n node, name string) string {
 		// with the v5 credential pair or the policy cannot authenticate.
 		alpn := firstOf(st.TLS.ALPN)
 		if alpn == "" {
+			if len(st.TLS.ALPN) > 0 {
+				return ""
+			}
 			alpn = "h3"
+		} else if !validSurgeALPNToken(alpn) {
+			return ""
 		}
 		line := fmt.Sprintf("%s = tuic-v5, %s, %d, uuid=%s, password=%s, sni=%s, alpn=%s",
-			name, n.server, n.port, surgeValue(u.UUID), surgeValue(u.Password), surgeValue(sni), alpn)
+			name, n.server, n.port, surgeValue(u.UUID), surgeValue(u.Password), surgeValue(sni), surgeValue(alpn))
 		if st.TLS.ClientInsecure() {
 			line += ", skip-cert-verify=true"
 		}

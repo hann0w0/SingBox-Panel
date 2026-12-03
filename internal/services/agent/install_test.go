@@ -287,6 +287,7 @@ func TestInstallAPTScriptHardensCurlAndPinsGPGFingerprint(t *testing.T) {
 		"--proto '=https' --proto-redir '=https' --tlsv1.2",
 		"https://sing-box.app/gpg.key",
 		sagernetAPTGPGFingerprint,
+		"WARNING: gpg not found; skipping SagerNet GPG key fingerprint verification",
 		"mv -f \"$key_tmp\" /etc/apt/keyrings/sagernet.asc",
 		"apt-get install -y sing-box",
 	} {
@@ -299,4 +300,62 @@ func TestInstallAPTScriptHardensCurlAndPinsGPGFingerprint(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("APT install script syntax error: %v\n%s", err, out)
 	}
+}
+
+func TestVerifySagerNetAPTGPGKeyScriptBehavior(t *testing.T) {
+	awkPath, err := exec.LookPath("awk")
+	if err != nil {
+		t.Fatalf("awk not found: %v", err)
+	}
+	runVerify := func(t *testing.T, gpgScript string) (string, error) {
+		t.Helper()
+		binDir := t.TempDir()
+		if err := os.Symlink(awkPath, filepath.Join(binDir, "awk")); err != nil {
+			t.Fatal(err)
+		}
+		if gpgScript != "" {
+			if err := os.WriteFile(filepath.Join(binDir, "gpg"), []byte(gpgScript), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		keyFile := filepath.Join(t.TempDir(), "sagernet.asc")
+		if err := os.WriteFile(keyFile, []byte("dummy-key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := "set -e\nkey_tmp=\"$1\"\n" + verifySagerNetAPTGPGKeyScript()
+		cmd := exec.Command("/bin/sh", "-c", script, "verify-test", keyFile)
+		cmd.Env = []string{"PATH=" + binDir}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	t.Run("accepts matching fingerprint", func(t *testing.T) {
+		out, err := runVerify(t, "#!/bin/sh\necho 'fpr:::::::::"+strings.ToLower(sagernetAPTGPGFingerprint)+":'\n")
+		if err != nil {
+			t.Fatalf("expected matching fingerprint to succeed, got %v: %s", err, out)
+		}
+		if strings.Contains(out, "WARNING:") {
+			t.Fatalf("unexpected warning when gpg is present: %s", out)
+		}
+	})
+
+	t.Run("rejects mismatched fingerprint", func(t *testing.T) {
+		out, err := runVerify(t, "#!/bin/sh\necho 'fpr:::::::::DEADBEEF:'\n")
+		if err == nil {
+			t.Fatalf("expected mismatched fingerprint to fail, got output=%q", out)
+		}
+		if !strings.Contains(out, "fingerprint mismatch") {
+			t.Fatalf("expected mismatch message, got %q", out)
+		}
+	})
+
+	t.Run("warns explicitly when gpg is unavailable", func(t *testing.T) {
+		out, err := runVerify(t, "")
+		if err != nil {
+			t.Fatalf("expected missing gpg to warn without failing install, got %v: %s", err, out)
+		}
+		if !strings.Contains(out, "WARNING: gpg not found") || !strings.Contains(out, sagernetAPTGPGFingerprint) {
+			t.Fatalf("expected explicit warning with expected fingerprint, got %q", out)
+		}
+	})
 }

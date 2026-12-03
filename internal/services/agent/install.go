@@ -243,19 +243,31 @@ func pkgName(channel string) string {
 
 const sagernetAPTGPGFingerprint = "2C317FBD5D886B4E89BAE8DA6D9152172A2B2F0C"
 
+func verifySagerNetAPTGPGKeyScript() string {
+	return `gpg_bin=""
+if command -v gpg >/dev/null 2>&1; then
+  gpg_bin="gpg"
+elif command -v gpg2 >/dev/null 2>&1; then
+  gpg_bin="gpg2"
+fi
+if [ -n "$gpg_bin" ]; then
+  fpr="$( ("$gpg_bin" --show-keys --with-colons "$key_tmp" 2>/dev/null || "$gpg_bin" --import --import-options show-only --with-colons "$key_tmp" 2>/dev/null) | awk -F: '$1 == "fpr" { print toupper($10); exit }' )"
+  if [ "$fpr" != "` + sagernetAPTGPGFingerprint + `" ]; then
+    echo "SagerNet GPG key fingerprint mismatch: got ${fpr:-empty}" >&2
+    exit 1
+  fi
+else
+  echo "WARNING: gpg not found; skipping SagerNet GPG key fingerprint verification (expected ` + sagernetAPTGPGFingerprint + `)" >&2
+fi`
+}
+
 func installAPTScript(channel string) string {
 	return `set -e
 mkdir -p /etc/apt/keyrings
 key_tmp="$(mktemp /etc/apt/keyrings/.sagernet.asc.XXXXXX)"
 trap 'rm -f "$key_tmp"' EXIT
 curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 --connect-timeout 15 --max-time 60 https://sing-box.app/gpg.key -o "$key_tmp"
-if command -v gpg >/dev/null 2>&1; then
-  fpr="$( (gpg --show-keys --with-colons "$key_tmp" 2>/dev/null || gpg --import --import-options show-only --with-colons "$key_tmp" 2>/dev/null) | awk -F: '$1 == "fpr" { print toupper($10); exit }' )"
-  if [ "$fpr" != "` + sagernetAPTGPGFingerprint + `" ]; then
-    echo "SagerNet GPG key fingerprint mismatch: got ${fpr:-empty}" >&2
-    exit 1
-  fi
-fi
+` + verifySagerNetAPTGPGKeyScript() + `
 chmod a+r "$key_tmp"
 mv -f "$key_tmp" /etc/apt/keyrings/sagernet.asc
 trap - EXIT

@@ -111,4 +111,68 @@ describe('self-password token rotation', () => {
     await changeMyPassword('new-pw', 'newer-pw')
     expect(useAuth.getState().token).toBe('direct-call-token')
   })
+
+  it('prevents concurrent duplicate submissions from form submit and modal confirm button', async () => {
+    let resolvePost!: (value: { data: { ok: boolean; token: string } }) => void
+    mockHttp.post.mockReturnValueOnce(new Promise((resolve) => { resolvePost = resolve }))
+
+    render(
+      <MemoryRouter initialEntries={['/admin/servers']}>
+        <ToastHost />
+        <AppLayout />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    fireEvent.change(screen.getByLabelText(/^当前密码/), { target: { value: 'old' } })
+    fireEvent.change(screen.getByLabelText(/^新密码/), { target: { value: 'a' } })
+    fireEvent.change(screen.getByLabelText(/^确认新密码/), { target: { value: 'a' } })
+
+    const form = screen.getByRole('dialog', { name: '修改密码' }).querySelector('form')!
+    const okButton = screen.getByRole('button', { name: '保存密码' })
+    fireEvent.submit(form)
+    fireEvent.click(okButton)
+
+    await waitFor(() => expect(mockHttp.post).toHaveBeenCalledTimes(1))
+    expect(mockHttp.post).toHaveBeenCalledWith('/api/user/change-password', {
+      old_password: 'old',
+      new_password: 'a',
+    })
+
+    resolvePost({ data: { ok: true, token: 'single-submit-token' } })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '修改密码' })).toBeNull())
+  })
+
+  it('enforces UTF-8 72-byte upper limit without imposing a minimum length', async () => {
+    mockHttp.post.mockResolvedValueOnce({ data: { ok: true, token: 'utf8-ok-token' } })
+
+    render(
+      <MemoryRouter initialEntries={['/admin/servers']}>
+        <ToastHost />
+        <AppLayout />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    fireEvent.change(screen.getByLabelText(/^当前密码/), { target: { value: 'old' } })
+    // 25 CJK characters = 75 UTF-8 bytes (> 72 bytes despite 25 chars)
+    const tooLongUtf8 = '密'.repeat(25)
+    fireEvent.change(screen.getByLabelText(/^新密码/), { target: { value: tooLongUtf8 } })
+    fireEvent.change(screen.getByLabelText(/^确认新密码/), { target: { value: tooLongUtf8 } })
+    fireEvent.click(screen.getByRole('button', { name: '保存密码' }))
+
+    await screen.findByText('新密码长度不能超过 72 字节')
+    expect(mockHttp.post).not.toHaveBeenCalled()
+
+    // 24 CJK characters = 72 UTF-8 bytes (exact boundary allowed)
+    const maxUtf8 = '密'.repeat(24)
+    fireEvent.change(screen.getByLabelText(/^新密码/), { target: { value: maxUtf8 } })
+    fireEvent.change(screen.getByLabelText(/^确认新密码/), { target: { value: maxUtf8 } })
+    fireEvent.click(screen.getByRole('button', { name: '保存密码' }))
+
+    await waitFor(() => expect(mockHttp.post).toHaveBeenCalledWith('/api/user/change-password', {
+      old_password: 'old',
+      new_password: maxUtf8,
+    }))
+  })
 })

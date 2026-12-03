@@ -16,7 +16,10 @@ import (
 
 const maxCommandOutputBytes = 1 << 20
 
-var commandKillGracePeriod = 5 * time.Second
+var (
+	commandKillGracePeriod = 5 * time.Second
+	commandWaitDelay       = 5 * time.Second
+)
 
 type cappedCommandOutput struct {
 	mu        sync.Mutex
@@ -56,12 +59,15 @@ func (b *cappedCommandOutput) String() string {
 // process group has not exited within commandKillGracePeriod, it escalates to
 // SIGKILL on -pgid before cmd.Wait() finishes reaping so descendants that
 // ignore SIGTERM cannot survive or be missed after leader PID reuse.
+// cmd.WaitDelay bounds pipe draining if a detached (setsid) descendant keeps
+// stdout/stderr open after the process group exits.
 func run(ctx context.Context, name string, args ...string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	cmd := exec.Command(name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = commandWaitDelay
 	var buf cappedCommandOutput
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -85,7 +91,13 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 			timer.Stop()
 		case <-timer.C:
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			err = <-waitDone
+			waitTimer := time.NewTimer(commandWaitDelay + time.Second)
+			select {
+			case err = <-waitDone:
+				waitTimer.Stop()
+			case <-waitTimer.C:
+				err = ctx.Err()
+			}
 		}
 		if err == nil {
 			err = ctx.Err()

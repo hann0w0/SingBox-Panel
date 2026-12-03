@@ -1,27 +1,38 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
-const restrictedOutboundLookupTimeout = 8 * time.Second
+const (
+	restrictedOutboundLookupTimeout = 8 * time.Second
+	maxRestrictedJSONDepth          = 128
+)
 
 var restrictedOutboundReservedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("100::/64"),
@@ -60,6 +71,9 @@ func prepareRestrictedOutboundsWithPreference(ctx context.Context, raw []byte, t
 	}
 	if len(raw) > maxConfigSize {
 		return nil, fmt.Errorf("restricted outbound validation: config exceeds %d-byte limit", maxConfigSize)
+	}
+	if err := validateNoDuplicateJSONKeys(raw); err != nil {
+		return nil, fmt.Errorf("restricted outbound validation: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, restrictedOutboundLookupTimeout)
 	defer cancel()
@@ -117,6 +131,11 @@ func pinRestrictedOutbound(ctx context.Context, raw json.RawMessage, tag string,
 	var outbound map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &outbound); err != nil {
 		return nil, fmt.Errorf("restricted outbound %q has invalid settings: %w", tag, err)
+	}
+	for k := range outbound {
+		if strings.EqualFold(k, "detour") {
+			return nil, fmt.Errorf("restricted outbound %q cannot specify detour", tag)
+		}
 	}
 	var typ, server string
 	if err := json.Unmarshal(outbound["type"], &typ); err != nil {
@@ -288,4 +307,109 @@ func publicRestrictedOutboundAddress(address netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+// validateNoDuplicateJSONKeys recursively rejects duplicate and case-folding
+// colliding object keys so Go's case-insensitive struct unmarshaling in
+// sing-box cannot interpret a shadowed key differently from map-based checks.
+func validateNoDuplicateJSONKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := validateJSONValueNoDuplicateKeys(dec, 0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return errors.New("unexpected trailing JSON token")
+		}
+		return err
+	}
+	return nil
+}
+
+func validateJSONValueNoDuplicateKeys(dec *json.Decoder, depth int) error {
+	if depth > maxRestrictedJSONDepth {
+		return errors.New("JSON nesting depth limit exceeded")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]string)
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("expected JSON object key, got %T", keyTok)
+			}
+			folded := canonicalFoldKey(key)
+			if prev, exists := seen[folded]; exists {
+				if prev == key {
+					return fmt.Errorf("duplicate JSON key %q", key)
+				}
+				return fmt.Errorf("case-colliding JSON keys %q and %q", prev, key)
+			}
+			seen[folded] = key
+			if err := validateJSONValueNoDuplicateKeys(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim('}') {
+			return fmt.Errorf("expected '}', got %v", end)
+		}
+	case '[':
+		for dec.More() {
+			if err := validateJSONValueNoDuplicateKeys(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim(']') {
+			return fmt.Errorf("expected ']', got %v", end)
+		}
+	}
+	return nil
+}
+
+// canonicalFoldKey maps every string to a canonical representative of its
+// strings.EqualFold equivalence class (matching encoding/json's Unicode
+// SimpleFold field matching, including ASCII letters and runes like U+017F).
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			if r >= 'A' && r <= 'Z' {
+				r += 'a' - 'A'
+			}
+			b.WriteByte(byte(r))
+			continue
+		}
+		minR := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < minR {
+				minR = f
+			}
+		}
+		if minR >= 'A' && minR <= 'Z' {
+			minR += 'a' - 'A'
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
 }

@@ -160,13 +160,26 @@ func TestIsQUICVersionNegotiationRequiresEchoedConnectionIDs(t *testing.T) {
 }
 
 func TestTestOutboundRejectsTunnelAndSpecialUsePrefixes(t *testing.T) {
-	for _, host := range []string{"2002:7f00:1::1", "2001::1", "64:ff9b::127.0.0.1", "192.0.0.1", "240.0.0.1", "fec0::1"} {
+	for _, host := range []string{
+		"2002:7f00:1::1",
+		"2001::1",
+		"64:ff9b::127.0.0.1",
+		"192.0.0.1",
+		"192.88.99.1",
+		"240.0.0.1",
+		"fec0::1",
+		"::1.2.3.4",
+		"::ffff:0:1.2.3.4",
+	} {
 		res := TestOutbound(context.Background(), protocol.TestOutboundCmd{Host: host, Port: 443})
 		if res.OK || !strings.Contains(res.Error, "回环") {
 			t.Fatalf("tunnel/special-use host %q not rejected cleanly: %+v", host, res)
 		}
 	}
-	if isDisallowedProbeHost("10.0.0.1") || isDisallowedProbeHost("192.168.1.1") {
-		t.Fatal("RFC1918 probe host unexpectedly blocked")
+	// Preserve admin private/intranet/Tailscale landing probes (no IsPrivate or 100.64.0.0/10 block).
+	for _, allowed := range []string{"10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "100.100.100.1", "fd12:3456:789a::1"} {
+		if isDisallowedProbeHost(allowed) {
+			t.Fatalf("private/intranet/Tailscale probe host %q unexpectedly blocked", allowed)
+		}
 	}
 }

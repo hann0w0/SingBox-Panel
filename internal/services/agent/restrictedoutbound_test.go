@@ -95,9 +95,9 @@ func TestRestrictedOutboundPinsPublicDNSDeterministicallyAndPreservesOtherSettin
 func TestRestrictedOutboundRejectsEveryUnsafeLiteralAndDNSAnswer(t *testing.T) {
 	unsafe := []string{
 		"0.0.0.0", "0.1.2.3", "10.0.0.1", "127.0.0.1", "172.16.0.1", "192.168.1.1",
-		"169.254.169.254", "100.100.100.200", "192.0.0.1", "192.0.2.1", "198.18.0.1", "198.19.255.255",
+		"169.254.169.254", "100.100.100.200", "192.0.0.1", "192.0.2.1", "192.88.99.1", "198.18.0.1", "198.19.255.255",
 		"198.51.100.1", "203.0.113.1", "224.0.0.1", "239.1.2.3", "240.0.0.1", "255.255.255.255",
-		"::", "::1", "fc00::1", "fd00:ec2::254", "fe80::1", "ff02::1", "2001::1", "2001:db8::1", "2002:7f00:1::1", "::ffff:127.0.0.1", "::ffff:10.1.2.3",
+		"::", "::1", "::1.2.3.4", "::ffff:0:1.2.3.4", "fc00::1", "fd00:ec2::254", "fe80::1", "ff02::1", "2001::1", "2001:db8::1", "2002:7f00:1::1", "::ffff:127.0.0.1", "::ffff:10.1.2.3",
 	}
 	for _, host := range unsafe {
 		t.Run(host, func(t *testing.T) {
@@ -355,5 +355,68 @@ func TestRestrictedOutboundCommandRejectsBeforeApplying(t *testing.T) {
 	result := (&Agent{}).onCommand(context.Background(), env)
 	if result.OK || result.ID != env.ID || !strings.Contains(result.Error, "unsafe address") || !strings.Contains(result.Error, `"private"`) {
 		t.Fatalf("command did not enforce node validation before applying: %+v", result)
+	}
+}
+
+func TestRestrictedOutboundRejectsDetourAndDuplicateJSONKeys(t *testing.T) {
+	resolve := func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
+	}
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{
+			name:    "detour field rejected",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","server_port":443,"detour":"admin-internal"}]}`,
+			wantErr: "detour",
+		},
+		{
+			name:    "uppercase detour field rejected",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","server_port":443,"DETOUR":"admin-internal"}]}`,
+			wantErr: "detour",
+		},
+		{
+			name:    "exact duplicate server key",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","server":"127.0.0.1"}]}`,
+			wantErr: "duplicate JSON key",
+		},
+		{
+			name:    "case-colliding server key",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","SERVER":"127.0.0.1"}]}`,
+			wantErr: "case-colliding JSON keys",
+		},
+		{
+			name:    "unicode simplefold colliding server key",
+			raw:     "{\"outbounds\":[{\"tag\":\"private\",\"type\":\"vless\",\"server\":\"1.1.1.1\",\"\u017ferver\":\"127.0.0.1\"}]}",
+			wantErr: "case-colliding JSON keys",
+		},
+		{
+			name:    "duplicate top-level outbounds key",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1"}],"OUTBOUNDS":[{"tag":"private","type":"direct"}]}`,
+			wantErr: "case-colliding JSON keys",
+		},
+		{
+			name:    "nested case-colliding tls key",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"exit.example","tls":{"enabled":true,"server_name":"a.example","SERVER_NAME":"b.example"}}]}`,
+			wantErr: "case-colliding JSON keys",
+		},
+		{
+			name:    "nested case-colliding transport header key",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"exit.example","transport":{"type":"ws","headers":{"Host":"a.example","host":"b.example"}}}]}`,
+			wantErr: "case-colliding JSON keys",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prepared, err := prepareRestrictedOutbounds(context.Background(), []byte(tc.raw), []string{"private"}, resolve)
+			if err == nil || prepared != nil {
+				t.Fatalf("expected error containing %q, got prepared=%s err=%v", tc.wantErr, prepared, err)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+		})
 	}
 }

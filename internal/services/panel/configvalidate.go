@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -67,8 +68,26 @@ func isLoopbackOrUnspecifiedHost(raw string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
+	if isAmbiguousNumericHost(host) {
+		return true
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() || addr.IsUnspecified() {
+			return true
+		}
+		if addr.Is4() && addr.As4()[0] == 0 {
+			return true
+		}
+		return false
+	}
 	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback() || ip.IsUnspecified()
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			return true
+		}
+		if ip4 := ip.To4(); ip4 != nil && ip4[0] == 0 {
+			return true
+		}
 	}
 	return false
 }

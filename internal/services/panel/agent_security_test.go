@@ -105,7 +105,7 @@ func TestInstallCodeExchangeCannotReturnTokenAfterCredentialResetInvalidatesCode
 	}
 	a := &App{
 		db:                db,
-		agentInstallCodes: map[string]agentInstallCode{"pending-code": {ServerID: server.ID, Expires: time.Now().Add(time.Minute)}},
+		agentInstallCodes: map[string]agentInstallCode{"pending-code": {ServerID: server.ID, TokenHash: hashAgentToken(server.AgentToken), Expires: time.Now().Add(time.Minute)}},
 		serverOperations:  newKeyedMutex[uint](),
 		agentAuthLocks:    newKeyedMutex[uint](),
 	}

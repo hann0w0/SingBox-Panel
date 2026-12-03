@@ -3,6 +3,7 @@ package panel
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -30,8 +31,13 @@ func (a *App) handleAgentInstallScript(c *gin.Context) {
 const agentInstallCodeTTL = 10 * time.Minute
 
 type agentInstallCode struct {
-	ServerID uint
-	Expires  time.Time
+	ServerID  uint
+	TokenHash [sha256.Size]byte
+	Expires   time.Time
+}
+
+func hashAgentToken(token string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(token))
 }
 
 type agentArtifactChecksum struct {
@@ -50,12 +56,13 @@ func (a *App) agentRegisterGuard() *loginGuard {
 }
 
 func (a *App) newAgentInstallCommand(serverID uint) string {
-	var active int64
-	if a.db == nil || a.db.Model(&model.Server{}).
+	var srv model.Server
+	if a.db == nil || a.db.Select("id", "agent_token").
 		Where("id = ? AND agent_token <> ''", serverID).
-		Count(&active).Error != nil || active != 1 {
+		First(&srv).Error != nil || srv.AgentToken == "" {
 		return ""
 	}
+	tokenHash := hashAgentToken(srv.AgentToken)
 	now := time.Now()
 	a.agentInstallMu.Lock()
 	if a.agentInstallCodes == nil {
@@ -68,10 +75,16 @@ func (a *App) newAgentInstallCommand(serverID uint) string {
 			delete(a.agentInstallCodes, existing)
 			continue
 		}
-		if entry.ServerID == serverID && entry.Expires.Sub(now) >= agentInstallCodeTTL/2 {
-			if reusedCode == "" || entry.Expires.After(reusedExpires) {
-				reusedCode = existing
-				reusedExpires = entry.Expires
+		if entry.ServerID == serverID {
+			if subtle.ConstantTimeCompare(entry.TokenHash[:], tokenHash[:]) != 1 {
+				delete(a.agentInstallCodes, existing)
+				continue
+			}
+			if entry.Expires.Sub(now) >= agentInstallCodeTTL/2 {
+				if reusedCode == "" || entry.Expires.After(reusedExpires) {
+					reusedCode = existing
+					reusedExpires = entry.Expires
+				}
 			}
 		}
 	}
@@ -94,7 +107,11 @@ func (a *App) newAgentInstallCommand(serverID uint) string {
 		delete(a.agentInstallCodes, oldestCode)
 	}
 	code := randHex(24)
-	a.agentInstallCodes[code] = agentInstallCode{ServerID: serverID, Expires: now.Add(agentInstallCodeTTL)}
+	a.agentInstallCodes[code] = agentInstallCode{
+		ServerID:  serverID,
+		TokenHash: tokenHash,
+		Expires:   now.Add(agentInstallCodeTTL),
+	}
 	a.agentInstallMu.Unlock()
 	return installCommand(a.baseURL(), code)
 }
@@ -164,6 +181,12 @@ func (a *App) exchangeAgentInstallCode(c *gin.Context) {
 		Where("id = ?", entry.ServerID).
 		Pluck("agent_token", &token).Error; err != nil || token == "" {
 		c.String(http.StatusUnauthorized, "registration target no longer exists")
+		return
+	}
+	actualHash := hashAgentToken(token)
+	if subtle.ConstantTimeCompare(entry.TokenHash[:], actualHash[:]) != 1 {
+		limiter.fail(peerKey)
+		c.String(http.StatusUnauthorized, "invalid or expired registration code")
 		return
 	}
 	limiter.succeed(peerKey)

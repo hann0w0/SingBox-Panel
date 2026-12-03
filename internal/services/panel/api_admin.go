@@ -436,6 +436,7 @@ func (a *App) deleteServer(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
 		return
 	}
+	a.invalidateAgentInstallCodes(id)
 	if a.hub != nil {
 		disconnectCtx, cancelDisconnect := context.WithTimeout(context.Background(), 10*time.Second)
 		disconnectErr := a.hub.DisconnectAndWait(disconnectCtx, id)

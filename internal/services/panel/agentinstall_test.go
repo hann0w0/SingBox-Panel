@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -72,7 +73,7 @@ func TestAgentInstallCodeIsOneTimeAndExpires(t *testing.T) {
 	router.POST("/api/agent/register", a.exchangeAgentInstallCode)
 
 	const validCode = "abcdef0123456789abcdef0123456789abcdef0123456789"
-	a.agentInstallCodes[validCode] = agentInstallCode{ServerID: server.ID, Expires: time.Now().Add(time.Minute)}
+	a.agentInstallCodes[validCode] = agentInstallCode{ServerID: server.ID, TokenHash: hashAgentToken(server.AgentToken), Expires: time.Now().Add(time.Minute)}
 	first := postAgentRegistrationCode(router, validCode)
 	if first.Code != http.StatusOK || first.Body.String() != server.AgentToken {
 		t.Fatalf("first exchange = %d %q", first.Code, first.Body.String())
@@ -83,7 +84,7 @@ func TestAgentInstallCodeIsOneTimeAndExpires(t *testing.T) {
 	}
 
 	const expiredCode = "111111111111111111111111111111111111111111111111"
-	a.agentInstallCodes[expiredCode] = agentInstallCode{ServerID: server.ID, Expires: time.Now().Add(-time.Second)}
+	a.agentInstallCodes[expiredCode] = agentInstallCode{ServerID: server.ID, TokenHash: hashAgentToken(server.AgentToken), Expires: time.Now().Add(-time.Second)}
 	expired := postAgentRegistrationCode(router, expiredCode)
 	if expired.Code != http.StatusUnauthorized {
 		t.Fatalf("expired code status = %d", expired.Code)
@@ -106,6 +107,60 @@ func TestAgentInstallCommandNeverContainsLongLivedToken(t *testing.T) {
 	}
 	if !strings.Contains(command, "--code") || len(a.agentInstallCodes) != 1 {
 		t.Fatalf("install command did not mint a one-time code: %s", command)
+	}
+}
+
+func TestDeleteServerRevokesInstallCodesAndTokenHashBlocksIDReuse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	server := model.Server{Name: "old-node", AgentToken: "old-secret-token-1234567890abcdef"}
+	if err := db.Create(&server).Error; err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(db)
+	a := &App{
+		db:                db,
+		hub:               hub,
+		orch:              NewOrchestrator(db, hub),
+		cfg:               config.PanelConfig{BaseURL: "https://panel.example.com"},
+		agentInstallCodes: make(map[string]agentInstallCode),
+		serverOperations:  newKeyedMutex[uint](),
+		agentAuthLocks:    newKeyedMutex[uint](),
+		logSessions:       make(map[uint]map[string]logSessionLease),
+		logStreamActive:   make(map[uint]bool),
+	}
+	if cmd := a.newAgentInstallCommand(server.ID); cmd == "" || len(a.agentInstallCodes) != 1 {
+		t.Fatalf("expected one install code minted, cmd=%q count=%d", cmd, len(a.agentInstallCodes))
+	}
+	var mintedCode string
+	var mintedEntry agentInstallCode
+	for code, entry := range a.agentInstallCodes {
+		mintedCode = code
+		mintedEntry = entry
+	}
+
+	router := gin.New()
+	router.DELETE("/api/admin/servers/:id", a.deleteServer)
+	router.POST("/api/agent/register", a.exchangeAgentInstallCode)
+
+	delResp := serveJSONRequest(t, router, http.MethodDelete, fmt.Sprintf("/api/admin/servers/%d", server.ID), "")
+	if delResp.Code != http.StatusOK {
+		t.Fatalf("deleteServer status=%d body=%s", delResp.Code, delResp.Body.String())
+	}
+	if len(a.agentInstallCodes) != 0 {
+		t.Fatalf("deleteServer did not revoke install codes: %+v", a.agentInstallCodes)
+	}
+
+	// Simulate SQLite primary-key reuse with a brand-new server token and a
+	// stale code carrying the old token hash: exchange must still reject it.
+	reused := model.Server{ID: server.ID, Name: "new-node", AgentToken: "new-secret-token-fedcba0987654321"}
+	if err := db.Create(&reused).Error; err != nil {
+		t.Fatal(err)
+	}
+	a.agentInstallCodes[mintedCode] = mintedEntry
+	exResp := postAgentRegistrationCode(router, mintedCode)
+	if exResp.Code != http.StatusUnauthorized || strings.Contains(exResp.Body.String(), reused.AgentToken) {
+		t.Fatalf("stale install code accepted after ID reuse: status=%d body=%q", exResp.Code, exResp.Body.String())
 	}
 }
 

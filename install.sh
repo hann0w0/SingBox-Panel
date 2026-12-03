@@ -327,9 +327,18 @@ fi
 validate_install_dir() {
   local install_parent=""
   local install_name=""
+  local resolved_dir=""
   [[ "$INSTALL_DIR" == /* ]] || die "install directory must be an absolute path"
   [[ "$INSTALL_DIR" != *[[:space:]]* && "$INSTALL_DIR" != *[[:cntrl:]]* ]] ||
     die "install directory must not contain whitespace or control characters"
+  # Normalize duplicate and trailing slashes before symlink checks so a trailing
+  # slash cannot bypass `-L` by dereferencing a symlinked directory.
+  while [[ "$INSTALL_DIR" == *//* ]]; do
+    INSTALL_DIR="${INSTALL_DIR//\/\///}"
+  done
+  while [[ "$INSTALL_DIR" == */ && "$INSTALL_DIR" != "/" ]]; do
+    INSTALL_DIR="${INSTALL_DIR%/}"
+  done
   [[ ! -L "$INSTALL_DIR" ]] || die "refusing a symlink install directory: $INSTALL_DIR"
   case "/$INSTALL_DIR/" in
     */../*|*/./*) die "install directory must not contain . or .. path components" ;;
@@ -337,8 +346,13 @@ validate_install_dir() {
   # Resolve symlinks using only POSIX shell builtins and pwd -P. GNU
   # `realpath -m --` is unavailable in Alpine/BusyBox even though the installer
   # otherwise supports apk-based systems.
+  local original_dir="$INSTALL_DIR"
   if [[ -d "$INSTALL_DIR" ]]; then
-    INSTALL_DIR="$(cd -- "$INSTALL_DIR" && pwd -P)"
+    resolved_dir="$(cd -- "$INSTALL_DIR" && pwd -P)" || die "unable to resolve install directory: $INSTALL_DIR"
+    if [[ "$ACTION" == "uninstall" && "$PURGE_DATA" -eq 1 && "$resolved_dir" != "$INSTALL_DIR" ]]; then
+      die "refusing to purge symlinked install directory ($INSTALL_DIR resolves to $resolved_dir)"
+    fi
+    INSTALL_DIR="$resolved_dir"
   else
     install_parent="$(dirname -- "$INSTALL_DIR")"
     install_name="$(basename -- "$INSTALL_DIR")"
@@ -347,11 +361,15 @@ validate_install_dir() {
       INSTALL_DIR="$install_parent/$install_name"
     fi
   fi
-  case "$INSTALL_DIR" in
-    /|/opt|/usr|/var|/etc|/root|/home)
-      die "refusing unsafe install directory: $INSTALL_DIR"
-      ;;
-  esac
+  local check_dir=""
+  for check_dir in "$original_dir" "$INSTALL_DIR"; do
+    case "$check_dir" in
+      /|/bin|/boot|/dev|/etc|/home|/lib|/lib32|/lib64|/libx32|/media|/mnt|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/usr/bin|/usr/lib|/usr/local|/usr/local/bin|/usr/sbin|/usr/share|/var|/var/lib|/var/log|/var/run|/var/tmp|\
+      /bin/*|/boot/*|/dev/*|/etc/*|/lib/*|/lib32/*|/lib64/*|/libx32/*|/proc/*|/run/*|/sbin/*|/sys/*|/usr/bin/*|/usr/lib/*|/usr/sbin/*)
+        die "refusing unsafe install directory: $check_dir"
+        ;;
+    esac
+  done
 }
 
 acquire_install_lock() {
@@ -442,6 +460,11 @@ panel_process_running() {
   return 1
 }
 
+is_panel_install_dir() {
+  local dir="$1"
+  [[ -f "$dir/panel.yaml" || -f "$dir/data/singbox-panel.db" || -f "$dir/data/panel.db" || -d "$dir/.update" || -d "$dir/dist/agents" ]]
+}
+
 uninstall_binary_panel() {
   if [[ -f "$SERVICE_FILE" ]]; then
     info "Stopping $SERVICE_NAME"
@@ -465,6 +488,9 @@ uninstall_binary_panel() {
 
   if [[ "$PURGE_DATA" -eq 1 ]]; then
     if [[ -e "$INSTALL_DIR" ]]; then
+      [[ ! -L "$INSTALL_DIR" ]] || die "refusing to purge symlink install directory: $INSTALL_DIR"
+      is_panel_install_dir "$INSTALL_DIR" ||
+        die "refusing to purge $INSTALL_DIR: no SingBox Panel files found (expected panel.yaml or data/singbox-panel.db)"
       info "Removing $INSTALL_DIR"
       find "$INSTALL_DIR" -depth -delete || die "failed to completely remove $INSTALL_DIR"
     fi
@@ -1064,8 +1090,8 @@ clear_binary_bootstrap_password() {
   local temp=""
   temp="$(mktemp "$INSTALL_REAL/panel.yaml.scrub.XXXXXX")" || return 1
   if ! awk '
-    /^[^[:space:]]/ { in_admin = ($0 ~ /^admin:[[:space:]]*$/) }
-    in_admin && /^[[:space:]]+password:[[:space:]]*/ { print "  password: \"\""; next }
+    /^[^[:space:]#]/ { in_admin = ($0 ~ /^admin:[[:space:]]*(#.*)?$/) }
+    in_admin && /^[[:space:]]+password[[:space:]]*:/ { print "  password: \"\""; next }
     { print }
   ' "$PANEL_CONFIG" > "$temp"; then
     rm -f -- "$temp"
@@ -1104,7 +1130,7 @@ UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
-ProtectSystem=full
+ProtectSystem=strict
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -1112,6 +1138,7 @@ ProtectKernelLogs=true
 ProtectControlGroups=true
 ProtectClock=true
 LockPersonality=true
+RestrictNamespaces=true
 RestrictRealtime=true
 RestrictSUIDSGID=true
 ReadWritePaths=${INSTALL_REAL}/data ${INSTALL_REAL}/.update ${PANEL_CONFIG}
@@ -1188,7 +1215,7 @@ install_binary_panel() {
     CONFIG_WRITTEN=1
     [[ -n "$ADMIN_PASSWORD" ]] && BOOTSTRAP_PASSWORD_WRITTEN=1
     info "Wrote $PANEL_CONFIG"
-  elif [[ "$CONFIGURE" -eq 1 || "$PORT_PROVIDED" -eq 1 || "$BASE_URL_PROVIDED" -eq 1 ]]; then
+  elif [[ "$CONFIGURE" -eq 1 || "$PORT_PROVIDED" -eq 1 || "$BASE_URL_PROVIDED" -eq 1 || ( "$EXISTING_DATABASE" -eq 0 && ( "$ADMIN_PROVIDED" -eq 1 || "$PASSWORD_PROVIDED" -eq 1 ) ) ]]; then
     if [[ "$CONFIGURE" -eq 1 ]] && (( ${#JWT_SECRET} < 24 )); then
       JWT_SECRET="$(random_hex 32)"
       SECRET_GENERATED=1

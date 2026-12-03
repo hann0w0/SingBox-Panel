@@ -20,6 +20,8 @@ func TestBinaryInstallerRunsPanelAsRoot(t *testing.T) {
 	for _, required := range []string{
 		"User=root",
 		"Group=root",
+		"ProtectSystem=strict",
+		"RestrictNamespaces=true",
 		`chown -R root:root "$INSTALL_REAL/data" "$INSTALL_REAL/.update"`,
 		`chmod 600 "$PANEL_CONFIG"`,
 	} {
@@ -329,12 +331,125 @@ esac
 		t.Fatalf("non-purge uninstall must preserve data: %v", err)
 	}
 
-	// 3. Purge uninstall path (removes entire installDir).
-	stdout, _ = runSandboxed("--install-dir", installDir, "--uninstall", "--purge", "--yes")
+	// 3. Purge uninstall path (removes entire real installDir).
+	stdout, _ = runSandboxed("--install-dir", realInstallDir, "--uninstall", "--purge", "--yes")
 	if !strings.Contains(stdout, "SingBox Panel completely uninstalled.") {
 		t.Fatalf("purge uninstall output missing summary: %s", stdout)
 	}
-	if _, err := os.Stat(installDir); !os.IsNotExist(err) {
-		t.Fatalf("purge uninstall must remove %s", installDir)
+	if _, err := os.Stat(realInstallDir); !os.IsNotExist(err) {
+		t.Fatalf("purge uninstall must remove %s", realInstallDir)
+	}
+}
+
+func TestBinaryInstallerHardenedPurgeAndBootstrapScrub(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is required to execute install.sh")
+	}
+	rawScript, err := os.ReadFile(filepath.Join("..", "..", "..", "install.sh"))
+	if err != nil {
+		t.Fatalf("read install.sh: %v", err)
+	}
+	scriptText := string(rawScript)
+
+	// 1. clear_binary_bootstrap_password scrubs password even when comments appear
+	// on admin: or at column 0 inside the admin section.
+	scrubFn := installerFunction(t, scriptText, "clear_binary_bootstrap_password")
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "panel.yaml")
+	sampleCfg := `listen: "127.0.0.1:32334"
+admin: # initial bootstrap admin
+# column-zero comment inside admin block must not end section
+  email: "admin"
+  password: "bootstrap-secret-value"
+database:
+  driver: sqlite
+`
+	if err := os.WriteFile(cfgPath, []byte(sampleCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", "set -eu\nINSTALL_REAL="+shellQuote(dir)+"\nPANEL_CONFIG="+shellQuote(cfgPath)+"\nchown() { :; }\n"+scrubFn+"\nclear_binary_bootstrap_password\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("clear_binary_bootstrap_password failed: %v: %s", err, out)
+	}
+	scrubbed, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(scrubbed), "bootstrap-secret-value") || !strings.Contains(string(scrubbed), `  password: ""`) {
+		t.Fatalf("bootstrap password was not scrubbed across comment boundary:\n%s", scrubbed)
+	}
+
+	// 2. validate_install_dir rejects symlink with trailing slash, symlink ancestor on purge,
+	// and critical system directories, while allowing /opt/<subdir>.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realTarget := filepath.Join(root, "real-panel")
+	if err := os.MkdirAll(realTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkDir := filepath.Join(root, "link-panel")
+	if err := os.Symlink(realTarget, symlinkDir); err != nil {
+		t.Fatal(err)
+	}
+	parentLink := filepath.Join(root, "parent-link")
+	if err := os.Symlink(realTarget, parentLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(realTarget, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	validateFn := installerFunction(t, scriptText, "validate_install_dir")
+	runValidate := func(action string, purge int, dirArg string) error {
+		snippet := fmt.Sprintf("set -eu\ndie() { echo \"$*\" >&2; exit 1; }\nACTION=%q\nPURGE_DATA=%d\nINSTALL_DIR=%q\n%s\nvalidate_install_dir\n", action, purge, dirArg, validateFn)
+		return exec.Command("bash", "-c", snippet).Run()
+	}
+	for _, bad := range []string{
+		symlinkDir + "/",
+		"/etc",
+		"/etc/singbox-panel",
+		"/usr/local",
+		"/var/lib",
+		"/boot",
+		"/tmp",
+		"/sbin",
+	} {
+		if err := runValidate("uninstall", 1, bad); err == nil {
+			t.Fatalf("unsafe/symlink install dir %q was accepted", bad)
+		}
+	}
+	if err := runValidate("uninstall", 1, filepath.Join(parentLink, "sub")); err == nil {
+		t.Fatal("symlinked ancestor directory was accepted for --uninstall --purge")
+	}
+	if err := runValidate("install", 0, "/opt/singbox-panel"); err != nil {
+		t.Fatalf("legal /opt/singbox-panel directory was rejected: %v", err)
+	}
+
+	// 3. --uninstall --purge refuses a directory lacking SingBox Panel characteristic files.
+	nonPanelDir := filepath.Join(root, "unrelated-app")
+	if err := os.MkdirAll(nonPanelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nonPanelDir, "important.txt"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	isPanelFn := installerFunction(t, scriptText, "is_panel_install_dir")
+	checkNonPanel := exec.Command("bash", "-c", "set -eu\n"+isPanelFn+"\nis_panel_install_dir "+shellQuote(nonPanelDir)+"\n")
+	if err := checkNonPanel.Run(); err == nil {
+		t.Fatal("unrelated directory was mistakenly recognized as a SingBox Panel install dir")
+	}
+	if err := os.WriteFile(filepath.Join(nonPanelDir, "panel.yaml"), []byte("listen: 127.0.0.1:32334\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkPanel := exec.Command("bash", "-c", "set -eu\n"+isPanelFn+"\nis_panel_install_dir "+shellQuote(nonPanelDir)+"\n")
+	if err := checkPanel.Run(); err != nil {
+		t.Fatalf("valid panel directory with panel.yaml was rejected: %v", err)
+	}
+
+	// 4. Reinstall branch includes ADMIN_PROVIDED and PASSWORD_PROVIDED when EXISTING_DATABASE=0.
+	if !strings.Contains(scriptText, `"$ADMIN_PROVIDED" -eq 1 || "$PASSWORD_PROVIDED" -eq 1`) {
+		t.Fatal("reinstall branch is missing ADMIN_PROVIDED/PASSWORD_PROVIDED handling")
 	}
 }

@@ -203,7 +203,7 @@ func TestAuthenticatedAPICacheControlPrivateNoStoreAndExclusions(t *testing.T) {
 		"/api/user/me",
 		"/api/user/nodes",
 		"/api/admin/overview",
-		"/api/admin/servers",
+		"/api/admin/rulesets",
 		"/api/admin/users",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

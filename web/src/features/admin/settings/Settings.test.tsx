@@ -123,6 +123,22 @@ describe('Settings', () => {
     errorToast.mockRestore()
   })
 
+  it('shows releasesError details in place with an explicit retry button', async () => {
+    vi.mocked(listPanelReleases)
+      .mockRejectedValueOnce(new Error('github rate limit exceeded'))
+      .mockResolvedValueOnce([
+        { version: 'v1.0.18', current: false, prerelease: false, published_at: '2026-12-01T00:00:00Z' },
+      ] as never)
+
+    render(<Settings />)
+
+    expect(await screen.findByText('github rate limit exceeded')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+
+    await waitFor(() => expect(listPanelReleases).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('github rate limit exceeded')).toBeNull())
+  })
+
   it('orders pre-release versions before final releases without breaking edge tags', () => {
     expect(compareVersions('v1.0.18', 'v1.0.18-rc.1')).toBe(1)
     expect(compareVersions('v1.0.18-rc.1', 'v1.0.18')).toBe(-1)

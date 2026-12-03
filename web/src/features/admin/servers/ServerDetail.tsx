@@ -61,7 +61,7 @@ import ServerTraffic from './ServerTraffic'
 import Logs from '../logs/Logs'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
-import { Pills, Stats, Status } from '../../../components/kit/Page'
+import { Pills, Stats, Status, StatusDetail } from '../../../components/kit/Page'
 import '../../../styles/server-detail.css'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_MD } from '../../../components/kit/modal'
@@ -926,8 +926,8 @@ export default function ServerDetail() {
                       : t.ok
                         ? <Status tone="ok">{t.latency_ms} ms</Status>
                         : t.inconclusive
-                          ? <span title={t.note}><Status tone="warn">仅解析</Status></span>
-                          : <span title={t.error}><Status tone="error">不通</Status></span>}
+                          ? <StatusDetail tone="warn" label="仅解析" detail={t.note} />
+                          : <StatusDetail tone="error" label="不通" detail={t.error} />}
                 </span>
                 <Button size="small" type="text" icon={<RotateCw />} loading={isTesting} onClick={() => void runTest(o)} aria-label={`测试 ${o.tag} 连通性`} />
               </span>

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, testOutbound, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
@@ -11,7 +11,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip'
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), testOutbound: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -230,4 +230,25 @@ it('shows the apply-config button only when config_dirty is true and applies onc
   fireEvent.click(applyButton)
   await waitFor(() => expect(applyServerConfig).toHaveBeenCalledWith(1))
   await waitFor(() => expect(screen.queryByRole('button', { name: '应用配置' })).toBeNull())
+})
+
+it('opens an accessible detail popover for outbound connectivity errors and inconclusive notes', async () => {
+  vi.mocked(listOutbounds).mockResolvedValue([
+    { id: 10, server_id: 1, tag: 'hk-node', type: 'shadowsocks', settings: { server: 'hk.example.com', server_port: 8388 }, remark: '', sort: 0 },
+    { id: 11, server_id: 1, tag: 'dns-only', type: 'socks', settings: { server: 'dns.example.com', server_port: 1080 }, remark: '', sort: 1 },
+  ])
+  vi.mocked(testOutbound)
+    .mockResolvedValueOnce({ ok: false, latency_ms: 0, target: 'hk.example.com:8388', error: 'dial tcp 1.2.3.4:8388: connection refused' })
+    .mockResolvedValueOnce({ ok: false, latency_ms: 0, target: 'dns.example.com:1080', inconclusive: true, note: 'UDP only: resolved DNS without handshake' })
+
+  mount('/admin/servers/1/outbounds')
+  fireEvent.click(await screen.findByRole('button', { name: '测试 hk-node 连通性' }))
+  const failedTrigger = await screen.findByRole('button', { name: '不通，查看详情' })
+  fireEvent.click(failedTrigger)
+  expect(await screen.findByText('dial tcp 1.2.3.4:8388: connection refused')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '测试 dns-only 连通性' }))
+  const noteTrigger = await screen.findByRole('button', { name: '仅解析，查看详情' })
+  fireEvent.click(noteTrigger)
+  expect(await screen.findByText('UDP only: resolved DNS without handshake')).toBeTruthy()
 })

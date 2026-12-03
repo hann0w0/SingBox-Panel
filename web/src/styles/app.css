@@ -89,6 +89,9 @@ a { color: inherit; }
 .ui-status.is-warn i { background: var(--console-warning); }
 .ui-status.is-error { color: var(--console-error); }
 .ui-status.is-error i { background: var(--console-error); }
+.ui-status-trigger { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; text-decoration: underline dotted var(--console-border-strong); text-underline-offset: 3px; border-radius: 4px; }
+.ui-status-trigger:focus-visible { outline: 2px solid var(--console-focus); outline-offset: 2px; }
+.ui-status-detail { max-width: 320px; font-size: 13px; line-height: 1.5; color: var(--console-muted); overflow-wrap: anywhere; white-space: pre-wrap; }
 .ui-section + .ui-section { margin-top: 32px; }
 .ui-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; min-height: 32px; }
 .ui-section-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.2px; }

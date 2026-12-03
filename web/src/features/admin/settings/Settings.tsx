@@ -365,8 +365,17 @@ export default function Settings() {
     setReleasesLoading(true)
     setReleasesError(null)
     listPanelReleases(controller.signal, refresh)
-      .then((list) => { if (generation === releasesRequest.current.generation) setReleases(list) })
-      .catch((e) => { if (generation === releasesRequest.current.generation && !controller.signal.aborted) setReleasesError(errMsg(e)) })
+      .then((list) => {
+        if (generation === releasesRequest.current.generation) {
+          setReleases(list)
+          setReleasesError(null)
+        }
+      })
+      .catch((e) => {
+        if (generation === releasesRequest.current.generation && !controller.signal.aborted && !isCanceledRequest(e)) {
+          setReleasesError(errMsg(e))
+        }
+      })
       .finally(() => { if (generation === releasesRequest.current.generation) setReleasesLoading(false) })
   }
   useEffect(() => () => {
@@ -556,6 +565,24 @@ export default function Settings() {
                   重新安装
                 </Button>
               </div>
+              {releasesError && (
+                <Alert
+                  className="settings-release-error"
+                  type="error"
+                  showIcon
+                  message={releasesError}
+                  action={
+                    <Button
+                      size="small"
+                      type="text"
+                      loading={releasesLoading}
+                      onClick={() => loadReleases(true)}
+                    >
+                      重试
+                    </Button>
+                  }
+                />
+              )}
             </div>
           )}
         </div>

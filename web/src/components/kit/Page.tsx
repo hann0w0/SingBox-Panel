@@ -1,4 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { Popover } from './dialogs'
 
 /** Page heading: large title, optional one-line meta row, actions on the right. */
 export function PageHeader({ title, meta, actions }: { title: ReactNode; meta?: ReactNode; actions?: ReactNode }) {
@@ -81,6 +82,27 @@ export function Pills({ items, active, onChange, actions, label }: {
 /** Small coloured dot with a label. */
 export function Status({ tone = 'off', children }: { tone?: 'ok' | 'off' | 'warn' | 'error'; children: ReactNode }) {
   return <span className={`ui-status is-${tone}`}><i />{children}</span>
+}
+
+/** Status badge that opens an accessible popover when diagnostic detail is present. */
+export function StatusDetail({
+  tone,
+  label,
+  detail,
+}: {
+  tone: 'ok' | 'off' | 'warn' | 'error'
+  label: string
+  detail?: string
+}) {
+  const badge = <Status tone={tone}>{label}</Status>
+  if (!detail?.trim()) return badge
+  return (
+    <Popover title={label} content={<div className="ui-status-detail">{detail}</div>}>
+      <button type="button" className="ui-status-trigger" title={detail} aria-label={`${label}，查看详情`}>
+        {badge}
+      </button>
+    </Popover>
+  )
 }
 
 /** Plain section with a small heading and optional actions; used inside pages. */

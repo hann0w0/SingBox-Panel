@@ -14,7 +14,7 @@ import {
   message,
 } from '../../../components/kit'
 import type { ColumnsType } from '../../../components/kit'
-import { Pills, Status } from '../../../components/kit/Page'
+import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import {
   ChevronDown,
@@ -618,10 +618,10 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
 
   const subscriptionStatus = (subscription: CustomNodeSubscription) => {
     if (subscription.last_sync_status === 'partial') {
-      return <span title={subscription.last_error}><Status tone="warn">部分成功</Status></span>
+      return <StatusDetail tone="warn" label="部分成功" detail={subscription.last_error} />
     }
     if (subscription.last_sync_status === 'failed' || (!subscription.last_sync_status && subscription.last_error)) {
-      return <span title={subscription.last_error}><Status tone="error">同步失败</Status></span>
+      return <StatusDetail tone="error" label="同步失败" detail={subscription.last_error} />
     }
     return subscription.last_success_at || subscription.last_sync_at
       ? <Status tone="ok">正常</Status>

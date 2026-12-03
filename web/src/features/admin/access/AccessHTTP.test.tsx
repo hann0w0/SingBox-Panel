@@ -45,6 +45,10 @@ describe('subscription sync feedback', () => {
     expect(label.className).toContain('is-warn')
     expect(screen.queryByText('同步失败')).toBeNull()
     expect(label.closest('[title]')?.getAttribute('title')).toBe(source.last_error)
+
+    const trigger = screen.getByRole('button', { name: '部分成功，查看详情' })
+    fireEvent.click(trigger)
+    expect(await screen.findByText(source.last_error)).toBeTruthy()
   })
 
   it.each([

@@ -20,6 +20,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -330,13 +331,32 @@ func oneDriveHTTPClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+var (
+	oneDriveStreamingTransportOnce sync.Once
+	oneDriveStreamingTransport     *http.Transport
+)
+
+func sharedOneDriveStreamingTransport() *http.Transport {
+	oneDriveStreamingTransportOnce.Do(func() {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+			oneDriveStreamingTransport = base.Clone()
+		} else {
+			oneDriveStreamingTransport = &http.Transport{}
+		}
+		oneDriveStreamingTransport.ResponseHeaderTimeout = 30 * time.Second
+		oneDriveStreamingTransport.MaxIdleConns = 16
+		oneDriveStreamingTransport.MaxIdleConnsPerHost = 4
+		oneDriveStreamingTransport.IdleConnTimeout = 90 * time.Second
+	})
+	return oneDriveStreamingTransport
+}
+
 func oneDriveStreamingHTTPClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 30 * time.Second
-	// Unlike the small JSON client, this client must permit large archives, but
-	// it still needs an overall deadline so a stalled response body cannot hold
-	// the global maintenance lock forever.
-	return &http.Client{Transport: transport, Timeout: oneDriveStreamTimeout}
+	// Unlike the small JSON client, this client must permit large archives while
+	// keeping an overall deadline so a stalled body cannot hold the maintenance
+	// lock forever. Reuse a shared Transport so repeated downloads/restores do
+	// not allocate orphaned connection pools that leak idle connections.
+	return &http.Client{Transport: sharedOneDriveStreamingTransport(), Timeout: oneDriveStreamTimeout}
 }
 
 func readOneDriveError(resp *http.Response) error {

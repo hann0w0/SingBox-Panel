@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
@@ -221,5 +222,98 @@ func TestTrafficSSEReturnsResolvedLogUsernames(t *testing.T) {
 	}
 	if event.Kind != "log" || event.Data.Level != "INFO" || event.Data.Msg != userLogLine(f.alice.Email) {
 		t.Fatalf("live log still exposes an internal identity: %+v", event)
+	}
+}
+
+func TestLogUserResolverForwardPositiveNegativeCacheTTLAndCapacity(t *testing.T) {
+	f := newLogUserFixture(t)
+
+	var userTableQueries int
+	if err := f.db.Callback().Query().After("gorm:query").Register("test:count_forward_user_queries", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "users" {
+			userTableQueries++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	r := logUserResolver{
+		db:       f.db,
+		serverID: f.server.ID,
+		nowFn:    func() time.Time { return now },
+	}
+
+	validToken := forwardTrafficName(&f.alice, 7)
+	missingToken := forwardTrafficName(&model.User{ID: 999999, ProxyToken: "missing"}, 1)
+	badSeedToken := forwardTrafficName(&model.User{ID: f.alice.ID, ProxyToken: "wrong-seed"}, 7)
+
+	// Positive cache: 10 repeated lines for validToken must trigger only 1 users query within TTL.
+	lines := strings.Repeat(userLogLine(validToken)+"\n", 10)
+	got := r.resolve(context.Background(), lines)
+	want := strings.Repeat(userLogLine(f.alice.Email+" → 转发")+"\n", 10)
+	if got != want {
+		t.Fatalf("resolved forward lines:\n%s\nwant:\n%s", got, want)
+	}
+	if userTableQueries != 1 {
+		t.Fatalf("valid forward token queried users table %d times, want 1", userTableQueries)
+	}
+
+	// Negative cache: 10 repeated lines for missingToken and badSeedToken trigger only 1 query each.
+	userTableQueries = 0
+	negLines := strings.Repeat(userLogLine(missingToken)+"\n"+userLogLine(badSeedToken)+"\n", 10)
+	if negGot := r.resolve(context.Background(), negLines); negGot != negLines {
+		t.Fatalf("unknown forward tokens were altered:\n%s", negGot)
+	}
+	if userTableQueries != 2 {
+		t.Fatalf("negative forward tokens queried users table %d times, want 2", userTableQueries)
+	}
+
+	// Renaming alice within TTL still serves cached positive name with 0 extra queries.
+	origEmail := f.alice.Email
+	if err := f.db.Model(&f.alice).Update("email", "alice-renamed").Error; err != nil {
+		t.Fatal(err)
+	}
+	userTableQueries = 0
+	if cached := r.resolve(context.Background(), userLogLine(validToken)); cached != userLogLine(origEmail+" → 转发") {
+		t.Fatalf("expected cached forward name within TTL, got %s", cached)
+	}
+	if userTableQueries != 0 {
+		t.Fatalf("expected 0 queries on warm cache hit, got %d", userTableQueries)
+	}
+
+	// After logUserCacheTTL (5s), the positive entry expires and refreshes to the new name.
+	now = now.Add(logUserCacheTTL + time.Millisecond)
+	if refreshed := r.resolve(context.Background(), userLogLine(validToken)); refreshed != userLogLine("alice-renamed → 转发") {
+		t.Fatalf("expected refreshed forward name after TTL, got %s", refreshed)
+	}
+	if userTableQueries != 1 {
+		t.Fatalf("expected 1 query after TTL expiry, got %d", userTableQueries)
+	}
+
+	// Transient context cancellation must NOT poison the negative cache.
+	otherToken := forwardTrafficName(&f.namedUser, 3)
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := r.forwardUserDisplayName(canceledCtx, otherToken); got != "" {
+		t.Fatalf("canceled lookup unexpectedly returned %q", got)
+	}
+	if got := r.forwardUserDisplayName(context.Background(), otherToken); got != f.namedUser.Email+" → 转发" {
+		t.Fatalf("canceled lookup poisoned negative cache: got %q", got)
+	}
+
+	// Capacity bound: inserting more than logForwardUserCacheMaxItems tokens must stay bounded.
+	capResolver := logUserResolver{
+		db:       f.db,
+		serverID: f.server.ID,
+		nowFn:    func() time.Time { return now },
+	}
+	for i := 0; i < logForwardUserCacheMaxItems+150; i++ {
+		now = now.Add(time.Microsecond)
+		tok := fmt.Sprintf("%s%d:1:%032x", forwardTrafficNamePrefix, 10000+i, i)
+		capResolver.cacheForwardUserDisplayName(tok, "", now)
+	}
+	if len(capResolver.forwardNames) > logForwardUserCacheMaxItems {
+		t.Fatalf("forwardNames cache grew to %d, exceeds cap %d", len(capResolver.forwardNames), logForwardUserCacheMaxItems)
 	}
 }

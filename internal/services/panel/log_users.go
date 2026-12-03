@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"errors"
 	"log"
 	"regexp"
 	"strconv"
@@ -18,22 +19,42 @@ var logTrafficUserPattern = regexp.MustCompile(`\[(` +
 	regexp.QuoteMeta(proxyTrafficNamePrefix) + `[0-9]+:[0-9a-f]{32}|` +
 	regexp.QuoteMeta(forwardTrafficNamePrefix) + `[0-9]+:[0-9]+:[0-9a-f]{32})\]`)
 
-const logUserCacheTTL = 5 * time.Second
+const (
+	logUserCacheTTL             = 5 * time.Second
+	logForwardUserCacheMaxItems = 1024
+)
+
+type forwardUserCacheEntry struct {
+	name      string
+	expiresAt time.Time
+}
 
 // Each history request or SSE connection owns its resolver. A short-lived
 // snapshot avoids database queries per log line without hiding later renames.
 type logUserResolver struct {
-	db        *gorm.DB
-	serverID  uint
-	names     map[string]string
-	refreshAt time.Time
+	db           *gorm.DB
+	serverID     uint
+	names        map[string]string
+	refreshAt    time.Time
+	forwardNames map[string]forwardUserCacheEntry
+	nowFn        func() time.Time
+}
+
+func (r *logUserResolver) now() time.Time {
+	if r.nowFn != nil {
+		return r.nowFn()
+	}
+	return time.Now()
 }
 
 func (r *logUserResolver) resolve(ctx context.Context, text string) string {
 	if !logTrafficUserPattern.MatchString(text) {
 		return text
 	}
-	if now := time.Now(); !now.Before(r.refreshAt) {
+	if now := r.now(); !now.Before(r.refreshAt) {
+		if r.refreshAt.IsZero() {
+			r.forwardNames = nil
+		}
 		r.refreshAt = now.Add(logUserCacheTTL)
 		r.names = nil
 		if err := r.load(ctx); err != nil {
@@ -96,20 +117,37 @@ func sanitizeLogUserLabel(name string) string {
 }
 
 // forwardUserDisplayName resolves a derived forward identity to the owning
-// account plus a forward label. The token contains IDs and a seed hash, so the
-// lookup verifies the current seed instead of trusting the log text.
+// account plus a forward label. Results (both positive and negative) are cached
+// for logUserCacheTTL with a bounded capacity to eliminate per-line N+1 queries.
 func (r *logUserResolver) forwardUserDisplayName(ctx context.Context, token string) string {
+	now := r.now()
+	if r.forwardNames != nil {
+		if entry, ok := r.forwardNames[token]; ok && now.Before(entry.expiresAt) {
+			return entry.name
+		}
+	}
+	name, cacheable := r.lookupForwardUserDisplayName(ctx, token)
+	if cacheable {
+		r.cacheForwardUserDisplayName(token, name, now)
+	}
+	return name
+}
+
+func (r *logUserResolver) lookupForwardUserDisplayName(ctx context.Context, token string) (string, bool) {
 	parts := strings.Split(strings.TrimPrefix(token, forwardTrafficNamePrefix), ":")
 	if len(parts) != 3 {
-		return ""
+		return "", true
 	}
 	userID, err := strconv.ParseUint(parts[0], 10, 64)
 	if err != nil || userID == 0 {
-		return ""
+		return "", true
 	}
 	forwardID, err := strconv.ParseUint(parts[1], 10, 64)
 	if err != nil || forwardID == 0 {
-		return ""
+		return "", true
+	}
+	if r.db == nil {
+		return "", false
 	}
 	var row struct {
 		Email      string
@@ -118,17 +156,50 @@ func (r *logUserResolver) forwardUserDisplayName(ctx context.Context, token stri
 	}
 	if err := r.db.WithContext(ctx).Table("users").
 		Select("email, proxy_token, sub_token").Where("id = ?", userID).Take(&row).Error; err != nil {
-		return ""
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", true
+		}
+		return "", false
 	}
 	user := model.User{ID: uint(userID), ProxyToken: row.ProxyToken, SubToken: row.SubToken}
 	if forwardTrafficName(&user, uint(forwardID)) != token {
-		return ""
+		return "", true
 	}
 	name := row.Email
 	if name == "" {
 		name = "u" + parts[0]
 	}
-	return sanitizeLogUserLabel(name) + " → 转发"
+	return sanitizeLogUserLabel(name) + " → 转发", true
+}
+
+func (r *logUserResolver) cacheForwardUserDisplayName(token, name string, now time.Time) {
+	if r.forwardNames == nil {
+		r.forwardNames = make(map[string]forwardUserCacheEntry)
+	}
+	if _, exists := r.forwardNames[token]; !exists && len(r.forwardNames) >= logForwardUserCacheMaxItems {
+		for k, entry := range r.forwardNames {
+			if !now.Before(entry.expiresAt) {
+				delete(r.forwardNames, k)
+			}
+		}
+		if len(r.forwardNames) >= logForwardUserCacheMaxItems {
+			var oldestKey string
+			var oldestExp time.Time
+			for k, entry := range r.forwardNames {
+				if oldestKey == "" || entry.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = entry.expiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(r.forwardNames, oldestKey)
+			}
+		}
+	}
+	r.forwardNames[token] = forwardUserCacheEntry{
+		name:      name,
+		expiresAt: now.Add(logUserCacheTTL),
+	}
 }
 
 func (r *logUserResolver) event(ctx context.Context, event liveEvent) liveEvent {

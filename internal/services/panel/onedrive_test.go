@@ -976,3 +976,32 @@ func TestOneDriveInitialAutoSyncUploadsWhenRemoteFolderEmpty(t *testing.T) {
 		t.Fatalf("settings after initial upload = %#v", settings)
 	}
 }
+
+func TestOneDriveStreamingHTTPClientReusesSharedTransport(t *testing.T) {
+	c1 := oneDriveStreamingHTTPClient()
+	c2 := oneDriveStreamingHTTPClient()
+	if c1 == nil || c2 == nil {
+		t.Fatal("oneDriveStreamingHTTPClient returned nil")
+	}
+	if c1.Timeout != oneDriveStreamTimeout || c2.Timeout != oneDriveStreamTimeout {
+		t.Fatalf("Timeout = %v / %v, want %v", c1.Timeout, c2.Timeout, oneDriveStreamTimeout)
+	}
+	t1, ok1 := c1.Transport.(*http.Transport)
+	t2, ok2 := c2.Transport.(*http.Transport)
+	if !ok1 || !ok2 || t1 == nil || t2 == nil {
+		t.Fatalf("expected *http.Transport, got %T and %T", c1.Transport, c2.Transport)
+	}
+	if t1 != t2 {
+		t.Fatal("oneDriveStreamingHTTPClient allocated a new *http.Transport per call instead of reusing shared pool")
+	}
+	if t1 == http.DefaultTransport {
+		t.Fatal("shared OneDrive streaming transport must not mutate http.DefaultTransport")
+	}
+	if t1.ResponseHeaderTimeout != 30*time.Second {
+		t.Fatalf("ResponseHeaderTimeout = %v, want 30s", t1.ResponseHeaderTimeout)
+	}
+	if t1.MaxIdleConns <= 0 || t1.MaxIdleConnsPerHost <= 0 || t1.IdleConnTimeout <= 0 {
+		t.Fatalf("idle pool limits must be bounded: MaxIdleConns=%d MaxIdleConnsPerHost=%d IdleConnTimeout=%v",
+			t1.MaxIdleConns, t1.MaxIdleConnsPerHost, t1.IdleConnTimeout)
+	}
+}

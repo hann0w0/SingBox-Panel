@@ -84,3 +84,55 @@ func TestRunCancellationKillsOrdinaryChildProcess(t *testing.T) {
 		t.Fatalf("ordinary child process %d survived cancellation", pid)
 	}
 }
+
+func TestRunCancellationForceKillsSigtermIgnoringDescendant(t *testing.T) {
+	prevGrace := commandKillGracePeriod
+	commandKillGracePeriod = 150 * time.Millisecond
+	t.Cleanup(func() { commandKillGracePeriod = prevGrace })
+
+	pidFile := filepath.Join(t.TempDir(), "stubborn.pid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Both parent shell and background child trap and ignore SIGTERM; only
+	// SIGKILL to the process group (-pgid) can clean up the descendant.
+	done := make(chan error, 1)
+	go func() {
+		_, err := run(ctx, "sh", "-c",
+			`trap '' TERM; sh -c 'trap "" TERM; printf "%s\n" "$$" > "$1"; while :; do sleep 1; done' _ "$1" & wait`,
+			"agent-test", pidFile)
+		done <- err
+	}()
+
+	var pid int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+			if pid > 0 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pid == 0 {
+		t.Fatal("SIGTERM-ignoring descendant did not report its PID")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("descendant was not alive before cancellation: %v", err)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("canceled command reported success")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("run did not escalate to SIGKILL and return after grace period")
+	}
+	if !waitProcessExited(pid, 3*time.Second) {
+		t.Fatalf("SIGTERM-ignoring descendant %d survived process-group SIGKILL", pid)
+	}
+}

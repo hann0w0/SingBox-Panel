@@ -7,8 +7,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"errors"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -17,6 +15,8 @@ import (
 )
 
 const maxCommandOutputBytes = 1 << 20
+
+var commandKillGracePeriod = 5 * time.Second
 
 type cappedCommandOutput struct {
 	mu        sync.Mutex
@@ -51,25 +51,46 @@ func (b *cappedCommandOutput) String() string {
 	return out
 }
 
-// run executes a command and returns trimmed combined output.
+// run executes a command and returns trimmed combined output. On context
+// cancellation it first sends SIGTERM to the entire process group; if the
+// process group has not exited within commandKillGracePeriod, it escalates to
+// SIGKILL on -pgid before cmd.Wait() finishes reaping so descendants that
+// ignore SIGTERM cannot survive or be missed after leader PID reuse.
 func run(ctx context.Context, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return os.ErrProcessDone
-		}
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	cmd.WaitDelay = 5 * time.Second
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var buf cappedCommandOutput
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return strings.TrimSpace(buf.String()), err
+	}
+	pgid := cmd.Process.Pid
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- cmd.Wait()
+	}()
+
+	var err error
+	select {
+	case err = <-waitDone:
+	case <-ctx.Done():
+		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+		timer := time.NewTimer(commandKillGracePeriod)
+		select {
+		case err = <-waitDone:
+			timer.Stop()
+		case <-timer.C:
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			err = <-waitDone
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+	}
 	return strings.TrimSpace(buf.String()), err
 }
 

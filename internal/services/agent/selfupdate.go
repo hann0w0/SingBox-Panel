@@ -172,7 +172,13 @@ func SelfUpdate(ctx context.Context, panelURL, token string, insecure bool) (str
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Timeout: 3 * time.Minute, Transport: transport}
+	client := &http.Client{
+		Timeout:   3 * time.Minute,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("下载 Agent 失败: %w", err)
@@ -226,18 +232,8 @@ func SelfUpdate(ctx context.Context, panelURL, token string, insecure bool) (str
 		return "", errors.New("已有 Agent 升级守护进程正在运行，请等待当前升级完成后重试")
 	}
 
-	if _, err := os.Stat(agentBinary); err != nil {
-		return "", fmt.Errorf("当前 Agent 二进制不存在: %w", err)
-	}
-	_ = os.Remove(agentPreviousBinary)
-	if err := os.Rename(agentBinary, agentPreviousBinary); err != nil {
-		return "", fmt.Errorf("备份旧 Agent 失败: %w", err)
-	}
-	if err := os.Rename(tmpName, agentBinary); err != nil {
-		if rollbackErr := os.Rename(agentPreviousBinary, agentBinary); rollbackErr != nil {
-			return "", fmt.Errorf("替换 Agent 失败: %v；恢复旧 Agent 也失败: %w", err, rollbackErr)
-		}
-		return "", fmt.Errorf("替换 Agent 失败: %w", err)
+	if err := stageAgentBinaryAtomically(agentBinary, agentPreviousBinary, tmpName); err != nil {
+		return "", err
 	}
 	if err := writeAtomicFile(agentExpectedSHAFile, []byte(actual+"\n"), 0o644); err != nil {
 		rollbackErr := restorePreviousAgent()
@@ -388,6 +384,86 @@ func restorePreviousAgent() error {
 
 func restoreFileFromPrevious(previous, live string) error {
 	return os.Rename(previous, live)
+}
+
+// stageAgentBinaryAtomically backs up the live Agent binary without moving it
+// away (hard-linking in the same directory, falling back to an atomic copy),
+// then atomically swaps the validated temporary binary into livePath in a
+// single rename so livePath never ceases to exist.
+func stageAgentBinaryAtomically(livePath, prevPath, newTmpPath string) error {
+	return stageAgentBinaryAtomicallyWithLink(livePath, prevPath, newTmpPath, os.Link)
+}
+
+func stageAgentBinaryAtomicallyWithLink(livePath, prevPath, newTmpPath string, linkFn func(oldname, newname string) error) error {
+	info, err := os.Stat(livePath)
+	if err != nil {
+		return fmt.Errorf("当前 Agent 二进制不存在: %w", err)
+	}
+	prevDir := filepath.Dir(prevPath)
+	linked := false
+	if linkFn != nil {
+		probe, probeErr := os.CreateTemp(prevDir, ".singbox-panel-agent-prev-*")
+		if probeErr == nil {
+			linkTmp := probe.Name()
+			_ = probe.Close()
+			_ = os.Remove(linkTmp)
+			if err := linkFn(livePath, linkTmp); err == nil {
+				if err := os.Rename(linkTmp, prevPath); err != nil {
+					_ = os.Remove(linkTmp)
+					return fmt.Errorf("备份旧 Agent 失败: %w", err)
+				}
+				linked = true
+			}
+		}
+	}
+	if !linked {
+		if err := copyFileAtomically(livePath, prevPath, info.Mode().Perm()|0o755); err != nil {
+			return fmt.Errorf("备份旧 Agent 失败: %w", err)
+		}
+	}
+	if err := os.Rename(newTmpPath, livePath); err != nil {
+		return fmt.Errorf("替换 Agent 失败: %w", err)
+	}
+	return nil
+}
+
+func copyFileAtomically(srcPath, dstPath string, perm os.FileMode) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".singbox-panel-agent-prev-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := io.Copy(tmp, src); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dstPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // markAgentReady is called only after the WebSocket handshake and registration

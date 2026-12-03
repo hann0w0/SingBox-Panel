@@ -147,3 +147,93 @@ func TestRenderAgentUpgradeScriptBindsExpectedSHAAndChecksOwnership(t *testing.T
 		t.Fatalf("rendered upgrade script shell syntax: %v: %s", err, out)
 	}
 }
+
+func TestSelfUpdateRejectsRedirectsWithoutLeakingAuthorization(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef"
+	redirectTargetHit := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/downgraded", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	_, err := SelfUpdate(context.Background(), redirector.URL, token, false)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 302") {
+		t.Fatalf("expected HTTP 302 rejection, got err=%v", err)
+	}
+	if redirectTargetHit {
+		t.Fatal("SelfUpdate followed HTTP redirect")
+	}
+}
+
+func TestStageAgentBinaryAtomicallyHardLinkAndCopyFallback(t *testing.T) {
+	t.Run("hard-link backup and atomic swap", func(t *testing.T) {
+		dir := t.TempDir()
+		live := filepath.Join(dir, "agent")
+		prev := filepath.Join(dir, "agent.prev")
+		staged := filepath.Join(dir, ".agent-new")
+		if err := os.WriteFile(live, []byte("old-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(staged, []byte("new-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := stageAgentBinaryAtomically(live, prev, staged); err != nil {
+			t.Fatalf("stageAgentBinaryAtomically: %v", err)
+		}
+		gotLive, err := os.ReadFile(live)
+		if err != nil || string(gotLive) != "new-binary" {
+			t.Fatalf("live = %q, err=%v; want new-binary", gotLive, err)
+		}
+		gotPrev, err := os.ReadFile(prev)
+		if err != nil || string(gotPrev) != "old-binary" {
+			t.Fatalf("prev = %q, err=%v; want old-binary", gotPrev, err)
+		}
+	})
+
+	t.Run("copy fallback when hard link fails", func(t *testing.T) {
+		dir := t.TempDir()
+		live := filepath.Join(dir, "agent")
+		prev := filepath.Join(dir, "agent.prev")
+		staged := filepath.Join(dir, ".agent-new")
+		if err := os.WriteFile(live, []byte("old-copy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(staged, []byte("new-copy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		failLink := func(string, string) error { return os.ErrPermission }
+		if err := stageAgentBinaryAtomicallyWithLink(live, prev, staged, failLink); err != nil {
+			t.Fatalf("stageAgentBinaryAtomicallyWithLink fallback: %v", err)
+		}
+		gotLive, err := os.ReadFile(live)
+		if err != nil || string(gotLive) != "new-copy" {
+			t.Fatalf("live = %q, err=%v; want new-copy", gotLive, err)
+		}
+		gotPrev, err := os.ReadFile(prev)
+		if err != nil || string(gotPrev) != "old-copy" {
+			t.Fatalf("prev = %q, err=%v; want old-copy", gotPrev, err)
+		}
+	})
+
+	t.Run("failed final rename keeps live intact", func(t *testing.T) {
+		dir := t.TempDir()
+		live := filepath.Join(dir, "agent")
+		prev := filepath.Join(dir, "agent.prev")
+		if err := os.WriteFile(live, []byte("still-alive"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := stageAgentBinaryAtomically(live, prev, filepath.Join(dir, "nonexistent")); err == nil {
+			t.Fatal("expected error when newTmpPath is missing")
+		}
+		gotLive, err := os.ReadFile(live)
+		if err != nil || string(gotLive) != "still-alive" {
+			t.Fatalf("live changed on failed swap: %q, err=%v", gotLive, err)
+		}
+	})
+}

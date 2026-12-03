@@ -21,6 +21,7 @@ import {
   ChevronsUpDown,
   ChevronUp,
   Eye,
+  EyeOff,
   Pencil,
   Plus,
   RotateCw,
@@ -110,6 +111,20 @@ function detailValue(value: unknown): string {
   return String(value)
 }
 
+const SENSITIVE_DETAIL_KEYS = new Set([
+  'uuid', '密码', 'obfs密码', 'psk', '认证', '公钥', '私钥',
+  'publickey', 'privatekey', 'shortid', 'obfs',
+  'password', 'obfspassword', 'presharedkey', 'auth', 'authstr', 'token', 'secret',
+])
+const isSensitiveDetailKey = (key: string) =>
+  SENSITIVE_DETAIL_KEYS.has(key.trim().toLowerCase().replace(/[\s_-]+/g, ''))
+const maskSecretValue = (val: string) => (val ? '••••••••' : '—')
+const maskNodeURI = (uri: string, protocol?: string) => {
+  const schemeMatch = uri.match(/^([a-z][a-z0-9+.-]*):\/\//i)
+  const scheme = schemeMatch?.[1] || protocol?.trim()
+  return scheme ? `${scheme}://••••••••` : '••••••••'
+}
+
 export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
   nodes: CustomNode[]
   loading: boolean
@@ -132,6 +147,15 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
   const [nodeSearch, setNodeSearch] = useState('')
   const [section, setSection] = useState<'subscriptions' | 'nodes'>('subscriptions')
   const [detailNode, setDetailNode] = useState<CustomNode | null>(null)
+  const [revealDetailSecrets, setRevealDetailSecrets] = useState(false)
+  const openDetailNode = (node: CustomNode) => {
+    setRevealDetailSecrets(false)
+    setDetailNode(node)
+  }
+  const closeDetailNode = () => {
+    setDetailNode(null)
+    setRevealDetailSecrets(false)
+  }
   const [groupMoving, setGroupMoving] = useState(false)
   const [subscriptions, setSubscriptions] = useState<CustomNodeSubscription[]>([])
   const [subscriptionsLoading, setSubscriptionsLoading] = useState(false)
@@ -588,7 +612,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
       align: 'right',
       render: (_: unknown, n: CustomNode) => (
         <span className="ui-row-actions custom-node-row-action">
-          <Button size="small" type="text" icon={<Eye />} title="详情" aria-label={`查看 ${n.name || '节点'}`} onClick={() => setDetailNode(n)} />
+          <Button size="small" type="text" icon={<Eye />} title="详情" aria-label={`查看 ${n.name || '节点'}`} onClick={() => openDetailNode(n)} />
           <Button size="small" type="text" icon={<Pencil />} disabled={!!n.subscription_id} title={n.subscription_id ? '由外部订阅托管，无法直接编辑' : '编辑'} aria-label={`编辑 ${n.name || '节点'}`} onClick={() => openNodeEdit(n)} />
           <Button size="small" type="text" icon={<Trash2 />} title="删除" aria-label={`删除 ${n.name || '节点'}`} onClick={() => removeNode(n)} />
         </span>
@@ -741,7 +765,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
               onClick: (event) => {
                 const target = event.target as HTMLElement
                 if (target.closest('.custom-node-row-action, button, input')) return
-                setDetailNode(node)
+                openDetailNode(node)
               },
             })}
             locale={{ emptyText: nodeSearch.trim() || selectedGroup ? '没有匹配的节点' : '暂无节点' }}
@@ -861,8 +885,19 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
         title={detailNode ? nodeDisplayName(detailNode) : '节点详情'}
         className="um-modal"
         open={!!detailNode}
-        onCancel={() => setDetailNode(null)}
-        footer={<Button onClick={() => setDetailNode(null)}>关闭</Button>}
+        onCancel={closeDetailNode}
+        footer={
+          <div className="flex items-center justify-between gap-2 w-full">
+            <Button
+              size="small"
+              icon={revealDetailSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              onClick={() => setRevealDetailSecrets((v) => !v)}
+            >
+              {revealDetailSecrets ? '隐藏凭据' : '显示凭据'}
+            </Button>
+            <Button onClick={closeDetailNode}>关闭</Button>
+          </div>
+        }
         width={MODAL_MD}
       >
         {detailNode ? (
@@ -875,16 +910,25 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
               <dt>URI</dt>
               <dd>
                 {detailNode.detail?.uri ? (
-                  <Typography.Text className="um-detail-value mono" copyable={{ text: detailNode.detail.uri }}>{detailNode.detail.uri}</Typography.Text>
+                  <Typography.Text className="um-detail-value mono" copyable={{ text: detailNode.detail.uri }}>
+                    {revealDetailSecrets ? detailNode.detail.uri : maskNodeURI(detailNode.detail.uri, detailNode.detail.protocol || detailNode.protocol)}
+                  </Typography.Text>
                 ) : <span className="faint">—</span>}
               </dd>
             </div>
-            {detailParams.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd><Typography.Text className="um-detail-value mono" copyable={{ text: value }}>{value}</Typography.Text></dd>
-              </div>
-            ))}
+            {detailParams.map(([label, value]) => {
+              const masked = !revealDetailSecrets && !!value && isSensitiveDetailKey(label)
+              return (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>
+                    <Typography.Text className="um-detail-value mono" copyable={{ text: value }}>
+                      {masked ? maskSecretValue(value) : value}
+                    </Typography.Text>
+                  </dd>
+                </div>
+              )
+            })}
           </dl>
         ) : null}
       </Modal>

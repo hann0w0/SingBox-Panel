@@ -1,9 +1,15 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCustomNode, createCustomNodeSubscription, listCustomNodeSubscriptions, syncCustomNodeSubscription, updateCustomNode } from '../../../lib/api'
 import type { CustomNode, CustomNodeSubscription } from '../../../lib/api'
+import { copyToClipboard } from '../../../lib/util'
 import { message } from '../../../components/kit'
 import { CustomNodesPanel } from './CustomNodesPanel'
+
+vi.mock('../../../lib/util', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../lib/util')>(),
+  copyToClipboard: vi.fn(async () => {}),
+}))
 
 vi.mock('../../../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../lib/api')>(),
@@ -29,6 +35,7 @@ beforeEach(() => {
   vi.mocked(listCustomNodeSubscriptions).mockResolvedValue([])
   vi.mocked(createCustomNode).mockResolvedValue(node)
   vi.mocked(updateCustomNode).mockResolvedValue(node)
+  vi.mocked(copyToClipboard).mockResolvedValue(undefined)
 })
 
 describe('subscription sync feedback', () => {
@@ -264,5 +271,80 @@ describe('新增节点 dialog', () => {
     await screen.findByLabelText('分组')
     expect(screen.queryByText('启用')).toBeNull()
     expect(screen.queryByRole('switch')).toBeNull()
+  })
+})
+
+describe('external node detail credential masking', () => {
+  it('masks URI and sensitive parameters by default, copies plaintext, and toggles visibility', async () => {
+    const secretUri = 'vless://11111111-2222-4333-8444-555555555555@jp.example.com:443?pbk=pub-secret#Tokyo'
+    const secretNode: CustomNode = {
+      id: 42,
+      name: 'Tokyo VLESS',
+      group: 'JP',
+      link: secretUri,
+      protocol: 'vless',
+      address: 'jp.example.com',
+      port: 443,
+      sort_order: 0,
+      all_users: true,
+      user_ids: [],
+      excluded_user_ids: [],
+      params: {},
+      detail: {
+        protocol: 'vless',
+        address: 'jp.example.com',
+        port: 443,
+        uri: secretUri,
+        params: {
+          UUID: '11111111-2222-4333-8444-555555555555',
+          密码: 'top-secret-password',
+          PSK: 'snell-psk-secret',
+          私钥: 'wg-private-key',
+          SNI: 'cdn.example.com',
+        },
+      },
+    }
+
+    await showNodes([secretNode])
+    fireEvent.click(screen.getByRole('button', { name: '查看 Tokyo VLESS' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Tokyo VLESS' })
+    expect(within(dialog).getByText('vless://••••••••')).toBeTruthy()
+    expect(within(dialog).queryByText(secretUri)).toBeNull()
+    expect(within(dialog).queryByText('11111111-2222-4333-8444-555555555555')).toBeNull()
+    expect(within(dialog).queryByText('top-secret-password')).toBeNull()
+    expect(within(dialog).queryByText('snell-psk-secret')).toBeNull()
+    expect(within(dialog).queryByText('wg-private-key')).toBeNull()
+    expect(within(dialog).getByText('cdn.example.com')).toBeTruthy()
+
+    // Copy buttons copy plaintext even while values are masked.
+    const uriRow = within(dialog).getByText('URI').closest('div')!
+    fireEvent.click(within(uriRow).getByRole('button', { name: '复制' }))
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(secretUri))
+
+    const passwordRow = within(dialog).getByText('密码').closest('div')!
+    fireEvent.click(within(passwordRow).getByRole('button', { name: '复制' }))
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('top-secret-password'))
+
+    // Toggle reveal reveals URI and all sensitive parameters.
+    fireEvent.click(within(dialog).getByRole('button', { name: '显示凭据' }))
+    expect(within(dialog).getByText(secretUri)).toBeTruthy()
+    expect(within(dialog).getByText('11111111-2222-4333-8444-555555555555')).toBeTruthy()
+    expect(within(dialog).getByText('top-secret-password')).toBeTruthy()
+    expect(within(dialog).getByText('snell-psk-secret')).toBeTruthy()
+    expect(within(dialog).getByText('wg-private-key')).toBeTruthy()
+
+    // Toggle back hides credentials again.
+    fireEvent.click(within(dialog).getByRole('button', { name: '隐藏凭据' }))
+    expect(within(dialog).queryByText('top-secret-password')).toBeNull()
+
+    // Reopening resets reveal state to masked.
+    fireEvent.click(within(dialog).getByRole('button', { name: '显示凭据' }))
+    expect(within(dialog).getByText('top-secret-password')).toBeTruthy()
+    fireEvent.click(within(dialog.querySelector('footer')!).getByRole('button', { name: '关闭' }))
+    fireEvent.click(screen.getByRole('button', { name: '查看 Tokyo VLESS' }))
+    const reopened = await screen.findByRole('dialog', { name: 'Tokyo VLESS' })
+    expect(within(reopened).queryByText('top-secret-password')).toBeNull()
+    expect(within(reopened).getByText('vless://••••••••')).toBeTruthy()
   })
 })

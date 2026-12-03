@@ -5,6 +5,7 @@ import {
   createOutbound,
   createRule,
   errMsg,
+  isCanceledRequest,
   listSharedRuleSets,
   updateOutbound,
   updateRule,
@@ -1670,7 +1671,7 @@ export function RuleForm({
     listSharedRuleSets(controller.signal)
       .then((rows) => { if (!controller.signal.aborted) setRuleSets(rows) })
       .catch((cause) => {
-        if (!controller.signal.aborted) setRuleSetsError(errMsg(cause))
+        if (!controller.signal.aborted && !isCanceledRequest(cause)) setRuleSetsError(errMsg(cause))
       })
     return () => controller.abort()
   }, [open, ruleSetsRetry])

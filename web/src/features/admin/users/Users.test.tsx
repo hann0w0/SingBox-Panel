@@ -60,3 +60,17 @@ it('shows auxiliary load errors for custom nodes and servers with retry without 
   expect(await screen.findByText('Tokyo')).toBeTruthy()
   expect(screen.getByText('Shared')).toBeTruthy()
 })
+
+it('ignores canceled auxiliary request errors in Users', async () => {
+  vi.mocked(listUsers).mockResolvedValue([{ id: 1, email: 'alice', server_ids: [] }] as unknown as User[])
+  vi.mocked(listCustomNodes).mockRejectedValueOnce(new DOMException('aborted', 'AbortError'))
+  vi.mocked(listServers).mockRejectedValueOnce(new DOMException('aborted', 'AbortError'))
+
+  render(<MemoryRouter><Users /></MemoryRouter>)
+  expect(await screen.findByRole('link', { name: '管理 alice' })).toBeTruthy()
+  await waitFor(() => {
+    expect(listCustomNodes).toHaveBeenCalledTimes(1)
+    expect(listServers).toHaveBeenCalledTimes(1)
+  })
+  expect(screen.queryByText('节点信息加载失败')).toBeNull()
+})

@@ -8,6 +8,7 @@ import type { OutboundBody, OutboundSource } from '../../../lib/api'
 vi.mock('../../../lib/api', () => ({
   createOutbound: vi.fn(), previewOutboundImport: vi.fn(), listOutboundSources: vi.fn(),
   errMsg: (e: Error) => e.message,
+  isCanceledRequest: () => false,
 }))
 vi.mock('../../../lib/configApply', () => ({ showConfigApplyResult: vi.fn() }))
 const draft: OutboundBody = {

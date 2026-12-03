@@ -15,6 +15,7 @@ vi.mock('../../../lib/api', () => ({
   updateRule: vi.fn(),
   listSharedRuleSets: vi.fn(async () => []),
   errMsg: (e: Error) => e.message,
+  isCanceledRequest: () => false,
 }))
 
 vi.mock('../../../lib/configApply', () => ({

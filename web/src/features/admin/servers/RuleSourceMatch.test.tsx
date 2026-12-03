@@ -10,6 +10,7 @@ vi.mock('../../../lib/api', () => ({
     { id: 1, tag: 'geoip-cn', type: 'remote', format: 'binary', url: 'https://example.com/cn.srs' },
   ]),
   errMsg: (e: Error) => e.message,
+  isCanceledRequest: () => false,
 }))
 vi.mock('../../../lib/configApply', () => ({
   applyWithToast: async (_key: string, action: () => Promise<unknown>) => { await action(); return true },

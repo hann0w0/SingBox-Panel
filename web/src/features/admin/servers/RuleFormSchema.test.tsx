@@ -5,14 +5,18 @@ import { createRule, listSharedRuleSets, updateRule } from '../../../lib/api'
 import { DEFAULT_ROUTE_RULE_SCHEMA, validateObjectBySchema } from '../../../lib/singboxSchema'
 import type { RouteRule } from '../../../lib/types'
 
-vi.mock('../../../lib/api', () => ({
-  createRule: vi.fn(),
-  updateRule: vi.fn(),
-  createOutbound: vi.fn(),
-  updateOutbound: vi.fn(),
-  listSharedRuleSets: vi.fn(async () => []),
-  errMsg: (e: Error) => e.message,
-}))
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/api')>()
+  return {
+    createRule: vi.fn(),
+    updateRule: vi.fn(),
+    createOutbound: vi.fn(),
+    updateOutbound: vi.fn(),
+    listSharedRuleSets: vi.fn(async () => []),
+    errMsg: (e: Error) => e.message,
+    isCanceledRequest: actual.isCanceledRequest,
+  }
+})
 vi.mock('../../../lib/configApply', () => ({
   applyWithToast: async (_key: string, action: () => Promise<unknown>) => { await action(); return true },
   showConfigApplyResult: vi.fn(),
@@ -564,5 +568,24 @@ describe('RuleForm JSON Schema integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(screen.queryByText(/规则集加载失败/)).toBeNull())
     expect(listSharedRuleSets).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores canceled shared rule-set load errors inside RuleForm', async () => {
+    vi.mocked(listSharedRuleSets).mockRejectedValueOnce(new DOMException('aborted', 'AbortError'))
+
+    render(
+      <RuleForm
+        serverId={1}
+        rule={null}
+        outboundTags={['direct']}
+        inboundTags={['vless-in']}
+        open
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(listSharedRuleSets).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(/规则集加载失败/)).toBeNull()
   })
 })

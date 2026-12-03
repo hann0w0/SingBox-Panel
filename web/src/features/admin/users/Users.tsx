@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Alert, Button, Table } from '../../../components/kit'
 import type { ColumnsType } from '../../../components/kit'
 import { ChevronRight } from 'lucide-react'
-import { errMsg, listCustomNodes, listServers, listUsers } from '../../../lib/api'
+import { errMsg, isCanceledRequest, listCustomNodes, listServers, listUsers } from '../../../lib/api'
 import type { CustomNode } from '../../../lib/api'
 import type { Server, User } from '../../../lib/types'
 import { formatBytes, relativeTime } from '../../../lib/util'
@@ -57,7 +57,7 @@ export default function Users() {
         if (generation === userLoadRef.current.generation) setUsers(next)
       })
       .catch((e) => {
-        if (generation === userLoadRef.current.generation && !controller.signal.aborted) setLoadError(errMsg(e))
+        if (generation === userLoadRef.current.generation && !controller.signal.aborted && !isCanceledRequest(e)) setLoadError(errMsg(e))
       })
       .finally(() => {
         if (generation === userLoadRef.current.generation) {
@@ -85,7 +85,7 @@ export default function Users() {
         if (generation === nodeLoadRef.current.generation) setNodes(next)
       })
       .catch((e) => {
-        if (generation === nodeLoadRef.current.generation && !controller.signal.aborted) setNodesError(errMsg(e))
+        if (generation === nodeLoadRef.current.generation && !controller.signal.aborted && !isCanceledRequest(e)) setNodesError(errMsg(e))
       })
       .finally(() => {
         if (generation === nodeLoadRef.current.generation) {
@@ -104,7 +104,7 @@ export default function Users() {
         if (generation === serverLoadRef.current.generation) setServers(next)
       })
       .catch((e) => {
-        if (generation === serverLoadRef.current.generation && !controller.signal.aborted) setServersError(errMsg(e))
+        if (generation === serverLoadRef.current.generation && !controller.signal.aborted && !isCanceledRequest(e)) setServersError(errMsg(e))
       })
       .finally(() => {
         if (generation === serverLoadRef.current.generation) {

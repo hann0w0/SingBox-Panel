@@ -12,6 +12,7 @@ vi.mock('../../../lib/api', () => ({
   updateRule: vi.fn(),
   listSharedRuleSets: vi.fn(async () => []),
   errMsg: (error: Error) => error.message,
+  isCanceledRequest: () => false,
 }))
 vi.mock('../../../lib/configApply', () => ({
   applyWithToast: vi.fn(async (_key: string, action: () => Promise<unknown>) => {

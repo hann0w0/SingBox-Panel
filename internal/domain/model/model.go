@@ -564,11 +564,22 @@ type CustomNodeSubscription struct {
 	UpdatedAt             time.Time              `json:"updated_at"`
 }
 
+// StagedRoutingRetention persists a consumer server's staged removal of an
+// outbound referencing a source server's inbound until the consumer's applied
+// configuration revision catches up. Keeping this in the database prevents a
+// panel restart from prematurely revoking the source server's routing
+// credential while the consumer still routes live traffic through it.
+type StagedRoutingRetention struct {
+	ConsumerServerID uint      `gorm:"primaryKey;autoIncrement:false" json:"consumer_server_id"`
+	SourceInboundID  uint      `gorm:"primaryKey;autoIncrement:false;index" json:"source_inbound_id"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
 // AllModels lists every entity for AutoMigrate.
 func AllModels() []any {
 	return []any{
 		&User{}, &UserNodeOrder{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
-		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{},
+		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{},
 	}
 }
 

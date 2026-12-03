@@ -370,7 +370,7 @@ func TestStagedOutboundDeleteRetainsSourceCredentialUntilConsumerApplies(t *test
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	f.app.orch.routingTracker().popApplied(f.target.ID)
+	f.app.orch.routingTracker().popApplied(f.db, f.target.ID)
 
 	// Stage deletion on target (without applying target yet).
 	del := f.call(t, http.MethodDelete, fmt.Sprint(f.target.ID), fmt.Sprintf("outbounds/%d", ob.ID), nil)
@@ -411,5 +411,151 @@ func TestStagedOutboundDeleteRetainsSourceCredentialUntilConsumerApplies(t *test
 	}
 	if w := f.call(t, http.MethodDelete, fmt.Sprint(f.source.ID), fmt.Sprintf("inbounds/%d", f.sourceIB.ID), nil); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 deleting source inbound after consumer applied removal, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestStagedOutboundDeletePersistsAcrossPanelRestart(t *testing.T) {
+	f := newNodeImportFixture(t)
+	f.router.DELETE("/servers/:id/outbounds/:outboundID", f.app.deleteOutbound)
+	f.router.DELETE("/servers/:id/inbounds/:inboundID", f.app.deleteInbound)
+
+	// 1. Create outbound on consumer (target) referencing sourceIB, then mark applied.
+	saved := f.call(t, http.MethodPost, fmt.Sprint(f.target.ID), "outbounds", gin.H{
+		"tag": "via-hk", "type": "vless",
+		"settings":    gin.H{"server": "hk.example.com", "server_port": 443, "uuid": "11111111-2222-4333-8444-555555555555"},
+		"source_kind": model.OutboundSourceInbound, "source_id": f.sourceIB.ID,
+	})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("create outbound: %d %s", saved.Code, saved.Body.String())
+	}
+	var ob model.Outbound
+	if err := f.db.Where("server_id = ?", f.target.ID).First(&ob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&model.Server{}).Where("id = ?", f.target.ID).Updates(map[string]any{
+		"config_initialized":      true,
+		"config_applied_revision": gorm.Expr("config_revision"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.app.orch.routingTracker().popApplied(f.db, f.target.ID)
+
+	// 2. Stage deletion on consumer without applying.
+	del := f.call(t, http.MethodDelete, fmt.Sprint(f.target.ID), fmt.Sprintf("outbounds/%d", ob.ID), nil)
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete outbound: %d %s", del.Code, del.Body.String())
+	}
+
+	var persistedCount int64
+	if err := f.db.Model(&model.StagedRoutingRetention{}).
+		Where("consumer_server_id = ? AND source_inbound_id = ?", f.target.ID, f.sourceIB.ID).
+		Count(&persistedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persistedCount != 1 {
+		t.Fatalf("expected 1 persisted StagedRoutingRetention row, got %d", persistedCount)
+	}
+
+	// 3. Simulate a panel restart with a brand-new Orchestrator and App (empty in-memory state).
+	restartedHub := NewHub(f.db)
+	restartedOrch := NewOrchestrator(f.db, restartedHub)
+	restartedApp := &App{db: f.db, hub: restartedHub, orch: restartedOrch, serverOperations: newKeyedMutex[uint]()}
+	restartedOrch.app = restartedApp
+	restartedRouter := gin.New()
+	restartedRouter.POST("/servers/:id/outbounds", restartedApp.createOutbound)
+	restartedRouter.DELETE("/servers/:id/outbounds/:outboundID", restartedApp.deleteOutbound)
+	restartedRouter.DELETE("/servers/:id/inbounds/:inboundID", restartedApp.deleteInbound)
+
+	// Calling finishConsumerRoutingSync while consumer still has unapplied staged edits must NOT drop the retention.
+	restartedOrch.finishConsumerRoutingSync(f.target.ID)
+	waitForSubscriptionResetPush(t, restartedOrch)
+	if err := f.db.Model(&model.StagedRoutingRetention{}).
+		Where("consumer_server_id = ? AND source_inbound_id = ?", f.target.ID, f.sourceIB.ID).
+		Count(&persistedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persistedCount != 1 {
+		t.Fatalf("retention row dropped before consumer config_applied_revision caught up: count=%d", persistedCount)
+	}
+
+	// After restart, source config must still keep consumer's routing credential, and sourceIB delete must still 409.
+	if err := f.db.First(&f.source, f.source.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	rawAfterRestart, err := restartedOrch.BuildServerConfig(&f.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawAfterRestart), routingOutboundUsername(f.target.ID)) {
+		t.Fatalf("restarted panel prematurely dropped routing credential: %s", rawAfterRestart)
+	}
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/servers/%d/inbounds/%d", f.source.ID, f.sourceIB.ID), nil)
+	rec := httptest.NewRecorder()
+	restartedRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting source inbound after restart while consumer removal is staged, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Re-adding the same outbound after restart clears the DB retention row (and does not treat it as never-applied).
+	body, _ := json.Marshal(gin.H{
+		"tag": "via-hk-2", "type": "vless",
+		"settings":    gin.H{"server": "hk.example.com", "server_port": 443, "uuid": "11111111-2222-4333-8444-555555555555"},
+		"source_kind": model.OutboundSourceInbound, "source_id": f.sourceIB.ID,
+	})
+	rec = httptest.NewRecorder()
+	restartedRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/servers/%d/outbounds", f.target.ID), bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-create outbound after restart: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := f.db.Model(&model.StagedRoutingRetention{}).
+		Where("consumer_server_id = ? AND source_inbound_id = ?", f.target.ID, f.sourceIB.ID).
+		Count(&persistedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persistedCount != 0 {
+		t.Fatalf("re-adding outbound did not clear persisted retention row: count=%d", persistedCount)
+	}
+
+	// Deleting it again must re-persist the retention row because consumer's applied config still uses it.
+	var ob2 model.Outbound
+	if err := f.db.Where("server_id = ?", f.target.ID).First(&ob2).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	restartedRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/servers/%d/outbounds/%d", f.target.ID, ob2.ID), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-delete outbound after restart: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := f.db.Model(&model.StagedRoutingRetention{}).
+		Where("consumer_server_id = ? AND source_inbound_id = ?", f.target.ID, f.sourceIB.ID).
+		Count(&persistedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persistedCount != 1 {
+		t.Fatalf("re-deleting previously applied outbound after restart lost retention row: count=%d", persistedCount)
+	}
+
+	// 5. Once consumer config_applied_revision catches up, finishConsumerRoutingSync cleans up the DB row.
+	if err := f.db.Model(&model.Server{}).Where("id = ?", f.target.ID).Updates(map[string]any{
+		"config_applied_revision": gorm.Expr("config_revision"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	restartedOrch.finishConsumerRoutingSync(f.target.ID)
+	waitForSubscriptionResetPush(t, restartedOrch)
+	if err := f.db.Model(&model.StagedRoutingRetention{}).
+		Where("consumer_server_id = ? AND source_inbound_id = ?", f.target.ID, f.sourceIB.ID).
+		Count(&persistedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persistedCount != 0 {
+		t.Fatalf("retention row not cleaned up after consumer caught up: count=%d", persistedCount)
+	}
+	rawAfterApply, err := restartedOrch.BuildServerConfig(&f.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawAfterApply), routingOutboundUsername(f.target.ID)) {
+		t.Fatalf("source still retained routing credential after consumer applied: %s", rawAfterApply)
 	}
 }

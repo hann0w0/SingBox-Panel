@@ -305,7 +305,7 @@ func (a *App) recordStagedRoutingSourceAdd(consumerServerID, sourceInboundID uin
 	if a == nil || a.orch == nil {
 		return
 	}
-	a.orch.routingTracker().recordAdd(consumerServerID, sourceInboundID)
+	a.orch.routingTracker().recordAdd(a.db, consumerServerID, sourceInboundID)
 }
 
 // recordStagedRoutingSourceRemove retains a source inbound's routing credential
@@ -367,7 +367,7 @@ func (a *App) outboundSourceReferenceCount(db *gorm.DB, kind string, sourceID ui
 		return 0, err
 	}
 	if kind == model.OutboundSourceInbound && a != nil && a.orch != nil {
-		retained := a.orch.routingTracker().activeRetainedConsumers(db, []uint{sourceID})
+		retained := a.orch.routingTracker().activeRetainedConsumers(db, []uint{sourceID}, true)
 		n += int64(len(retained[sourceID]))
 	}
 	return n, nil

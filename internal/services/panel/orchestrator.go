@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
@@ -21,22 +22,27 @@ import (
 )
 
 type stagedRoutingTracker struct {
-	mu      sync.Mutex
-	added   map[uint]map[uint]bool // consumerServerID -> sourceInboundID -> true
-	removed map[uint]map[uint]bool // consumerServerID -> sourceInboundID -> true
+	mu    sync.Mutex
+	added map[uint]map[uint]bool // consumerServerID -> sourceInboundID -> true (session-local newly staged additions)
 }
 
-func (t *stagedRoutingTracker) recordAdd(consumerServerID, sourceInboundID uint) {
+func (t *stagedRoutingTracker) recordAdd(db *gorm.DB, consumerServerID, sourceInboundID uint) {
 	if consumerServerID == 0 || sourceInboundID == 0 {
 		return
 	}
+	var clearedPersisted bool
+	if db != nil {
+		res := db.Where("consumer_server_id = ? AND source_inbound_id = ?", consumerServerID, sourceInboundID).
+			Delete(&model.StagedRoutingRetention{})
+		if res.Error != nil {
+			log.Printf("orchestrator: clear staged routing retention (%d -> %d): %v", consumerServerID, sourceInboundID, res.Error)
+		} else if res.RowsAffected > 0 {
+			clearedPersisted = true
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.removed != nil && t.removed[consumerServerID][sourceInboundID] {
-		delete(t.removed[consumerServerID], sourceInboundID)
-		if len(t.removed[consumerServerID]) == 0 {
-			delete(t.removed, consumerServerID)
-		}
+	if clearedPersisted {
 		return
 	}
 	if t.added == nil {
@@ -68,50 +74,42 @@ func (t *stagedRoutingTracker) recordRemove(db *gorm.DB, consumerServerID, sourc
 		}
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.added != nil && t.added[consumerServerID][sourceInboundID] {
 		delete(t.added[consumerServerID], sourceInboundID)
 		if len(t.added[consumerServerID]) == 0 {
 			delete(t.added, consumerServerID)
 		}
+		t.mu.Unlock()
 		return
 	}
-	if !applied {
+	t.mu.Unlock()
+	if !applied || db == nil {
 		return
 	}
-	if t.removed == nil {
-		t.removed = make(map[uint]map[uint]bool)
+	row := model.StagedRoutingRetention{
+		ConsumerServerID: consumerServerID,
+		SourceInboundID:  sourceInboundID,
 	}
-	if t.removed[consumerServerID] == nil {
-		t.removed[consumerServerID] = make(map[uint]bool)
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		log.Printf("orchestrator: persist staged routing retention (%d -> %d): %v", consumerServerID, sourceInboundID, err)
 	}
-	t.removed[consumerServerID][sourceInboundID] = true
 }
 
-func (t *stagedRoutingTracker) activeRetainedConsumers(db *gorm.DB, inboundIDs []uint) map[uint][]uint {
+func (t *stagedRoutingTracker) activeRetainedConsumers(db *gorm.DB, inboundIDs []uint, cleanup bool) map[uint][]uint {
 	if len(inboundIDs) == 0 || db == nil {
 		return nil
 	}
-	wanted := make(map[uint]bool, len(inboundIDs))
-	for _, id := range inboundIDs {
-		wanted[id] = true
-	}
-	t.mu.Lock()
-	var candidateConsumers []uint
-	byConsumer := make(map[uint][]uint)
-	for consumerID, sources := range t.removed {
-		for inboundID := range sources {
-			if wanted[inboundID] {
-				byConsumer[consumerID] = append(byConsumer[consumerID], inboundID)
-			}
-		}
-		if len(byConsumer[consumerID]) > 0 {
-			candidateConsumers = append(candidateConsumers, consumerID)
-		}
-	}
-	t.mu.Unlock()
-	if len(candidateConsumers) == 0 {
+	var rows []model.StagedRoutingRetention
+	if err := db.Where("source_inbound_id IN ?", inboundIDs).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return nil
+	}
+	byConsumer := make(map[uint][]uint)
+	candidateConsumers := make([]uint, 0, len(rows))
+	for _, row := range rows {
+		if _, seen := byConsumer[row.ConsumerServerID]; !seen {
+			candidateConsumers = append(candidateConsumers, row.ConsumerServerID)
+		}
+		byConsumer[row.ConsumerServerID] = append(byConsumer[row.ConsumerServerID], row.SourceInboundID)
 	}
 	var servers []model.Server
 	if err := db.Select("id", "config_mode", "raw_config", "config_revision", "config_applied_revision").
@@ -119,18 +117,23 @@ func (t *stagedRoutingTracker) activeRetainedConsumers(db *gorm.DB, inboundIDs [
 		return nil
 	}
 	dirtyConsumers := make(map[uint]bool, len(servers))
-	var cleanConsumers []uint
 	for i := range servers {
 		if servers[i].EffectiveConfigMode() == model.ConfigModeManaged && servers[i].ConfigRevision > servers[i].ConfigAppliedRevision {
 			dirtyConsumers[servers[i].ID] = true
-		} else {
-			cleanConsumers = append(cleanConsumers, servers[i].ID)
 		}
 	}
-	if len(cleanConsumers) > 0 {
+	var cleanConsumers []uint
+	for _, consumerID := range candidateConsumers {
+		if !dirtyConsumers[consumerID] {
+			cleanConsumers = append(cleanConsumers, consumerID)
+		}
+	}
+	if cleanup && len(cleanConsumers) > 0 {
+		if err := db.Where("consumer_server_id IN ?", cleanConsumers).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
+			log.Printf("orchestrator: prune caught-up staged routing retentions %v: %v", cleanConsumers, err)
+		}
 		t.mu.Lock()
 		for _, consumerID := range cleanConsumers {
-			delete(t.removed, consumerID)
 			delete(t.added, consumerID)
 		}
 		t.mu.Unlock()
@@ -147,25 +150,46 @@ func (t *stagedRoutingTracker) activeRetainedConsumers(db *gorm.DB, inboundIDs [
 	return out
 }
 
-func (t *stagedRoutingTracker) popApplied(consumerServerID uint) []uint {
+func (t *stagedRoutingTracker) popApplied(db *gorm.DB, consumerServerID uint) []uint {
+	if consumerServerID == 0 {
+		return nil
+	}
+	if db != nil {
+		var srv model.Server
+		err := db.Select("id", "config_mode", "raw_config", "config_revision", "config_applied_revision").
+			First(&srv, consumerServerID).Error
+		if err == nil && srv.EffectiveConfigMode() == model.ConfigModeManaged && srv.ConfigRevision > srv.ConfigAppliedRevision {
+			return nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Printf("orchestrator: inspect consumer %d revision before clearing routing retentions: %v", consumerServerID, err)
+			return nil
+		}
+	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.added != nil {
 		delete(t.added, consumerServerID)
 	}
-	if t.removed == nil {
+	t.mu.Unlock()
+	if db == nil {
 		return nil
 	}
-	sources := t.removed[consumerServerID]
-	delete(t.removed, consumerServerID)
-	if len(sources) == 0 {
+	var inboundIDs []uint
+	if err := db.Model(&model.StagedRoutingRetention{}).
+		Where("consumer_server_id = ?", consumerServerID).
+		Pluck("source_inbound_id", &inboundIDs).Error; err != nil {
+		log.Printf("orchestrator: load staged routing retentions for consumer %d: %v", consumerServerID, err)
 		return nil
 	}
-	out := make([]uint, 0, len(sources))
-	for inboundID := range sources {
-		out = append(out, inboundID)
+	if len(inboundIDs) == 0 {
+		return nil
 	}
-	return out
+	if err := db.Where("consumer_server_id = ? AND source_inbound_id IN ?", consumerServerID, inboundIDs).
+		Delete(&model.StagedRoutingRetention{}).Error; err != nil {
+		log.Printf("orchestrator: delete staged routing retentions for consumer %d: %v", consumerServerID, err)
+		return nil
+	}
+	return inboundIDs
 }
 
 // Orchestrator builds server configs from the database and pushes them to agents.
@@ -352,7 +376,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 			for _, cr := range consumerRows {
 				consumersByIn[cr.SourceID] = append(consumersByIn[cr.SourceID], cr.ServerID)
 			}
-			for inboundID, retainedConsumers := range o.routingTracker().activeRetainedConsumers(db, multiInboundIDs) {
+			for inboundID, retainedConsumers := range o.routingTracker().activeRetainedConsumers(db, multiInboundIDs, persistIdentities) {
 				consumersByIn[inboundID] = append(consumersByIn[inboundID], retainedConsumers...)
 			}
 		}
@@ -717,7 +741,7 @@ func (o *Orchestrator) syncCleanSourceServersBeforeApply(ctx context.Context, co
 }
 
 func (o *Orchestrator) finishConsumerRoutingSync(consumerServerID uint) {
-	removedInboundIDs := o.routingTracker().popApplied(consumerServerID)
+	removedInboundIDs := o.routingTracker().popApplied(o.db, consumerServerID)
 	if len(removedInboundIDs) == 0 {
 		return
 	}

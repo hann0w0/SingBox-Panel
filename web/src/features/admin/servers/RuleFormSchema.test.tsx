@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RuleForm } from './RoutingForms'
-import { createRule, updateRule } from '../../../lib/api'
+import { createRule, listSharedRuleSets, updateRule } from '../../../lib/api'
 import { DEFAULT_ROUTE_RULE_SCHEMA, validateObjectBySchema } from '../../../lib/singboxSchema'
 import type { RouteRule } from '../../../lib/types'
 
@@ -541,5 +541,28 @@ describe('RuleForm JSON Schema integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(await screen.findByText(/必须指定目标出站 outbound/)).toBeTruthy()
     expect(updateRule).not.toHaveBeenCalled()
+  })
+
+  it('surfaces shared rule-set load failure with retry inside RuleForm', async () => {
+    vi.mocked(listSharedRuleSets)
+      .mockRejectedValueOnce(new Error('规则集服务超时'))
+      .mockResolvedValueOnce([{ id: 1, tag: 'geosite-cn', type: 'remote', format: 'binary', url: 'https://example.com/cn.srs' }])
+
+    render(
+      <RuleForm
+        serverId={1}
+        rule={null}
+        outboundTags={['direct']}
+        inboundTags={['vless-in']}
+        open
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('规则集加载失败：规则集服务超时')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.queryByText(/规则集加载失败/)).toBeNull())
+    expect(listSharedRuleSets).toHaveBeenCalledTimes(2)
   })
 })

@@ -187,7 +187,7 @@ describe('InboundForm JSON Schema integration', () => {
     fireEvent.change(editor, { target: { value: JSON.stringify({ ...native, listen_port: 2443 }) } })
 
     // Returning to form preserves client_port=443.
-    fireEvent.click(screen.getByRole('radio', { name: 'Form' }))
+    fireEvent.click(screen.getByRole('radio', { name: '表单' }))
     expect((screen.getByLabelText('连接端口') as HTMLInputElement).value).toBe('443')
     expect((screen.getByLabelText('监听端口') as HTMLInputElement).value).toBe('2443')
     expect((screen.getByLabelText('连接地址') as HTMLInputElement).value).toBe('edge.example.com')

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import {
+  Alert,
   Button,
   Form,
   Input,
@@ -142,6 +143,7 @@ export default function ServerDetail() {
   const [outbounds, setOutbounds] = useState<Outbound[]>([])
   const [rules, setRules] = useState<RouteRule[]>([])
   const [routeUsers, setRouteUsers] = useState<ServerAuthUser[]>([])
+  const [routeUsersError, setRouteUsersError] = useState<string | null>(null)
   const [obOpen, setObOpen] = useState(false)
   const [obEditing, setObEditing] = useState<Outbound | null>(null)
   const [ruleOpen, setRuleOpen] = useState(false)
@@ -230,11 +232,16 @@ export default function ServerDetail() {
         ruleOrderRef.current = ruleRows.value
         setRules(ruleRows.value)
       }
+      setRouteUsersError(null)
       void listServerAuthUsers(targetSID, routeUsersController.signal)
         .then((users) => {
           if (!routeUsersController.signal.aborted && generation === loadGenerationRef.current && currentSIDRef.current === targetSID) setRouteUsers(users)
         })
-        .catch(() => {})
+        .catch((error) => {
+          if (!routeUsersController.signal.aborted && !isCanceledRequest(error) && generation === loadGenerationRef.current && currentSIDRef.current === targetSID) {
+            setRouteUsersError(errMsg(error))
+          }
+        })
         .finally(() => {
           if (routeUsersAbortRef.current === routeUsersController) routeUsersAbortRef.current = null
         })
@@ -373,6 +380,7 @@ export default function ServerDetail() {
     setOutbounds([])
     setRules([])
     setRouteUsers([])
+    setRouteUsersError(null)
     ruleOrderRef.current = []
     setCfgOpen(false)
     setCfgText('')
@@ -544,7 +552,7 @@ export default function ServerDetail() {
       return
     }
     Modal.confirm({
-      title: '同步 Agent?',
+      title: '同步 Agent？',
       okText: '开始同步',
       onOk: async () => {
         const targetSID = sid
@@ -580,7 +588,7 @@ export default function ServerDetail() {
 
   const confirmUninstallAgent = () =>
     Modal.confirm({
-      title: '卸载被控端 Agent?',
+      title: '卸载被控端 Agent？',
       okText: '确认卸载 Agent',
       okType: 'danger',
       content: '面板中的配置会保留。',
@@ -601,8 +609,8 @@ export default function ServerDetail() {
 
   const confirmUninstallSingbox = () =>
     Modal.confirm({
-      title: '卸载 Sing-box?',
-      okText: '确认卸载 Sing-box',
+      title: '卸载 sing-box？',
+      okText: '确认卸载 sing-box',
       okType: 'danger',
       content: '配置目录和面板数据会保留。',
       onOk: async () => {
@@ -618,7 +626,31 @@ export default function ServerDetail() {
             singbox_active: false,
             singbox_version: '',
           } : current)
-          message.success('Sing-box 已卸载，配置和面板数据已保留')
+          message.success('sing-box 已卸载，配置和面板数据已保留')
+        } catch (e) {
+          if (currentSIDRef.current !== targetSID) return
+          throw e
+        } finally {
+          if (currentSIDRef.current === targetSID) setBusy('')
+        }
+      },
+    })
+
+  const confirmRestartSingbox = () =>
+    Modal.confirm({
+      title: '重启 sing-box？',
+      content: '正在传输的连接会短暂中断。',
+      okText: '确认重启',
+      cancelText: '取消',
+      onOk: async () => {
+        const targetSID = sid
+        if (currentSIDRef.current !== targetSID) return
+        setBusy('restart')
+        try {
+          await serviceAction(targetSID, 'restart')
+          if (currentSIDRef.current !== targetSID) return
+          message.success('sing-box 已重启')
+          void load().catch(() => {})
         } catch (e) {
           if (currentSIDRef.current !== targetSID) return
           throw e
@@ -997,6 +1029,15 @@ export default function ServerDetail() {
 
   const rulesTable = (
     <>
+      {routeUsersError && (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          message={`可选路由用户加载失败：${routeUsersError}`}
+          action={<Button size="small" type="text" onClick={() => void loadCurrentServer()}>重试</Button>}
+        />
+      )}
       <Table
         rowKey="id"
         scroll={{ x: 640 }}
@@ -1147,7 +1188,7 @@ export default function ServerDetail() {
               onUninstallAgent={confirmUninstallAgent}
               onImport={openImport}
               onEditConfig={openConfigEditor}
-              onRestart={() => run('restart', () => serviceAction(sid, 'restart'), 'sing-box 已重启')}
+              onRestart={confirmRestartSingbox}
               onExport={() => setFmtOpen(true)}
             />
           </>}
@@ -1191,6 +1232,8 @@ export default function ServerDetail() {
         outboundTags={outboundTags}
         inboundTags={inboundTags}
         users={routeUsers}
+        usersError={routeUsersError}
+        onRetryUsers={loadCurrentServer}
         open={ruleOpen}
         onClose={() => setRuleOpen(false)}
         onSaved={loadCurrentServer}

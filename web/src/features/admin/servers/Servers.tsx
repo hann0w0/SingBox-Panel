@@ -647,7 +647,7 @@ export default function Servers() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="version" label="版本" extra={singboxMethod !== 'script' ? '指定版本请使用官方脚本' : undefined}>
+          <Form.Item name="version" label="版本" extra={singboxMethod !== 'script' ? '指定版本请使用官方安装脚本' : undefined}>
             <Input disabled={singboxMethod !== 'script'} placeholder={singboxMethod === 'script' ? '最新' : '使用软件源最新版本'} />
           </Form.Item>
         </Form>

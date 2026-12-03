@@ -4,6 +4,7 @@ import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Spac
 import {
   createOutbound,
   createRule,
+  errMsg,
   listSharedRuleSets,
   updateOutbound,
   updateRule,
@@ -1508,6 +1509,8 @@ export function RuleForm({
   outboundTags,
   inboundTags,
   users = [],
+  usersError,
+  onRetryUsers,
   ruleSets: assignedRuleSets,
   open,
   onClose,
@@ -1518,6 +1521,8 @@ export function RuleForm({
   outboundTags: string[]
   inboundTags: string[]
   users?: { id: number; name: string; auth_user: string }[]
+  usersError?: string | null
+  onRetryUsers?: () => void
   ruleSets?: RuleSet[]
   open: boolean
   onClose: () => void
@@ -1526,6 +1531,8 @@ export function RuleForm({
   const [form] = Form.useForm()
   const [submitting, setSubmitting] = useState(false)
   const [ruleSets, setRuleSets] = useState<RuleSet[]>(assignedRuleSets ?? [])
+  const [ruleSetsError, setRuleSetsError] = useState<string | null>(null)
+  const [ruleSetsRetry, setRuleSetsRetry] = useState(0)
   const [editorMode, setEditorMode] = useState<'form' | 'json'>('form')
   const [conditions, setConditions] = useState<ConditionRow[]>([])
   const [conditionError, setConditionError] = useState('')
@@ -1659,11 +1666,14 @@ export function RuleForm({
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
+    setRuleSetsError(null)
     listSharedRuleSets(controller.signal)
       .then((rows) => { if (!controller.signal.aborted) setRuleSets(rows) })
-      .catch(() => {})
+      .catch((cause) => {
+        if (!controller.signal.aborted) setRuleSetsError(errMsg(cause))
+      })
     return () => controller.abort()
-  }, [open])
+  }, [open, ruleSetsRetry])
 
   useEffect(() => {
     if (!open) return
@@ -2100,6 +2110,22 @@ export function RuleForm({
           >
             <div className="fm-full space-y-2.5 pb-1">
               {conditionError && <Alert type="error" showIcon message={conditionError} />}
+              {ruleSetsError && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={`规则集加载失败：${ruleSetsError}`}
+                  action={<Button size="small" type="text" onClick={() => setRuleSetsRetry((v) => v + 1)}>重试</Button>}
+                />
+              )}
+              {usersError && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={`可选用户加载失败：${usersError}`}
+                  action={onRetryUsers ? <Button size="small" type="text" onClick={onRetryUsers}>重试</Button> : undefined}
+                />
+              )}
               {conditions.length === 0 ? (
                 <div className="rounded-[7px] border border-dashed border-[var(--inbound-line-strong)] px-3 py-2.5 text-[13px] text-muted-foreground">
                   {requiresCondition ? '请至少添加一个匹配条件（如需兜底请修改服务器默认出站）' : '未设置条件，将作用于全部流量'}

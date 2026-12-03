@@ -177,10 +177,18 @@ function TableRoot<T extends object>({
             <TableRow>
               {visible.map((column, i) => {
                 const index = columns.indexOf(column)
+                const ariaSort = column.sorter
+                  ? sorting?.index === index
+                    ? sorting.order === 'ascend'
+                      ? 'ascending'
+                      : 'descending'
+                    : 'none'
+                  : undefined
                 return (
                   <TableHead
                     className="ui-table-cell"
                     key={column.key ?? i}
+                    aria-sort={ariaSort}
                     style={{
                       textAlign: column.align,
                       ...(column.fixed

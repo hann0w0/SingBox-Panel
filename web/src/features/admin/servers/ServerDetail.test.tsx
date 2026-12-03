@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, reorderRules, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
@@ -13,7 +13,7 @@ import { message } from '../../../components/kit/feedback'
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderRules: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -23,10 +23,11 @@ vi.mock('./RoutingForms', () => ({
 vi.mock('./ServerDialogs', () => ({ ConfigEditorModal: () => null, ImportPreviewModal: () => null, InstallSingboxModal: () => null }))
 vi.mock('./NodeFormatsModal', () => ({ NodeFormatsExportModal: () => null }))
 vi.mock('./ServerOverviewCard', () => ({
-  ServerOverviewCard: ({ onUninstallAgent, onUninstallSingbox }: { onUninstallAgent?: () => void; onUninstallSingbox?: () => void }) => (
+  ServerOverviewCard: ({ onUninstallAgent, onUninstallSingbox, onRestart }: { onUninstallAgent?: () => void; onUninstallSingbox?: () => void; onRestart?: () => void }) => (
     <div>
       <button type="button" onClick={onUninstallAgent}>触发卸载 Agent</button>
       <button type="button" onClick={onUninstallSingbox}>触发卸载 sing-box</button>
+      <button type="button" onClick={onRestart}>触发重启 sing-box</button>
     </div>
   ),
 }))
@@ -270,15 +271,15 @@ it('shows uninstall agent and sing-box failures inline in the confirm dialog wit
   await screen.findByRole('button', { name: '触发卸载 Agent' })
 
   fireEvent.click(screen.getByRole('button', { name: '触发卸载 Agent' }))
-  const agentDialog = screen.getByRole('alertdialog')
-  fireEvent.click(within(agentDialog).getByRole('button', { name: /确认卸载 Agent/ }))
+  const agentDialog = screen.getByRole('alertdialog', { name: '卸载被控端 Agent？' })
+  fireEvent.click(within(agentDialog).getByRole('button', { name: '确认卸载 Agent' }))
   expect((await within(agentDialog).findByRole('alert')).textContent).toContain('Agent 卸载失败')
   expect(errorToast).not.toHaveBeenCalled()
   fireEvent.click(within(agentDialog).getByRole('button', { name: '取消' }))
 
   fireEvent.click(screen.getByRole('button', { name: '触发卸载 sing-box' }))
-  const sbDialog = screen.getByRole('alertdialog')
-  fireEvent.click(within(sbDialog).getByRole('button', { name: /确认卸载/ }))
+  const sbDialog = screen.getByRole('alertdialog', { name: '卸载 sing-box？' })
+  fireEvent.click(within(sbDialog).getByRole('button', { name: '确认卸载 sing-box' }))
   expect((await within(sbDialog).findByRole('alert')).textContent).toContain('sing-box 卸载失败')
   expect(errorToast).not.toHaveBeenCalled()
 })
@@ -312,4 +313,31 @@ it('limits route rule drag initiation to the drag handle and uses user-facing ru
   fireEvent.dragEnd(firstHandle, { dataTransfer })
 
   await waitFor(() => expect(reorderRules).toHaveBeenCalledWith(1, [902, 901]))
+})
+
+it('asks for confirmation before restarting sing-box', async () => {
+  vi.mocked(serviceAction).mockResolvedValue({ ok: true, output: '' })
+  mount('/admin/servers/1')
+  await screen.findByRole('button', { name: '触发重启 sing-box' })
+
+  fireEvent.click(screen.getByRole('button', { name: '触发重启 sing-box' }))
+  const dialog = screen.getByRole('alertdialog', { name: '重启 sing-box？' })
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  expect(serviceAction).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: '触发重启 sing-box' }))
+  const confirmed = screen.getByRole('alertdialog', { name: '重启 sing-box？' })
+  fireEvent.click(within(confirmed).getByRole('button', { name: '确认重启' }))
+  await waitFor(() => expect(serviceAction).toHaveBeenCalledWith(1, 'restart'))
+})
+
+it('surfaces route auth user load failures with retry in the rules section', async () => {
+  vi.mocked(listServerAuthUsers)
+    .mockRejectedValueOnce(new Error('用户接口不可用'))
+    .mockResolvedValueOnce([alice])
+  mount('/admin/servers/1/rules')
+  expect(await screen.findByText('可选路由用户加载失败：用户接口不可用')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(screen.queryByText(/可选路由用户加载失败/)).toBeNull())
+  expect(listServerAuthUsers).toHaveBeenCalledTimes(2)
 })

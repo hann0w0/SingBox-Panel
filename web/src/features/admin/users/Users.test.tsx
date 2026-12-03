@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { listCustomNodes, listServers, listUsers } from '../../../lib/api'
@@ -39,4 +39,24 @@ it('shows assigned servers and visible external groups with exclusions, deduplic
   expect(within(bobRow).queryByText('Personal')).toBeNull()
   const carolRow = screen.getByRole('link', { name: '管理 carol' }).closest('tr')!
   expect(within(carolRow).getByText('未分配')).toBeTruthy()
+})
+
+it('shows auxiliary load errors for custom nodes and servers with retry without blocking the user table', async () => {
+  vi.mocked(listUsers).mockResolvedValue([{ id: 1, email: 'alice', server_ids: [10] }] as unknown as User[])
+  vi.mocked(listCustomNodes)
+    .mockRejectedValueOnce(new Error('外部节点服务失败'))
+    .mockResolvedValueOnce([{ id: 1, all_users: true, excluded_user_ids: [], user_ids: [], group: 'Shared' }] as unknown as CustomNode[])
+  vi.mocked(listServers)
+    .mockRejectedValueOnce(new Error('服务器列表失败'))
+    .mockResolvedValueOnce([{ id: 10, name: 'Tokyo' }] as Server[])
+
+  render(<MemoryRouter><Users /></MemoryRouter>)
+  expect(await screen.findByRole('link', { name: '管理 alice' })).toBeTruthy()
+  expect(await screen.findByText(/外部节点：外部节点服务失败/)).toBeTruthy()
+  expect(screen.getByText(/服务器名称：服务器列表失败/)).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(screen.queryByText('节点信息加载失败')).toBeNull())
+  expect(await screen.findByText('Tokyo')).toBeTruthy()
+  expect(screen.getByText('Shared')).toBeTruthy()
 })

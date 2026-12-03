@@ -116,7 +116,7 @@ describe('Node 6 form & schema regressions', () => {
       ],
     }, null, 2)
     fireEvent.change(editor, { target: { value: multiUserJson } })
-    fireEvent.click(screen.getByRole('radio', { name: 'Form' }))
+    fireEvent.click(screen.getByRole('radio', { name: '表单' }))
     await waitFor(() => expect(screen.queryByLabelText('inbound.json')).toBeTruthy())
     expect(screen.getByText(/当前处于单用户模式/)).toBeTruthy()
 

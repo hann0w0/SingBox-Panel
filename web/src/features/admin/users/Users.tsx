@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Table } from '../../../components/kit'
+import { Alert, Button, Table } from '../../../components/kit'
 import type { ColumnsType } from '../../../components/kit'
 import { ChevronRight } from 'lucide-react'
 import { errMsg, listCustomNodes, listServers, listUsers } from '../../../lib/api'
@@ -17,10 +17,11 @@ export default function Users() {
   const [servers, setServers] = useState<Server[]>([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [, setNodesLoading] = useState(false)
-  const [, setNodesError] = useState<string | null>(null)
+  const [nodesError, setNodesError] = useState<string | null>(null)
+  const [serversError, setServersError] = useState<string | null>(null)
   const userLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
   const nodeLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
+  const serverLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
   const serverNamesByUser = useMemo(() => {
     const names = new Map(servers.map((server) => [server.id, server.name]))
     return new Map(users.map((user) => [user.id, (user.server_ids ?? []).map((id) => names.get(id) ?? `#${id}`)]))
@@ -78,7 +79,6 @@ export default function Users() {
     const controller = new AbortController()
     const generation = ++nodeLoadRef.current.generation
     nodeLoadRef.current.controller = controller
-    setNodesLoading(true)
     setNodesError(null)
     listCustomNodes(controller.signal)
       .then((next) => {
@@ -90,7 +90,25 @@ export default function Users() {
       .finally(() => {
         if (generation === nodeLoadRef.current.generation) {
           nodeLoadRef.current.controller = null
-          setNodesLoading(false)
+        }
+      })
+  }
+  const loadServers = () => {
+    serverLoadRef.current.controller?.abort()
+    const controller = new AbortController()
+    const generation = ++serverLoadRef.current.generation
+    serverLoadRef.current.controller = controller
+    setServersError(null)
+    listServers(controller.signal)
+      .then((next) => {
+        if (generation === serverLoadRef.current.generation) setServers(next)
+      })
+      .catch((e) => {
+        if (generation === serverLoadRef.current.generation && !controller.signal.aborted) setServersError(errMsg(e))
+      })
+      .finally(() => {
+        if (generation === serverLoadRef.current.generation) {
+          serverLoadRef.current.controller = null
         }
       })
   }
@@ -102,15 +120,11 @@ export default function Users() {
     }
   }, [])
   useEffect(() => {
-    const controller = new AbortController()
-    listServers(controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) setServers(next)
-      })
-      .catch(() => {
-        // Names are decoration for the 服务器 column; counts still render.
-      })
-    return () => controller.abort()
+    loadServers()
+    return () => {
+      serverLoadRef.current.generation++
+      serverLoadRef.current.controller?.abort()
+    }
   }, [])
 
   const lastActive = (u: User) => {
@@ -190,8 +204,22 @@ export default function Users() {
     },
   ]
 
+  const auxErrors = [
+    nodesError ? `外部节点：${nodesError}` : '',
+    serversError ? `服务器名称：${serversError}` : '',
+  ].filter(Boolean)
+
   return (
     <>
+      {!loadError && auxErrors.length > 0 && (
+        <Alert
+          className="request-state-alert request-state-stale"
+          type="warning"
+          showIcon
+          message={<span className="request-state-msg"><b>节点信息加载失败</b><span>{auxErrors.join('；')}</span></span>}
+          action={<Button size="small" type="text" onClick={() => { if (nodesError) loadNodes(); if (serversError) loadServers() }}>重试</Button>}
+        />
+      )}
       <RequestState loading={loading} error={loadError} hasData={users.length > 0} empty={!loading && !loadError && users.length === 0} emptyDescription="暂无用户" onRetry={load}>
         <Table<User>
           rowKey="id"

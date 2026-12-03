@@ -37,6 +37,7 @@ type App struct {
 	engine              *gin.Engine
 	startedAt           time.Time
 	login               *loginGuard
+	loginSoftSleep      func(ctx context.Context, delay time.Duration) bool
 	customSubscriptions *customNodeSubscriptionManager
 	wsLimiter           *wsHandshakeLimiter
 	wsLimiterMu         sync.Mutex
@@ -206,14 +207,14 @@ func (a *App) routes() *gin.Engine {
 	r.GET("/api/agent/download", a.handleAgentDownload)
 	r.GET("/api/agent/checksum", a.handleAgentChecksum)
 	r.GET("/api/agent/ws", a.handleAgentWS)
-	r.POST("/api/auth/login", a.handleLogin)
+	r.POST("/api/auth/login", apiNoStoreMiddleware(), a.handleLogin)
 	r.GET(a.cfg.Subscription.PathPrefix+"/:token", a.handleSubscription)
 	r.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	r.GET("/api/ready", a.handleReady)
 
 	// Authenticated user endpoints.
 	user := r.Group("/api")
-	user.Use(a.auth.Middleware())
+	user.Use(apiNoStoreMiddleware(), a.auth.Middleware())
 	{
 		user.POST("/auth/logout", a.handleLogout)
 		user.GET("/user/me", a.handleMe)
@@ -235,7 +236,7 @@ func (a *App) routes() *gin.Engine {
 
 	// Admin endpoints.
 	admin := r.Group("/api/admin")
-	admin.Use(a.auth.Middleware(), AdminOnly())
+	admin.Use(apiNoStoreMiddleware(), a.auth.Middleware(), AdminOnly())
 	{
 		admin.GET("/overview", a.adminOverview)
 		admin.GET("/schemas", a.getSchemas)
@@ -778,6 +779,13 @@ func originFromBaseURL(raw string) string {
 		return ""
 	}
 	return normalizeOriginURL(u)
+}
+
+func apiNoStoreMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Next()
+	}
 }
 
 func securityHeadersMiddleware(baseURL string) gin.HandlerFunc {

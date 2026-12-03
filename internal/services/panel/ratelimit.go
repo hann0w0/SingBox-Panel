@@ -26,6 +26,7 @@ import (
 type loginGuard struct {
 	mu      sync.Mutex
 	entries map[string]*guardEntry
+	nowFn   func() time.Time
 }
 
 type guardEntry struct {
@@ -37,8 +38,10 @@ type guardEntry struct {
 const (
 	// Attempts allowed before throttling kicks in.
 	freeAttempts = 5
-	// Failures for ONE (source address, account) pair before it is hard-blocked
-	// before password hashing, while still allowing recovery from a few typos.
+	// Failures for ONE (source address, account) pair before its exponential
+	// backoff is enforced prior to password hashing (fails 6–9 and beyond).
+	pairBackoffFails = freeAttempts + 1
+	// Failures for ONE (source address, account) pair before long-window blocking.
 	pairHardFails = 10
 	// Failures from ONE source address before it is hard-blocked before any
 	// password work. Set high enough that a human mistyping never reaches it;
@@ -47,6 +50,10 @@ const (
 	// First cooldown after the free attempts are spent; doubles per failure.
 	baseBackoff = 5 * time.Second
 	maxBackoff  = 5 * time.Minute
+	// Bounded cross-IP soft throttling on acctKey: slows distributed credential
+	// stuffing without ever hard-blocking a legitimate user who knows the password.
+	acctSoftBaseDelay = 250 * time.Millisecond
+	acctSoftMaxDelay  = 2 * time.Second
 	// Entries idle for longer than this are dropped.
 	guardTTL        = 30 * time.Minute
 	maxGuardEntries = 8192
@@ -59,19 +66,27 @@ func newLoginGuard() *loginGuard {
 	return &loginGuard{entries: map[string]*guardEntry{}}
 }
 
+func (g *loginGuard) now() time.Time {
+	if g.nowFn != nil {
+		return g.nowFn()
+	}
+	return time.Now()
+}
+
 // retryAfter reports how long the caller must wait, or 0 when allowed. It is
 // read-only: probing must not keep an entry alive or extend a block.
 func (g *loginGuard) retryAfter(keys ...string) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.sweepLocked(time.Now())
+	now := g.now()
+	g.sweepLocked(now)
 	var worst time.Duration
 	for _, k := range keys {
 		e := g.entries[k]
 		if e == nil {
 			continue
 		}
-		if d := time.Until(e.blocked); d > worst {
+		if d := e.blocked.Sub(now); d > worst {
 			worst = d
 		}
 	}
@@ -84,19 +99,46 @@ func (g *loginGuard) retryAfter(keys ...string) time.Duration {
 func (g *loginGuard) retryAfterHard(key string, minFails int) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.sweepLocked(time.Now())
+	now := g.now()
+	g.sweepLocked(now)
 	e := g.entries[key]
 	if e == nil || e.fails < minFails {
 		return 0
 	}
-	return time.Until(e.blocked)
+	return e.blocked.Sub(now)
+}
+
+// softDelay reports a bounded pre-password delay for an account experiencing
+// cross-IP failed logins. Unlike retryAfterHard, it never hard-blocks a request
+// outright so a stranger cannot lock an administrator out of their own panel.
+func (g *loginGuard) softDelay(key string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	g.sweepLocked(now)
+	e := g.entries[key]
+	if e == nil || e.fails <= freeAttempts || !e.blocked.After(now) {
+		return 0
+	}
+	shift := e.fails - freeAttempts - 1
+	if shift > 10 {
+		shift = 10
+	}
+	delay := acctSoftBaseDelay << shift
+	if delay > acctSoftMaxDelay || delay <= 0 {
+		delay = acctSoftMaxDelay
+	}
+	if remaining := e.blocked.Sub(now); remaining < delay {
+		delay = remaining
+	}
+	return delay
 }
 
 // fail records a failed attempt against every key.
 func (g *loginGuard) fail(keys ...string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := time.Now()
+	now := g.now()
 	for _, k := range keys {
 		e := g.entries[k]
 		if e == nil {
@@ -111,7 +153,11 @@ func (g *loginGuard) fail(keys ...string) {
 		e.fails++
 		e.lastFail = now
 		if e.fails > freeAttempts {
-			backoff := baseBackoff << (e.fails - freeAttempts - 1)
+			shift := e.fails - freeAttempts - 1
+			if shift > 10 {
+				shift = 10
+			}
+			backoff := baseBackoff << shift
 			if backoff > maxBackoff || backoff <= 0 {
 				backoff = maxBackoff
 			}

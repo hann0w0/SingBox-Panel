@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -47,6 +48,23 @@ func (a *App) loginFailed(c *gin.Context, ipKey, pairKey, acctKey string) {
 	c.JSON(http.StatusUnauthorized, gin.H{"error": "用户名或密码错误"})
 }
 
+func (a *App) waitLoginSoftDelay(ctx context.Context, delay time.Duration) bool {
+	if delay <= 0 {
+		return true
+	}
+	if a.loginSoftSleep != nil {
+		return a.loginSoftSleep(ctx, delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (a *App) handleLogin(c *gin.Context) {
 	var req loginReq
 	if !bindJSONLimit(c, &req, maxLoginJSONBytes) {
@@ -68,10 +86,10 @@ func (a *App) handleLogin(c *gin.Context) {
 		return
 	}
 
-	// Nothing is rejected before the password is checked except a source address
-	// that is clearly hammering the endpoint — so whoever knows the password can
-	// always get in, and neither a stranger typing the owner's username nor the
-	// owner's own typos can lock the panel.
+	// Only caller-controlled keys (ip and ip|account) may hard-reject before
+	// checking the password. Pure acctKey never hard-blocks so a stranger
+	// cannot lock the owner out of their panel; instead it applies a bounded
+	// soft delay to slow cross-IP brute forcing.
 	peerKey := rateLimitPeerKey(clientIP(c))
 	ipKey := "ip:" + peerKey
 	accountSum := sha256.Sum256([]byte(account))
@@ -82,9 +100,14 @@ func (a *App) handleLogin(c *gin.Context) {
 		tooMany(c, wait)
 		return
 	}
-	if wait := a.login.retryAfterHard(pairKey, pairHardFails); wait > 0 {
+	if wait := a.login.retryAfterHard(pairKey, pairBackoffFails); wait > 0 {
 		tooMany(c, wait)
 		return
+	}
+	if delay := a.login.softDelay(acctKey); delay > 0 {
+		if !a.waitLoginSoftDelay(c.Request.Context(), delay) {
+			return
+		}
 	}
 
 	// Case-insensitive username match (the stored name preserves its case).

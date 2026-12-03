@@ -247,6 +247,14 @@ func (o *Orchestrator) buildServerConfigReadOnly(srv *model.Server, projection *
 	return o.buildServerConfigWithMode(srv, projection, false)
 }
 
+func inGormTransaction(db *gorm.DB) bool {
+	if db == nil || db.Statement == nil {
+		return false
+	}
+	_, ok := db.Statement.ConnPool.(gorm.TxCommitter)
+	return ok
+}
+
 func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *singbox.ConfigProjection, persistIdentities bool) ([]byte, error) {
 	if srv.EffectiveConfigMode() == model.ConfigModeRaw {
 		if !json.Valid(srv.RawConfig) {
@@ -254,14 +262,37 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 		}
 		return append([]byte(nil), srv.RawConfig...), nil
 	}
+	if inGormTransaction(o.db) {
+		return o.buildServerConfigWithDB(o.db, srv, projection, persistIdentities)
+	}
 	var result []byte
 	entered := false
 	err := o.db.Transaction(func(db *gorm.DB) error {
 		entered = true
-		var inbounds []model.Inbound
-		if err := db.Where("server_id = ? AND enabled = ?", srv.ID, true).Find(&inbounds).Error; err != nil {
-			return fmt.Errorf("load inbounds for server %d: %w", srv.ID, err)
+		var txErr error
+		result, txErr = o.buildServerConfigWithDB(db, srv, projection, persistIdentities)
+		return txErr
+	})
+	if err != nil {
+		if !entered {
+			return nil, fmt.Errorf("load inbounds for server %d: %w", srv.ID, err)
 		}
+		return nil, err
+	}
+	return result, nil
+}
+
+func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, projection *singbox.ConfigProjection, persistIdentities bool) ([]byte, error) {
+	if srv.EffectiveConfigMode() == model.ConfigModeRaw {
+		if !json.Valid(srv.RawConfig) {
+			return nil, fmt.Errorf("server raw config is not valid JSON")
+		}
+		return append([]byte(nil), srv.RawConfig...), nil
+	}
+	var inbounds []model.Inbound
+	if err := db.Where("server_id = ? AND enabled = ?", srv.ID, true).Find(&inbounds).Error; err != nil {
+		return nil, fmt.Errorf("load inbounds for server %d: %w", srv.ID, err)
+	}
 
 		var (
 			multiInboundIDs  []uint
@@ -271,14 +302,14 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 			var st singbox.InboundSettings
 			if len(ib.Settings) > 0 {
 				if err := json.Unmarshal(ib.Settings, &st); err != nil {
-					return fmt.Errorf("inbound %q settings: %w", ib.Tag, err)
+					return nil, fmt.Errorf("inbound %q settings: %w", ib.Tag, err)
 				}
 			}
 			if err := st.ValidateMultiUser(string(ib.Type)); err != nil {
-				return fmt.Errorf("inbound %q settings: %w", ib.Tag, err)
+				return nil, fmt.Errorf("inbound %q settings: %w", ib.Tag, err)
 			}
 			if err := resolveInboundListen(srv, &st); err != nil {
-				return fmt.Errorf("inbound %q: %w", ib.Tag, err)
+				return nil, fmt.Errorf("inbound %q: %w", ib.Tag, err)
 			}
 			parsedInSettings[i] = st
 			if st.UseMultiUser(string(ib.Type)) {
@@ -293,14 +324,14 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 		)
 		if len(multiInboundIDs) > 0 {
 			if err := db.Where("enabled = ?", true).Order("id").Find(&enabledUsers).Error; err != nil {
-				return fmt.Errorf("load users for server %d: %w", srv.ID, err)
+				return nil, fmt.Errorf("load users for server %d: %w", srv.ID, err)
 			}
 			var forwards []model.UserForward
 			if err := db.Where("server_id = ? AND inbound_id IN ? AND user_id IN (?)",
 				srv.ID, multiInboundIDs,
 				db.Model(&model.User{}).Select("id").Where("forwarding_enabled = ?", true),
 			).Order("id").Find(&forwards).Error; err != nil {
-				return fmt.Errorf("load forwards for server %d: %w", srv.ID, err)
+				return nil, fmt.Errorf("load forwards for server %d: %w", srv.ID, err)
 			}
 			for _, f := range forwards {
 				forwardsByIn[f.InboundID] = append(forwardsByIn[f.InboundID], f)
@@ -313,7 +344,7 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 				Select("DISTINCT source_id, server_id").
 				Where("source_kind = ? AND source_id IN ?", model.OutboundSourceInbound, multiInboundIDs).
 				Scan(&consumerRows).Error; err != nil {
-				return fmt.Errorf("load routing users for server %d: %w", srv.ID, err)
+				return nil, fmt.Errorf("load routing users for server %d: %w", srv.ID, err)
 			}
 			for _, cr := range consumerRows {
 				consumersByIn[cr.SourceID] = append(consumersByIn[cr.SourceID], cr.ServerID)
@@ -331,14 +362,14 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 				st.SingleUser = false
 				loadedUsers, loadErr := resolveProxyUsersForInbound(db, &ib, st, enabledUsers, forwardsByIn[ib.ID], true, persistIdentities)
 				if loadErr != nil {
-					return fmt.Errorf("load users for inbound %q: %w", ib.Tag, loadErr)
+					return nil, fmt.Errorf("load users for inbound %q: %w", ib.Tag, loadErr)
 				}
 				users = loadedUsers
 				// Other servers may route through this inbound; each consumer needs
 				// its own dedicated credential in this server's config.
 				routingUsers, routeErr := routingIdentitiesFromConsumers(srv, ib.ID, consumersByIn[ib.ID])
 				if routeErr != nil {
-					return fmt.Errorf("load routing users for inbound %q: %w", ib.Tag, routeErr)
+					return nil, fmt.Errorf("load routing users for inbound %q: %w", ib.Tag, routeErr)
 				}
 				users = append(users, routingUsers...)
 			} else {
@@ -358,15 +389,15 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 		// belongs in this server's config when one of its rules references it.
 		var ruleRows []model.RouteRule
 		if err := db.Where("server_id = ? AND enabled = ?", srv.ID, true).Order("sort, id").Find(&ruleRows).Error; err != nil {
-			return fmt.Errorf("load route rules for server %d: %w", srv.ID, err)
+			return nil, fmt.Errorf("load route rules for server %d: %w", srv.ID, err)
 		}
 		ruleRows, err := materializeForwardRoutes(db, srv.ID, inbounds, ruleRows)
 		if err != nil {
-			return fmt.Errorf("load forward routes for server %d: %w", srv.ID, err)
+			return nil, fmt.Errorf("load forward routes for server %d: %w", srv.ID, err)
 		}
 		privateTags, err := privateOutboundTagsForRules(db, ruleRows)
 		if err != nil {
-			return fmt.Errorf("load private outbounds for server %d: %w", srv.ID, err)
+			return nil, fmt.Errorf("load private outbounds for server %d: %w", srv.ID, err)
 		}
 
 		// Outbounds: shared server rows plus the private exits actually referenced
@@ -378,14 +409,14 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 			query = db.Where("(server_id = ? AND owner_user_id = 0) OR (server_id = 0 AND owner_user_id <> 0 AND tag IN ?)", srv.ID, privateTags)
 		}
 		if err := query.Order("sort").Find(&obRows).Error; err != nil {
-			return fmt.Errorf("load outbounds for server %d: %w", srv.ID, err)
+			return nil, fmt.Errorf("load outbounds for server %d: %w", srv.ID, err)
 		}
 		obs := make([]singbox.OutboundInput, 0, len(obRows))
 		privateByTag := make(map[string]model.Outbound)
 		seenTags := make(map[string]bool, len(obRows))
 		for _, ob := range obRows {
 			if seenTags[ob.Tag] {
-				return fmt.Errorf("outbound tag %q is defined by both a shared and a private outbound", ob.Tag)
+				return nil, fmt.Errorf("outbound tag %q is defined by both a shared and a private outbound", ob.Tag)
 			}
 			seenTags[ob.Tag] = true
 			if ob.OwnerUserID != 0 {
@@ -394,7 +425,7 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 			var os outboundStoredSettings
 			if len(ob.Settings) > 0 {
 				if err := json.Unmarshal(ob.Settings, &os); err != nil {
-					return fmt.Errorf("outbound %q settings: %w", ob.Tag, err)
+					return nil, fmt.Errorf("outbound %q settings: %w", ob.Tag, err)
 				}
 			}
 			// Node-imported outbounds follow their source, so edits there apply
@@ -411,7 +442,7 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 					ob.Type = client.Type
 				} else {
 					if errors.Is(err, errNodeAddress) {
-						return fmt.Errorf("outbound %q: %w", ob.Tag, err)
+						return nil, fmt.Errorf("outbound %q: %w", ob.Tag, err)
 					}
 					log.Printf("orchestrator: outbound %q on server %d keeps its imported snapshot: %v", ob.Tag, srv.ID, err)
 				}
@@ -426,24 +457,24 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 		rules := make([]singbox.RuleInput, 0, len(ruleRows))
 		for _, r := range ruleRows {
 			if !builtinOutboundTags[r.Outbound] && !seenTags[r.Outbound] && !singbox.OverlayHasOutbound(srv.ConfigOverlay, r.Outbound) {
-				return fmt.Errorf("route rule %d references missing outbound %q", r.ID, r.Outbound)
+				return nil, fmt.Errorf("route rule %d references missing outbound %q", r.ID, r.Outbound)
 			}
 			var ri singbox.RuleInput
 			if len(r.Match) > 0 {
 				if err := json.Unmarshal(r.Match, &ri); err != nil {
-					return fmt.Errorf("route rule %d match: %w", r.ID, err)
+					return nil, fmt.Errorf("route rule %d match: %w", r.ID, err)
 				}
 			}
 			if outbound, private := privateByTag[r.Outbound]; private {
 				if err := validatePrivateRouteScope(db, srv.ID, outbound, ri); err != nil {
-					return err
+					return nil, err
 				}
 			}
 			ri.Outbound = r.Outbound
 			rules = append(rules, ri)
 		}
 		if srv.FinalOutbound != "" && srv.FinalOutbound != "direct" && !seenTags[srv.FinalOutbound] && !singbox.OverlayHasOutbound(srv.ConfigOverlay, srv.FinalOutbound) {
-			return fmt.Errorf("final references missing outbound %q", srv.FinalOutbound)
+			return nil, fmt.Errorf("final references missing outbound %q", srv.FinalOutbound)
 		}
 
 		// Rule-sets.
@@ -463,7 +494,7 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 			Where("server_rule_sets.server_id = ?", srv.ID).
 			Order("rule_sets.id").
 			Scan(&rsRows).Error; err != nil {
-			return fmt.Errorf("load rule sets for server %d: %w", srv.ID, err)
+			return nil, fmt.Errorf("load rule sets for server %d: %w", srv.ID, err)
 		}
 		rsets := make([]singbox.RuleSetInput, 0, len(rsRows))
 		for _, rs := range rsRows {
@@ -488,7 +519,7 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 			input.ProjectionOnly = true
 			var overlay singbox.ConfigOverlay
 			if err := json.Unmarshal(srv.ConfigOverlay, &overlay); err != nil {
-				return fmt.Errorf("decode preserved config: %w", err)
+				return nil, fmt.Errorf("decode preserved config: %w", err)
 			}
 			// Imported configurations keep their existing control endpoints. Do not
 			// replace a custom service or claim ports the original did not use.
@@ -519,44 +550,34 @@ func (o *Orchestrator) buildServerConfigWithMode(srv *model.Server, projection *
 		}
 		rendered, err := singbox.BuildServerConfig(input)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if singbox.HasConfigOverlay(srv.ConfigOverlay) && projection == nil {
 			merged, err := singbox.ApplyConfigOverlay(srv.ConfigOverlay, p)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			parsed, err := singbox.ParseServerConfig(merged)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			// Unknown conditions (for example invert or logical subrules) can
 			// change the scope of a route whose form fields look user-specific.
 			// Validate the actual merged file before it can expose a private exit.
 			if err := validateImportedPrivateRouting(db, srv.ID, parsed, merged); err != nil {
-				return err
+				return nil, err
 			}
-			result = merged
-			return nil
+			return merged, nil
 		}
 		// Restore the fields this server's config uses but the panel cannot model,
 		// so a partially understood config stays editable instead of locking the UI.
 		if residual := decodedResidual(srv); !residual.Empty() {
 			rendered, err = singbox.ApplyResidual(rendered, residual)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
-		result = rendered
-		return nil
-	})
-	if err != nil {
-		if !entered {
-			return nil, fmt.Errorf("load inbounds for server %d: %w", srv.ID, err)
-		}
-		return nil, err
-	}
-	return result, nil
+		return rendered, nil
 }
 
 // decodedResidual returns the preserved fields the panel cannot model. A

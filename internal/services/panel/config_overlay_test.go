@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
@@ -271,6 +272,68 @@ func TestMigrateManagedResidualUsesCurrentRowsInsteadOfStaleRaw(t *testing.T) {
 	}
 	if !strings.Contains(string(got), `"custom": true`) || !strings.Contains(string(got), `"tag": "renamed"`) {
 		t.Fatalf("legacy residual lost on rename: %s", got)
+	}
+}
+
+type savepointCatchingLogger struct {
+	logger.Interface
+	mu         sync.Mutex
+	savepoints []string
+}
+
+func (l *savepointCatchingLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	sql, _ := fc()
+	if strings.Contains(strings.ToUpper(sql), "SAVEPOINT") {
+		l.mu.Lock()
+		l.savepoints = append(l.savepoints, sql)
+		l.mu.Unlock()
+	}
+}
+
+func TestMigration42BackfillEmitsNoSavepoints(t *testing.T) {
+	db := testDB(t)
+	rawSrv := model.Server{
+		Name:       "raw-no-sp",
+		AgentToken: "raw-no-sp",
+		ConfigMode: model.ConfigModeRaw,
+		RawConfig:  model.JSONText(`{"inbounds":[{"type":"socks","tag":"in1","listen":"::","listen_port":1080}],"route":{"rules":[{"action":"resolve","strategy":"future"}]}}`),
+	}
+	if err := db.Create(&rawSrv).Error; err != nil {
+		t.Fatal(err)
+	}
+	managedSrv := model.Server{
+		Name:           "managed-no-sp",
+		AgentToken:     "managed-no-sp",
+		ConfigMode:     model.ConfigModeManaged,
+		ConfigResidual: model.JSONText(`{"inbounds":{"main":{"custom":true}}}`),
+	}
+	if err := db.Create(&managedSrv).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{
+		ServerID:   managedSrv.ID,
+		Tag:        "main",
+		Type:       model.InboundSocks,
+		ListenPort: 1081,
+		Enabled:    true,
+		Settings:   model.JSONText(`{"single_user":true}`),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	spy := &savepointCatchingLogger{Interface: logger.Default.LogMode(logger.Silent)}
+	session := db.Session(&gorm.Session{Logger: spy})
+	err := session.Transaction(func(tx *gorm.DB) error {
+		if err := migrateRawConfigOverlays(tx); err != nil {
+			return err
+		}
+		return migrateManagedConfigOverlays(tx)
+	})
+	if err != nil {
+		t.Fatalf("migration 42 backfill failed: %v", err)
+	}
+	if len(spy.savepoints) > 0 {
+		t.Fatalf("expected zero SAVEPOINT statements in migration 42 backfill, got: %v", spy.savepoints)
 	}
 }
 

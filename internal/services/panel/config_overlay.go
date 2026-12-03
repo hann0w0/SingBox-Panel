@@ -41,7 +41,7 @@ func initializeConfigOverlay(tx *gorm.DB, serverID uint, parsed *singbox.ParsedC
 	srv.ConfigMode = model.ConfigModeManaged
 	var projection singbox.ConfigProjection
 	orch := NewOrchestrator(tx, nil)
-	if _, err := orch.buildServerConfig(&srv, &projection); err != nil {
+	if _, err := orch.buildServerConfigWithDB(tx, &srv, &projection, true); err != nil {
 		return fmt.Errorf("capture panel baseline: %w", err)
 	}
 	var rules []model.RouteRule
@@ -155,7 +155,7 @@ func migrateRawConfigOverlays(tx *gorm.DB) error {
 			return fmt.Errorf("server %d config: %w", srv.ID, err)
 		}
 		app := &App{db: tx, orch: NewOrchestrator(tx, nil)}
-		if err := app.applyImportUnlocked(&srv, parsed, srv.RawConfig); err != nil {
+		if _, err := app.applyImportTx(tx, &srv, parsed, srv.RawConfig); err != nil {
 			return fmt.Errorf("server %d config: %w", srv.ID, err)
 		}
 	}
@@ -172,7 +172,7 @@ func migrateManagedConfigOverlays(tx *gorm.DB) error {
 	orch := NewOrchestrator(tx, nil)
 	for _, srv := range servers {
 		var projection singbox.ConfigProjection
-		raw, err := orch.buildServerConfig(&srv, &projection)
+		raw, err := orch.buildServerConfigWithDB(tx, &srv, &projection, true)
 		if err != nil {
 			return fmt.Errorf("server %d config: %w", srv.ID, err)
 		}

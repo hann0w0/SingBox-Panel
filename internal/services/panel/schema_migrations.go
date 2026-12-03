@@ -24,6 +24,7 @@ import (
 type schemaMigration struct {
 	version uint
 	name    string
+	ddl     func(*gorm.DB) error
 	up      func(*gorm.DB) error
 }
 
@@ -446,9 +447,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 42,
 		name:    "editable imported configurations with stable overlays",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.Server{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.Server{}); err != nil {
-				return err
+			if !tx.Migrator().HasColumn(&model.Server{}, "config_overlay") {
+				if err := tx.AutoMigrate(&model.Server{}); err != nil {
+					return err
+				}
 			}
 			if err := migrateRawConfigOverlays(tx); err != nil {
 				return err
@@ -800,6 +804,11 @@ func runSchemaMigrations(db *gorm.DB, cfg config.DatabaseConfig) error {
 		}
 		if err := db.Create(&dirty).Error; err != nil {
 			return fmt.Errorf("mark schema migration %d dirty: %w", migration.version, err)
+		}
+		if migration.ddl != nil && db.Dialector.Name() == "mysql" {
+			if err := migration.ddl(db); err != nil {
+				return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
+			}
 		}
 		err := db.Transaction(func(tx *gorm.DB) error {
 			if err := migration.up(tx); err != nil {

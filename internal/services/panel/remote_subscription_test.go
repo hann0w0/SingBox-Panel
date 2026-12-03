@@ -2,13 +2,17 @@ package panel
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -141,4 +145,82 @@ func TestRotateAgentTokenUpdatesTokenAndReturnsInstallCommand(t *testing.T) {
 	if updated.AgentToken == "" || updated.AgentToken == "old-token-0123456789abcdef" {
 		t.Fatalf("agent token was not rotated: %q", updated.AgentToken)
 	}
+}
+
+func TestSanitizeHTTPErrorRedactsSecretsAndPreservesContextErrors(t *testing.T) {
+	t.Run("direct url.Error strips userinfo, path, query, and fragment", func(t *testing.T) {
+		rawErr := &url.Error{
+			Op:  "Get",
+			URL: "https://alice:topsecret@sub.example.com:8443/api/v1/subscribe/my-token?secret=12345&sig=xyz#frag",
+			Err: context.DeadlineExceeded,
+		}
+		got := sanitizeHTTPError(rawErr)
+		if !errors.Is(got, context.DeadlineExceeded) {
+			t.Fatalf("errors.Is(got, context.DeadlineExceeded) = false for %v", got)
+		}
+		msg := got.Error()
+		for _, leaked := range []string{"alice", "topsecret", "subscribe", "my-token", "secret=12345", "sig=xyz", "frag"} {
+			if strings.Contains(msg, leaked) {
+				t.Fatalf("sanitized error leaked %q: %s", leaked, msg)
+			}
+		}
+		if !strings.Contains(msg, `Get "https://sub.example.com:8443"`) {
+			t.Fatalf("expected op and scheme://host to be preserved, got: %s", msg)
+		}
+	})
+
+	t.Run("wrapped url.Error preserves prefix and context.Canceled", func(t *testing.T) {
+		inner := &url.Error{
+			Op:  "Put",
+			URL: "https://tenant-my.sharepoint.com/personal/u/_api/v2.0/drive/items/abc/uploadSession?tempauth=eyJsecretToken",
+			Err: context.Canceled,
+		}
+		wrapped := fmt.Errorf("上传 OneDrive 备份失败：%w", inner)
+		got := sanitizeHTTPError(wrapped)
+		if !errors.Is(got, context.Canceled) {
+			t.Fatalf("errors.Is(got, context.Canceled) = false for %v", got)
+		}
+		msg := got.Error()
+		if strings.Contains(msg, "tempauth") || strings.Contains(msg, "eyJsecretToken") || strings.Contains(msg, "uploadSession") {
+			t.Fatalf("wrapped sanitized error leaked presigned URL details: %s", msg)
+		}
+		if !strings.Contains(msg, "上传 OneDrive 备份失败") || !strings.Contains(msg, "https://tenant-my.sharepoint.com") {
+			t.Fatalf("expected prefix and origin to remain, got: %s", msg)
+		}
+	})
+
+	t.Run("malformed URL is redacted safely", func(t *testing.T) {
+		rawErr := &url.Error{Op: "Get", URL: "/secret/path?token=abc", Err: errors.New("boom")}
+		got := sanitizeHTTPError(rawErr)
+		if strings.Contains(got.Error(), "secret") || strings.Contains(got.Error(), "token=abc") {
+			t.Fatalf("malformed URL leaked: %s", got.Error())
+		}
+		if !strings.Contains(got.Error(), "<redacted>") {
+			t.Fatalf("expected <redacted> placeholder, got: %s", got.Error())
+		}
+	})
+
+	t.Run("recordOneDriveSyncFailure stores redacted error", func(t *testing.T) {
+		db := testDB(t)
+		app := &App{
+			db:  db,
+			cfg: config.PanelConfig{JWTSecret: "0123456789abcdef0123456789abcdef"},
+		}
+		rawErr := fmt.Errorf("上传 OneDrive 备份失败：%w", &url.Error{
+			Op:  "Put",
+			URL: "https://storage.live.com/items/12345?tempauth=supersecret",
+			Err: context.DeadlineExceeded,
+		})
+		app.recordOneDriveSyncFailure(time.Now(), rawErr)
+		settings, err := app.loadOneDriveSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(settings.LastError, "supersecret") || strings.Contains(settings.LastError, "tempauth") {
+			t.Fatalf("recordOneDriveSyncFailure persisted presigned URL secret: %q", settings.LastError)
+		}
+		if !strings.Contains(settings.LastError, "https://storage.live.com") {
+			t.Fatalf("expected origin in LastError, got: %q", settings.LastError)
+		}
+	})
 }

@@ -169,7 +169,7 @@ func (m *customNodeSubscriptionManager) syncDue(parent context.Context) {
 				_, err = m.sync(ctx, id)
 			}
 			if err != nil {
-				log.Printf("custom subscriptions: sync %d failed: %v", id, err)
+				log.Printf("custom subscriptions: sync %d failed: %v", id, sanitizeHTTPError(err))
 			}
 		}(source.ID)
 	}
@@ -185,6 +185,7 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 	}
 	now := time.Now()
 	markFailure := func(err error) error {
+		err = sanitizeHTTPError(err)
 		message := trimRunes(err.Error(), 1000)
 		if dbErr := m.db.Model(&model.CustomNodeSubscription{}).Where("id = ?", id).Updates(map[string]any{
 			"last_sync_at":     &now,

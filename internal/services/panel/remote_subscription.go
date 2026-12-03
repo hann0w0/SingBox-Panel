@@ -36,6 +36,53 @@ func singleRemoteSubscriptionURL(source string) (*url.URL, bool) {
 	return u, true
 }
 
+type redactedHTTPError struct {
+	msg   string
+	cause error
+}
+
+func (e *redactedHTTPError) Error() string { return e.msg }
+func (e *redactedHTTPError) Unwrap() error { return e.cause }
+
+func redactURLToOrigin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil || u.Scheme == "" || u.Host == "" {
+		return "<redacted>"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+// sanitizeHTTPError strips credentials, paths, query parameters, and fragments
+// from any *url.Error (preserving Op, scheme://host, and the wrapped error chain
+// so errors.Is checks for context.Canceled and context.DeadlineExceeded stay intact).
+func sanitizeHTTPError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	cleanURL := redactURLToOrigin(urlErr.URL)
+	cleanInner := sanitizeHTTPError(urlErr.Err)
+	sanitized := &url.Error{
+		Op:  urlErr.Op,
+		URL: cleanURL,
+		Err: cleanInner,
+	}
+	if direct, ok := err.(*url.Error); ok && direct == urlErr {
+		return sanitized
+	}
+	msg := err.Error()
+	if rawInner := urlErr.Error(); rawInner != "" && strings.Contains(msg, rawInner) {
+		msg = strings.ReplaceAll(msg, rawInner, sanitized.Error())
+	} else if urlErr.URL != "" {
+		msg = strings.ReplaceAll(msg, strconv.Quote(urlErr.URL), strconv.Quote(cleanURL))
+		msg = strings.ReplaceAll(msg, urlErr.URL, cleanURL)
+	}
+	return &redactedHTTPError{msg: msg, cause: sanitized}
+}
+
 // fetchRemoteSubscription downloads a subscription while preventing local or
 // private network access, including DNS rebinding between validation and dial.
 func fetchRemoteSubscription(parent context.Context, u *url.URL) ([]byte, error) {
@@ -67,14 +114,14 @@ func fetchRemoteSubscription(parent context.Context, u *url.URL) ([]byte, error)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("订阅地址无效: %w", err)
+		return nil, fmt.Errorf("订阅地址无效: %w", sanitizeHTTPError(err))
 	}
 	req.Header.Set("Accept", "text/yaml, application/yaml, text/plain, application/octet-stream;q=0.9, */*;q=0.1")
 	req.Header.Set("Accept-Encoding", "gzip")
 	req.Header.Set("User-Agent", "SingBox-Panel/1 subscription-import")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("获取订阅失败: %w", err)
+		return nil, fmt.Errorf("获取订阅失败: %w", sanitizeHTTPError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {

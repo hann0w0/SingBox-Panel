@@ -382,7 +382,7 @@ func oneDriveTokenRequestContext(ctx context.Context, values url.Values) (oneDri
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := oneDriveHTTPClient().Do(req)
 	if err != nil {
-		return token, fmt.Errorf("连接 OneDrive 授权服务失败：%w", err)
+		return token, fmt.Errorf("连接 OneDrive 授权服务失败：%w", sanitizeHTTPError(err))
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -415,7 +415,7 @@ func (a *App) startOneDriveDeviceCode(ctx context.Context, clientID string) (one
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := oneDriveHTTPClient().Do(req)
 	if err != nil {
-		return result, fmt.Errorf("连接 OneDrive 授权服务失败：%w", err)
+		return result, fmt.Errorf("连接 OneDrive 授权服务失败：%w", sanitizeHTTPError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -620,7 +620,11 @@ func oneDriveRequest(ctx context.Context, method, endpoint, accessToken string, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return oneDriveHTTPClient().Do(req)
+	resp, err := oneDriveHTTPClient().Do(req)
+	if err != nil {
+		return nil, sanitizeHTTPError(err)
+	}
+	return resp, nil
 }
 
 func oneDriveGraphJSON(ctx context.Context, method, endpoint, accessToken string, body any, target any) error {
@@ -921,13 +925,13 @@ func (a *App) uploadOneDriveBackupContext(ctx context.Context, archivePath strin
 		end := offset + int64(read) - 1
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, bytes.NewReader(buf[:read]))
 		if err != nil {
-			return err
+			return sanitizeHTTPError(err)
 		}
 		req.Header.Set("Content-Length", strconv.Itoa(read))
 		req.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, end, total))
 		resp, err := uploadClient.Do(req)
 		if err != nil {
-			return fmt.Errorf("上传 OneDrive 备份失败：%w", err)
+			return fmt.Errorf("上传 OneDrive 备份失败：%w", sanitizeHTTPError(err))
 		}
 		finalChunk := end+1 == total
 		expectedStatus := resp.StatusCode == http.StatusAccepted
@@ -1039,7 +1043,7 @@ func (a *App) recordOneDriveSyncFailure(attemptedAt time.Time, syncErr error) {
 		if settings.FailedAttempts < 32 {
 			settings.FailedAttempts++
 		}
-		settings.LastError = syncErr.Error()
+		settings.LastError = sanitizeHTTPError(syncErr).Error()
 		return nil
 	}); err != nil {
 		log.Printf("保存 OneDrive 失败状态失败: %v", err)
@@ -1124,12 +1128,12 @@ func (a *App) openOneDriveBackupContent(ctx context.Context, id string) (oneDriv
 	endpoint := oneDriveGraphBaseURL + "/me/drive/items/" + url.PathEscape(id) + "/content"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return oneDriveFile{}, nil, err
+		return oneDriveFile{}, nil, sanitizeHTTPError(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := oneDriveStreamingHTTPClient().Do(req)
 	if err != nil {
-		return oneDriveFile{}, nil, err
+		return oneDriveFile{}, nil, sanitizeHTTPError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		requestErr := readOneDriveError(resp)
@@ -1333,7 +1337,7 @@ func (a *App) runOneDriveSchedulerTick(ctx context.Context, now time.Time) {
 		releaseMaintenanceLock()
 	}
 	if err != nil {
-		log.Printf("OneDrive 自动备份失败: %v", err)
+		log.Printf("OneDrive 自动备份失败: %v", sanitizeHTTPError(err))
 	}
 }
 

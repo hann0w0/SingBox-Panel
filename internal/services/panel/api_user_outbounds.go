@@ -1,12 +1,15 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -165,6 +168,15 @@ func (a *App) importUserOutbound(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
 		return
 	}
+	if wait := a.allowUserOutboundImport(u.ID, time.Now()); wait > 0 {
+		secs := int(wait.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		c.Header("Retry-After", strconv.Itoa(secs))
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "导入请求过于频繁，请稍后再试"})
+		return
+	}
 	var req struct {
 		URI string `json:"uri"`
 		URL string `json:"url"`
@@ -215,7 +227,18 @@ func (a *App) importUserOutbound(c *gin.Context) {
 	}
 	prepared := make([]outboundReq, 0, len(nodes))
 	var lastValidationErr error
+	reqCtx := c.Request.Context()
+	validationCtx, cancelValidation := context.WithTimeout(reqCtx, privateOutboundImportValidationTimeout)
+	defer cancelValidation()
+	hostValidator := newPrivateOutboundHostValidator()
 	for _, imported := range nodes {
+		if validationCtx.Err() != nil {
+			if reqCtx.Err() != nil {
+				return
+			}
+			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "出站地址校验超时，请减少节点数量后重试"})
+			return
+		}
 		client, ok := a.importedNodeClient(imported)
 		if !ok {
 			continue
@@ -232,12 +255,19 @@ func (a *App) importUserOutbound(c *gin.Context) {
 		if len(nodes) > 1 {
 			tag = fmt.Sprintf("%s-%d", tag, len(prepared)+1)
 		}
-		if err := a.validatePrivateOutbound(tag, body.Type, body.Settings); err != nil {
+		if err := a.validatePrivateOutboundWithValidator(validationCtx, hostValidator, tag, body.Type, body.Settings); err != nil {
 			lastValidationErr = err
 			if urlText != "" {
 				continue
 			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if validationCtx.Err() != nil {
+			if reqCtx.Err() != nil {
+				return
+			}
+			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "出站地址校验超时，请减少节点数量后重试"})
 			return
 		}
 		body.Tag = tag
@@ -345,7 +375,7 @@ func (a *App) previewUserOutbound(c *gin.Context) {
 		body.Tag, err = availablePrivateOutboundTag(a.db, body.Tag)
 	}
 	if err == nil {
-		err = a.validatePrivateOutbound(body.Tag, body.Type, body.Settings)
+		err = a.validatePrivateOutbound(c.Request.Context(), body.Tag, body.Type, body.Settings)
 	}
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -367,7 +397,7 @@ func (a *App) createUserOutbound(c *gin.Context) {
 		return
 	}
 	req.Settings = normalizeOutboundSettingsJSON(req.Settings)
-	if err := a.validatePrivateOutbound(req.Tag, req.Type, req.Settings); err != nil {
+	if err := a.validatePrivateOutbound(c.Request.Context(), req.Tag, req.Type, req.Settings); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -540,7 +570,11 @@ func availablePrivateOutboundTag(db *gorm.DB, tag string) (string, error) {
 // validatePrivateOutbound validates a credential-only exit before it is bound
 // to an entry server. Server-specific uniqueness and routing references are
 // checked when a forward is created.
-func (a *App) validatePrivateOutbound(tag, typ string, raw json.RawMessage) error {
+func (a *App) validatePrivateOutbound(ctx context.Context, tag, typ string, raw json.RawMessage) error {
+	return a.validatePrivateOutboundWithValidator(ctx, nil, tag, typ, raw)
+}
+
+func (a *App) validatePrivateOutboundWithValidator(ctx context.Context, hostValidator *privateOutboundHostValidator, tag, typ string, raw json.RawMessage) error {
 	if err := validateTag(tag); err != nil {
 		return err
 	}
@@ -554,7 +588,7 @@ func (a *App) validatePrivateOutbound(tag, typ string, raw json.RawMessage) erro
 	if strings.TrimSpace(st.Server) == "" || st.ServerPort < 1 || st.ServerPort > 65535 {
 		return fmt.Errorf("落地服务器和 1-65535 端口必填")
 	}
-	if forbiddenPrivateOutboundHost(st.Server) {
+	if hostValidator.forbidden(ctx, st.Server) {
 		return fmt.Errorf("落地服务器不能指向本机、内网或保留地址")
 	}
 	switch typ {
@@ -787,6 +821,15 @@ func (a *App) createUserForward(c *gin.Context) {
 		}
 		inbound = accessible[0]
 	}
+	var preOutbound model.Outbound
+	if err := a.db.Where("id = ? AND owner_user_id = ? AND server_id = 0", req.OutboundID, u.ID).First(&preOutbound).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "专属出站不存在"})
+		return
+	}
+	if err := a.validatePrivateOutbound(c.Request.Context(), preOutbound.Tag, preOutbound.Type, json.RawMessage(preOutbound.Settings)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	unlockOperation := a.lockServerOperation(inbound.ServerID)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, inbound.ServerID) {
@@ -819,9 +862,9 @@ func (a *App) createUserForward(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "专属出站不存在"})
 		return
 	}
-	if err := a.validatePrivateOutbound(outbound.Tag, outbound.Type, json.RawMessage(outbound.Settings)); err != nil {
+	if outbound.Tag != preOutbound.Tag || outbound.Type != preOutbound.Type || string(outbound.Settings) != string(preOutbound.Settings) {
 		a.userAccessMu.Unlock()
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": "专属出站已变更，请重试"})
 		return
 	}
 	var entryServer model.Server
@@ -1048,10 +1091,8 @@ func (a *App) createAdminUserOutbound(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	a.userAccessMu.Lock()
-	defer a.userAccessMu.Unlock()
-	var owner model.User
-	if err := a.db.Select("id", "role").First(&owner, uid).Error; err != nil || owner.Role != model.RoleUser {
+	var preOwner model.User
+	if err := a.db.Select("id", "role").First(&preOwner, uid).Error; err != nil || preOwner.Role != model.RoleUser {
 		c.JSON(http.StatusNotFound, gin.H{"error": "专属出站所属用户不存在"})
 		return
 	}
@@ -1061,8 +1102,15 @@ func (a *App) createAdminUserOutbound(c *gin.Context) {
 		return
 	}
 	req.Settings = normalizeOutboundSettingsJSON(req.Settings)
-	if err := a.validatePrivateOutbound(req.Tag, req.Type, req.Settings); err != nil {
+	if err := a.validatePrivateOutbound(c.Request.Context(), req.Tag, req.Type, req.Settings); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	a.userAccessMu.Lock()
+	defer a.userAccessMu.Unlock()
+	var owner model.User
+	if err := a.db.Select("id", "role").First(&owner, uid).Error; err != nil || owner.Role != model.RoleUser {
+		c.JSON(http.StatusNotFound, gin.H{"error": "专属出站所属用户不存在"})
 		return
 	}
 	tag, err := a.availablePrivateOutboundTag(req.Tag)

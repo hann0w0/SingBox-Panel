@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
@@ -186,5 +187,123 @@ func TestUserOutboundConcurrentImportsAllocateDistinctTags(t *testing.T) {
 	fixture.db.Where("tag LIKE ?", "same%").Order("tag").Find(&rows)
 	if len(rows) != 2 || rows[0].Tag == rows[1].Tag {
 		t.Fatalf("tags collide: %+v", rows)
+	}
+}
+
+func TestValidatePrivateOutboundRunsOutsideGlobalAndServerLocks(t *testing.T) {
+	fixture := newForwardFixture(t)
+	fixture.router.POST("/admin/users/:id/outbounds", fixture.app.createAdminUserOutbound)
+
+	var checked int32
+	prevLookup := lookupPrivateOutboundIPAddrs
+	lookupPrivateOutboundIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		atomic.AddInt32(&checked, 1)
+		if !fixture.app.userAccessMu.TryLock() {
+			t.Errorf("userAccessMu was held during DNS validation for %s", host)
+		} else {
+			fixture.app.userAccessMu.Unlock()
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Errorf("expected DNS validation context to carry a deadline for %s", host)
+		}
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { lookupPrivateOutboundIPAddrs = prevLookup })
+
+	// 1. createAdminUserOutbound must validate outside userAccessMu.
+	adminResp := serveJSONRequest(t, fixture.router, http.MethodPost, fmt.Sprintf("/admin/users/%d/outbounds", fixture.user.ID),
+		`{"tag":"admin-priv","type":"vless","settings":{"server":"public.example.org","server_port":443,"uuid":"11111111-2222-4333-8444-555555555555"}}`)
+	if adminResp.Code != http.StatusOK {
+		t.Fatalf("createAdminUserOutbound: %d %s", adminResp.Code, adminResp.Body.String())
+	}
+
+	// 2. createUserForward must validate outside userAccessMu and server operation lock.
+	// Hold the server lock briefly while verifying validation runs before acquiring it:
+	// we check userAccessMu.TryLock inside the lookup callback, and also verify the server
+	// lock is not held yet by acquiring it cleanly inside lookup.
+	lookupPrivateOutboundIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		atomic.AddInt32(&checked, 1)
+		if !fixture.app.userAccessMu.TryLock() {
+			t.Errorf("userAccessMu was held during createUserForward DNS validation")
+		} else {
+			fixture.app.userAccessMu.Unlock()
+		}
+		unlock := fixture.app.lockServerOperation(fixture.server.ID)
+		unlock()
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	forwardBody := fmt.Sprintf(`{"inbound_server_id":%d,"inbound_tag":%q,"outbound_id":%d}`, fixture.server.ID, fixture.inbound.Tag, fixture.outbound.ID)
+	forwardResp := serveJSONRequest(t, fixture.router, http.MethodPost, "/forwards", forwardBody)
+	if forwardResp.Code != http.StatusOK {
+		t.Fatalf("createUserForward: %d %s", forwardResp.Code, forwardResp.Body.String())
+	}
+	if atomic.LoadInt32(&checked) < 2 {
+		t.Fatalf("expected DNS lookup callback to run for both handlers, ran %d times", checked)
+	}
+}
+
+func TestUserOutboundImportDeduplicatesDNSAndRateLimits(t *testing.T) {
+	fixture := newForwardFixture(t)
+	fixture.router.POST("/import", fixture.app.importUserOutbound)
+
+	var lookups int32
+	prevLookup := lookupPrivateOutboundIPAddrs
+	lookupPrivateOutboundIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		atomic.AddInt32(&lookups, 1)
+		if host == "private.example" {
+			return []net.IPAddr{{IP: net.ParseIP("10.0.0.1")}}, nil
+		}
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { lookupPrivateOutboundIPAddrs = prevLookup })
+
+	validator := newPrivateOutboundHostValidator()
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		if validator.forbidden(ctx, "shared-host.example") {
+			t.Fatalf("public host unexpectedly rejected on iteration %d", i)
+		}
+	}
+	if got := atomic.LoadInt32(&lookups); got != 1 {
+		t.Fatalf("expected 1 deduplicated DNS lookup for 5 repeated public hosts, got %d", got)
+	}
+	for i := 0; i < 3; i++ {
+		if !validator.forbidden(ctx, "private.example") {
+			t.Fatalf("private host unexpectedly accepted on iteration %d", i)
+		}
+	}
+	if got := atomic.LoadInt32(&lookups); got != 2 {
+		t.Fatalf("expected 2 total DNS lookups after deduplicating private host, got %d", got)
+	}
+
+	// Expired context must not block or invoke DNS lookup.
+	expiredCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	before := atomic.LoadInt32(&lookups)
+	if validator.forbidden(expiredCtx, "never-looked-up.example") {
+		t.Fatal("expired context unexpectedly marked host forbidden")
+	}
+	if atomic.LoadInt32(&lookups) != before {
+		t.Fatal("expired context should not invoke DNS lookup")
+	}
+
+	// HTTP endpoint rate limit: burst attempts allowed, burst+1 returns 429 with Retry-After.
+	for i := 0; i < userOutboundImportBurst; i++ {
+		resp := serveJSONRequest(t, fixture.router, http.MethodPost, "/import",
+			fmt.Sprintf(`{"uri":"vless://11111111-2222-4333-8444-555555555555@127.0.0.1:443#rl-%d"}`, i))
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("attempt %d: expected 400 before rate limit, got %d %s", i+1, resp.Code, resp.Body.String())
+		}
+	}
+	throttled := serveJSONRequest(t, fixture.router, http.MethodPost, "/import",
+		`{"uri":"vless://11111111-2222-4333-8444-555555555555@127.0.0.1:443#rl-over"}`)
+	if throttled.Code != http.StatusTooManyRequests || throttled.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After after burst, got %d headers=%v body=%s", throttled.Code, throttled.Header(), throttled.Body.String())
+	}
+
+	// Compatibility constraint: documentation domains and DNS lookup errors stay allowed (fail-open).
+	lookupPrivateOutboundIPAddrs = prevLookup
+	if forbiddenPrivateOutboundHostContext(context.Background(), "landing.example.com") {
+		t.Fatal("documentation domain should remain allowed")
 	}
 }

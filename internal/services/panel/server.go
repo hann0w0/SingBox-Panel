@@ -67,7 +67,9 @@ type App struct {
 	logSessions       map[uint]map[string]logSessionLease
 	logStreamActive   map[uint]bool
 	logSessionLocks   keyedMutex[uint]
-	serverOperations  *keyedMutex[uint]
+	userImportLimiterMu  sync.Mutex
+	userImportLimiter    *userOutboundImportLimiter
+	serverOperations     *keyedMutex[uint]
 	userAccessMu      sync.Mutex
 	ruleSetMu         sync.Mutex
 	serverOrderMu     sync.Mutex
@@ -594,6 +596,16 @@ func (a *App) allowWSHandshake(key string, now time.Time) time.Duration {
 	limiter := a.wsLimiter
 	a.wsLimiterMu.Unlock()
 	return limiter.allow(key, now)
+}
+
+func (a *App) allowUserOutboundImport(userID uint, now time.Time) time.Duration {
+	a.userImportLimiterMu.Lock()
+	if a.userImportLimiter == nil {
+		a.userImportLimiter = newUserOutboundImportLimiter()
+	}
+	limiter := a.userImportLimiter
+	a.userImportLimiterMu.Unlock()
+	return limiter.allow(userID, now)
 }
 
 func panelRequestLogger(subscriptionPrefix string) gin.HandlerFunc {

@@ -81,12 +81,6 @@ func (a *App) previewOutboundImport(c *gin.Context) {
 	if !ok {
 		return
 	}
-	unlockOperation := a.lockServerOperation(sid)
-	defer unlockOperation()
-	if !a.requireManagedMode(c, sid) {
-		return
-	}
-	c.Header("Cache-Control", "no-store")
 	var req struct {
 		URI        string `json:"uri"`
 		SourceKind string `json:"source_kind"`
@@ -95,6 +89,12 @@ func (a *App) previewOutboundImport(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	unlockOperation := a.lockServerOperation(sid)
+	defer unlockOperation()
+	if !a.requireManagedMode(c, sid) {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	req.URI = strings.TrimSpace(req.URI)
 	if req.SourceKind != "" || req.SourceID != 0 {
 		kind, err := normalizeSourceKind(req.SourceKind)

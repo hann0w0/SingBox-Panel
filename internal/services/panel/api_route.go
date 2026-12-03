@@ -60,13 +60,13 @@ func (a *App) createOutbound(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req outboundReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(id)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, id) {
-		return
-	}
-	var req outboundReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	if req.OwnerUserID != 0 {
@@ -132,22 +132,22 @@ func (a *App) updateOutbound(c *gin.Context) {
 	if !ok {
 		return
 	}
+	oid, ok := uintParam(c, "outboundID")
+	if !ok {
+		return
+	}
+	var req outboundReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(sid)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, sid) {
 		return
 	}
-	oid, ok := uintParam(c, "outboundID")
-	if !ok {
-		return
-	}
 	var ob model.Outbound
 	if err := a.db.Where("id = ? AND server_id = ? AND owner_user_id = ?", oid, sid, 0).First(&ob).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "outbound not found"})
-		return
-	}
-	var req outboundReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	if req.OwnerUserID != 0 {
@@ -438,13 +438,13 @@ func (a *App) createRule(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req ruleReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(id)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, id) {
-		return
-	}
-	var req ruleReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	if strings.TrimSpace(req.Outbound) == "" {
@@ -517,13 +517,17 @@ func (a *App) updateRule(c *gin.Context) {
 	if !ok {
 		return
 	}
+	rid, ok := uintParam(c, "ruleID")
+	if !ok {
+		return
+	}
+	var req ruleReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(sid)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, sid) {
-		return
-	}
-	rid, ok := uintParam(c, "ruleID")
-	if !ok {
 		return
 	}
 	var r model.RouteRule
@@ -533,10 +537,6 @@ func (a *App) updateRule(c *gin.Context) {
 	}
 	if derivedForwardMatch(r.Match) {
 		c.JSON(http.StatusConflict, gin.H{"error": "派生路由由用户转发功能管理，请在用户控制台修改转发"})
-		return
-	}
-	var req ruleReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	nextMatch := json.RawMessage(r.Match)
@@ -642,13 +642,13 @@ func (a *App) reorderRules(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req reorderRulesReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(sid)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, sid) {
-		return
-	}
-	var req reorderRulesReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	if rejectTooManyIDs(c, req.Order) {
@@ -1038,13 +1038,13 @@ func (a *App) setFinalOutbound(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req finalReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(id)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, id) {
-		return
-	}
-	var req finalReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	final := strings.TrimSpace(req.Outbound)
@@ -1086,13 +1086,13 @@ func (a *App) setLogLevel(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req logLevelReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(id)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, id) {
-		return
-	}
-	var req logLevelReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	level, valid := singbox.NormalizeLogLevel(req.Level)

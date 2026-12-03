@@ -59,13 +59,13 @@ func (a *App) createInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req inboundReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(id)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, id) {
-		return
-	}
-	var req inboundReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	if !supportedInboundTypes[req.Type] {
@@ -155,22 +155,22 @@ func (a *App) updateInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
+	iid, ok := uintParam(c, "inboundID")
+	if !ok {
+		return
+	}
+	var req inboundReq
+	if !bindJSON(c, &req) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(sid)
 	defer unlockOperation()
 	if !a.requireManagedMode(c, sid) {
 		return
 	}
-	iid, ok := uintParam(c, "inboundID")
-	if !ok {
-		return
-	}
 	var ib model.Inbound
 	if err := a.db.Where("id = ? AND server_id = ?", iid, sid).First(&ib).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "inbound not found"})
-		return
-	}
-	var req inboundReq
-	if !bindJSON(c, &req) {
 		return
 	}
 	if len(req.Settings) > 0 && req.Tag == "" && req.ListenPort == 0 && req.Remark == nil && req.Enabled == nil {

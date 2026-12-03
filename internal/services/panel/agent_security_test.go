@@ -20,9 +20,9 @@ func TestStaleAgentHandshakeCannotRegisterAfterCredentialReset(t *testing.T) {
 	if err := db.Create(&server).Error; err != nil {
 		t.Fatal(err)
 	}
-	a := &App{db: db, hub: NewHub(db), serverOperations: newKeyedMutex[uint]()}
+	a := &App{db: db, hub: NewHub(db), serverOperations: newKeyedMutex[uint](), agentAuthLocks: newKeyedMutex[uint]()}
 
-	unlockOperation := a.lockServerOperation(server.ID)
+	unlockAuth := a.lockAgentAuth(server.ID)
 	started := make(chan struct{})
 	registered := make(chan *agentConn, 1)
 	go func() {
@@ -32,10 +32,10 @@ func TestStaleAgentHandshakeCannotRegisterAfterCredentialReset(t *testing.T) {
 	<-started
 	if err := db.Model(&model.Server{}).Where("id = ?", server.ID).
 		Update("agent_token", "new-agent-token").Error; err != nil {
-		unlockOperation()
+		unlockAuth()
 		t.Fatal(err)
 	}
-	unlockOperation()
+	unlockAuth()
 
 	select {
 	case connection := <-registered:
@@ -62,6 +62,40 @@ func TestUnknownAgentTokenCannotAuthenticate(t *testing.T) {
 	}
 }
 
+func TestAgentReconnectNotBlockedByLongServerOperation(t *testing.T) {
+	db := testDB(t)
+	server := model.Server{Name: "node", AgentToken: "active-agent-token"}
+	if err := db.Create(&server).Error; err != nil {
+		t.Fatal(err)
+	}
+	a := &App{
+		db:               db,
+		hub:              NewHub(db),
+		serverOperations: newKeyedMutex[uint](),
+		agentAuthLocks:   newKeyedMutex[uint](),
+	}
+
+	// Simulate a long-running RPC (e.g. installSingbox / updateAgent) holding
+	// serverOperations for this server. A reconnecting Agent must still be able
+	// to authenticate and register immediately without deadlocking.
+	unlockOperation := a.lockServerOperation(server.ID)
+	defer unlockOperation()
+
+	registered := make(chan *agentConn, 1)
+	go func() {
+		registered <- a.registerAuthenticatedAgent(server.ID, "active-agent-token", "198.51.100.1", nil)
+	}()
+
+	select {
+	case conn := <-registered:
+		if conn == nil || !a.hub.IsOnline(server.ID) {
+			t.Fatal("expected valid Agent reconnect to register while server operation lock is held")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Agent reconnect deadlocked behind serverOperations lock")
+	}
+}
+
 func TestInstallCodeExchangeCannotReturnTokenAfterCredentialResetInvalidatesCode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := testDB(t)
@@ -73,9 +107,10 @@ func TestInstallCodeExchangeCannotReturnTokenAfterCredentialResetInvalidatesCode
 		db:                db,
 		agentInstallCodes: map[string]agentInstallCode{"pending-code": {ServerID: server.ID, Expires: time.Now().Add(time.Minute)}},
 		serverOperations:  newKeyedMutex[uint](),
+		agentAuthLocks:    newKeyedMutex[uint](),
 	}
 
-	unlockOperation := a.lockServerOperation(server.ID)
+	unlockAuth := a.lockAgentAuth(server.ID)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		recorder := httptest.NewRecorder()
@@ -88,29 +123,29 @@ func TestInstallCodeExchangeCannotReturnTokenAfterCredentialResetInvalidatesCode
 	}()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		a.serverOperations.mu.Lock()
-		entry := a.serverOperations.items[server.ID]
+		a.agentAuthLocks.mu.Lock()
+		entry := a.agentAuthLocks.items[server.ID]
 		waiters := 0
 		if entry != nil {
 			waiters = entry.refs
 		}
-		a.serverOperations.mu.Unlock()
+		a.agentAuthLocks.mu.Unlock()
 		if waiters >= 2 {
 			break
 		}
 		if time.Now().After(deadline) {
-			unlockOperation()
-			t.Fatal("install-code exchange did not reach the server operation lock")
+			unlockAuth()
+			t.Fatal("install-code exchange did not reach the agent auth lock")
 		}
 		time.Sleep(time.Millisecond)
 	}
 
 	a.invalidateAgentInstallCodes(server.ID)
 	if err := db.Model(&model.Server{}).Where("id = ?", server.ID).Update("agent_token", "new-agent-token").Error; err != nil {
-		unlockOperation()
+		unlockAuth()
 		t.Fatal(err)
 	}
-	unlockOperation()
+	unlockAuth()
 
 	select {
 	case recorder := <-done:

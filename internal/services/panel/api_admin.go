@@ -325,12 +325,12 @@ func (a *App) updateServer(c *gin.Context) {
 	if !ok {
 		return
 	}
-	unlockOperation := a.lockServerOperation(id)
-	defer unlockOperation()
 	var req serverUpdateReq
 	if !bindJSON(c, &req) {
 		return
 	}
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
 	updates := map[string]any{}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
@@ -392,12 +392,15 @@ func (a *App) rotateAgentToken(c *gin.Context) {
 		return
 	}
 	newToken := randHex(24)
+	unlockAuth := a.lockAgentAuth(id)
 	a.invalidateAgentInstallCodes(id)
-	if err := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{
+	updateErr := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{
 		"agent_token":     newToken,
 		"config_revision": gorm.Expr("config_revision + 1"),
-	}).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	}).Error
+	unlockAuth()
+	if updateErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": updateErr.Error()})
 		return
 	}
 	if a.hub != nil {
@@ -426,6 +429,8 @@ func (a *App) deleteServer(c *gin.Context) {
 		unlockConfig = a.orch.lockServer(id)
 	}
 	defer unlockConfig()
+	unlockAuth := a.lockAgentAuth(id)
+	defer unlockAuth()
 	var srv model.Server
 	if err := a.db.First(&srv, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})

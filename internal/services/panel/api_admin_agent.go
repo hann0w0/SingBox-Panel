@@ -24,12 +24,12 @@ func (a *App) installSingbox(c *gin.Context) {
 	if !ok {
 		return
 	}
-	unlockOperation := a.lockServerOperation(id)
-	defer unlockOperation()
 	var req protocol.InstallSingboxCmd
 	if !bindJSON(c, &req) {
 		return
 	}
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
 	if req.Channel == "" {
 		req.Channel = protocol.ChannelStable
 	}
@@ -146,12 +146,12 @@ func (a *App) serviceAction(c *gin.Context) {
 	if !ok {
 		return
 	}
-	unlockOperation := a.lockServerOperation(id)
-	defer unlockOperation()
 	var req serviceReq
 	if !bindJSON(c, &req) {
 		return
 	}
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	res, err := a.hub.SendCommand(ctx, id, protocol.CmdServiceAction, protocol.ServiceActionCmd{Action: req.Action})

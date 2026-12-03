@@ -63,12 +63,12 @@ func (a *App) applyRawConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
-	unlockOperation := a.lockServerOperation(id)
-	defer unlockOperation()
 	var req rawConfigReq
 	if !bindJSONLimit(c, &req, maxPanelAgentMessageSize) {
 		return
 	}
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
 	raw := []byte(req.Config)
 	if !json.Valid(raw) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "配置不是合法 JSON"})
@@ -148,12 +148,12 @@ func (a *App) setConfigMode(c *gin.Context) {
 	if !ok {
 		return
 	}
-	unlockOperation := a.lockServerOperation(id)
-	defer unlockOperation()
 	var req configModeReq
 	if !bindJSON(c, &req) {
 		return
 	}
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
 	if req.Mode != model.ConfigModeManaged {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "只能显式切换到 managed 模式；raw 模式由导入或原始配置编辑自动启用"})
 		return

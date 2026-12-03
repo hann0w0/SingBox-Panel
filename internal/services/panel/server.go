@@ -70,6 +70,8 @@ type App struct {
 	userImportLimiterMu  sync.Mutex
 	userImportLimiter    *userOutboundImportLimiter
 	serverOperations     *keyedMutex[uint]
+	agentAuthInitMu      sync.Mutex
+	agentAuthLocks       *keyedMutex[uint]
 	userAccessMu      sync.Mutex
 	ruleSetMu         sync.Mutex
 	serverOrderMu     sync.Mutex
@@ -120,6 +122,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		logSessions:          make(map[uint]map[string]logSessionLease),
 		logStreamActive:      make(map[uint]bool),
 		serverOperations:     newKeyedMutex[uint](),
+		agentAuthLocks:       newKeyedMutex[uint](),
 	}
 	// The orchestrator resolves node-imported outbounds against the live panel
 	// state (source inbound, external node, or their removal).
@@ -147,6 +150,23 @@ func (a *App) lockServerOperation(serverID uint) func() {
 		return func() {}
 	}
 	return a.serverOperations.lock(serverID)
+}
+
+// lockAgentAuth serializes short, in-memory/DB credential and WebSocket
+// registration state transitions for one server (WS register, install-code
+// exchange, token rotation, server deletion). It must never be held across
+// long Agent RPCs so a reconnecting Agent cannot deadlock behind a running
+// install or update command.
+//
+// Global lock order: ruleSetMu -> serverOperations -> orch.serverLocks -> agentAuthLocks -> userAccessMu.
+func (a *App) lockAgentAuth(serverID uint) func() {
+	a.agentAuthInitMu.Lock()
+	if a.agentAuthLocks == nil {
+		a.agentAuthLocks = newKeyedMutex[uint]()
+	}
+	locks := a.agentAuthLocks
+	a.agentAuthInitMu.Unlock()
+	return locks.lock(serverID)
 }
 
 // lockServerOperations acquires per-server operation locks in ascending server

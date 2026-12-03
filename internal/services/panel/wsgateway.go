@@ -163,12 +163,12 @@ func (a *App) registerAuthenticatedAgent(serverID uint, token, publicIP string, 
 }
 
 func (a *App) registerAuthenticatedAgentWithEvent(serverID uint, token, publicIP string, conn *websocket.Conn, reg *protocol.RegisterEvt) *agentConn {
-	// Keep the final credential check and Hub registration in the same
-	// per-server critical section used by credential resets. This
-	// prevents a handshake validated with an old token from registering after
-	// the credential has changed.
-	unlockOperation := a.lockServerOperation(serverID)
-	defer unlockOperation()
+	// Keep the final credential check and Hub registration in the lightweight
+	// per-server auth critical section used by credential resets and server
+	// deletion. Holding agentAuthLocks instead of serverOperations prevents a
+	// reconnecting Agent from deadlocking behind a long-running RPC.
+	unlockAuth := a.lockAgentAuth(serverID)
+	defer unlockAuth()
 
 	var srv model.Server
 	if err := a.db.Select("id", "agent_token").First(&srv, serverID).Error; err != nil || token != srv.AgentToken {

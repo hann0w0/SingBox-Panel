@@ -139,11 +139,12 @@ func (a *App) exchangeAgentInstallCode(c *gin.Context) {
 		return
 	}
 
-	// Credential resets take the same per-server lock before invalidating install
-	// codes. Recheck and consume the code only after acquiring that lock so an
-	// exchange cannot return an obsolete token after a reset has completed.
-	unlockOperation := a.lockServerOperation(entry.ServerID)
-	defer unlockOperation()
+	// Credential resets and server deletion take the same per-server auth lock
+	// before invalidating install codes. Recheck and consume the code only after
+	// acquiring that lock so an exchange cannot return an obsolete token after a
+	// reset or deletion has completed.
+	unlockAuth := a.lockAgentAuth(entry.ServerID)
+	defer unlockAuth()
 	a.agentInstallMu.Lock()
 	current, ok := a.agentInstallCodes[code]
 	if ok && current == entry && !time.Now().After(current.Expires) {

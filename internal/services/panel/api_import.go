@@ -82,15 +82,15 @@ func (a *App) importRemoteConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var req importReq
+	if !bindJSONLimit(c, &req, maxPanelAgentMessageSize) {
+		return
+	}
 	unlockOperation := a.lockServerOperation(id)
 	defer unlockOperation()
 	var srv model.Server
 	if err := a.db.First(&srv, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
-		return
-	}
-	var req importReq
-	if !bindJSONLimit(c, &req, maxPanelAgentMessageSize) {
 		return
 	}
 

@@ -23,8 +23,8 @@ const (
 	hubWriteWait             = 10 * time.Second
 	hubPongWait              = 90 * time.Second
 	hubPingPeriod            = (hubPongWait * 9) / 10
-	maxPanelAgentMessageSize = 16 << 20
-	maxPanelAgentPayloadSize = 15 << 20
+	maxPanelAgentMessageSize = protocol.MaxEnvelopeMessageSize
+	maxPanelAgentPayloadSize = protocol.MaxEnvelopePayloadSize
 )
 
 // Hub tracks live agent connections and brokers request/response commands.

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,15 +14,34 @@ import (
 // exists is false when no config is present. This lets the panel discover an
 // existing sing-box installation and view its parameters before adopting it.
 func ReadConfig() (raw []byte, briefs []protocol.InboundBrief, exists bool) {
-	data, err := readConfigFile()
+	raw, briefs, exists, err := readConfig()
 	if err != nil {
 		return nil, nil, false
 	}
-	return data, parseInboundBriefs(data), true
+	return raw, briefs, exists
+}
+
+func readConfig() (raw []byte, briefs []protocol.InboundBrief, exists bool, err error) {
+	return readConfigAt(ConfigFile)
+}
+
+func readConfigAt(path string) (raw []byte, briefs []protocol.InboundBrief, exists bool, err error) {
+	data, err := readConfigFileAt(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, false, nil
+		}
+		return nil, nil, false, err
+	}
+	return data, parseInboundBriefs(data), true, nil
 }
 
 func readConfigFile() ([]byte, error) {
-	f, err := os.Open(ConfigFile)
+	return readConfigFileAt(ConfigFile)
+}
+
+func readConfigFileAt(path string) ([]byte, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}

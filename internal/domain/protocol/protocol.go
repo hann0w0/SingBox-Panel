@@ -14,6 +14,13 @@ const LocalTrafficAddress = "127.0.0.1:29091"
 // node's stats secret and is never exposed outside the node.
 const LocalStatsAPIAddress = "127.0.0.1:29092"
 
+// MaxEnvelopeMessageSize and MaxEnvelopePayloadSize bound WebSocket frames and
+// Envelope.Payload bytes accepted by the Panel Hub.
+const (
+	MaxEnvelopeMessageSize = 16 << 20
+	MaxEnvelopePayloadSize = 15 << 20
+)
+
 // MessageType enumerates the fixed command/event set.
 type MessageType string
 

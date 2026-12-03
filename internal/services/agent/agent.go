@@ -40,7 +40,11 @@ type Agent struct {
 	addressInFlight       chan struct{}
 }
 
-var defaultTrafficSpoolPath = "/var/lib/singbox-panel-agent/traffic-spool.json"
+var (
+	defaultTrafficSpoolPath = "/var/lib/singbox-panel-agent/traffic-spool.json"
+	getConfigPath           = ConfigFile
+	getConfigSourcePath     = requestedConfigSourceFile
+)
 
 // New builds an Agent and wires the client callbacks.
 func New(cfg Config) *Agent {
@@ -360,21 +364,54 @@ func (a *Agent) onCommand(ctx context.Context, env protocol.Envelope) protocol.C
 		return protocol.CommandResultEvt{ID: env.ID, OK: true, Data: data}
 
 	case protocol.CmdGetConfig:
-		raw, briefs, exists := ReadConfig()
-		if exists {
-			raw = readRequestedConfig(raw)
-		}
-		data, _ := json.Marshal(protocol.ConfigData{
-			Path:     ConfigFile,
-			Exists:   exists,
-			Raw:      string(raw),
-			Inbounds: briefs,
-		})
-		return protocol.CommandResultEvt{ID: env.ID, OK: true, Data: data}
+		return buildGetConfigResult(env.ID, getConfigPath, getConfigSourcePath, protocol.MaxEnvelopePayloadSize, protocol.MaxEnvelopeMessageSize)
 
 	default:
 		return protocol.CommandResultEvt{ID: env.ID, OK: false, Error: "unknown command " + string(env.Type)}
 	}
+}
+
+func buildGetConfigResult(id, configPath, sourcePath string, maxPayloadSize, maxMessageSize int) protocol.CommandResultEvt {
+	raw, briefs, exists, err := readConfigAt(configPath)
+	if err != nil {
+		return cmdResult(id, "", err)
+	}
+	if exists {
+		raw = readRequestedConfigAt(raw, sourcePath)
+	}
+	data, err := json.Marshal(protocol.ConfigData{
+		Path:     configPath,
+		Exists:   exists,
+		Raw:      string(raw),
+		Inbounds: briefs,
+	})
+	if err != nil {
+		return cmdResult(id, "", fmt.Errorf("encode config response: %w", err))
+	}
+	res := protocol.CommandResultEvt{ID: id, OK: true, Data: data}
+	env, err := protocol.NewEnvelope(protocol.EvtCommandResult, id, res)
+	if err != nil {
+		return cmdResult(id, "", fmt.Errorf("encode config envelope: %w", err))
+	}
+	if len(env.Payload) > maxPayloadSize {
+		return protocol.CommandResultEvt{
+			ID:    id,
+			OK:    false,
+			Error: fmt.Sprintf("config response payload (%d bytes) exceeds %d-byte limit", len(env.Payload), maxPayloadSize),
+		}
+	}
+	encoded, err := json.Marshal(env)
+	if err != nil {
+		return cmdResult(id, "", fmt.Errorf("encode config frame: %w", err))
+	}
+	if len(encoded) > maxMessageSize {
+		return protocol.CommandResultEvt{
+			ID:    id,
+			OK:    false,
+			Error: fmt.Sprintf("config response message (%d bytes) exceeds %d-byte limit", len(encoded), maxMessageSize),
+		}
+	}
+	return res
 }
 
 func (a *Agent) publicAddresses(ctx context.Context, force bool) publicAddresses {

@@ -673,8 +673,6 @@ func (a *App) createUser(c *gin.Context) {
 	if rejectTooManyIDs(c, req.ServerIDs, req.InboundIDs) {
 		return
 	}
-	a.userAccessMu.Lock()
-	defer a.userAccessMu.Unlock()
 	email, normalizedEmail, err := validateUsername(req.Email)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -688,6 +686,13 @@ func (a *App) createUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	hash, err := hashPassword(req.Password)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "hash error"})
+		return
+	}
+	a.userAccessMu.Lock()
+	defer a.userAccessMu.Unlock()
 	var cnt int64
 	if err := a.db.Model(&model.User{}).
 		Where("email_normalized = ? OR (email_normalized IS NULL AND LOWER(email) = ?)", normalizedEmail, normalizedEmail).
@@ -710,15 +715,10 @@ func (a *App) createUser(c *gin.Context) {
 		SubToken:          randHex(16),
 		ProxyToken:        randHex(32),
 	}
-	// Validate before hashing or writing so a stale node assignment cannot
+	// Validate before writing so a stale node assignment cannot
 	// create a user with access data that does not exist.
 	if err := a.validateUserNodeIDs(u); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	hash, err := hashPassword(req.Password)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "hash error"})
 		return
 	}
 	enabled := true
@@ -750,6 +750,24 @@ func (a *App) updateUser(c *gin.Context) {
 	}
 	if rejectTooManyIDs(c, req.ServerIDs, req.InboundIDs) {
 		return
+	}
+	var preCheck model.User
+	if err := a.db.Select("id").First(&preCheck, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	var passwordHash string
+	if req.Password != "" {
+		if err := validateNewPassword(req.Password); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		h, err := hashPassword(req.Password)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "hash error"})
+			return
+		}
+		passwordHash = h
 	}
 	a.userAccessMu.Lock()
 	defer a.userAccessMu.Unlock()
@@ -787,17 +805,8 @@ func (a *App) updateUser(c *gin.Context) {
 		u.EmailNormalized = &normalizedEmail
 		columns = append(columns, "Email", "EmailNormalized")
 	}
-	if req.Password != "" {
-		if err := validateNewPassword(req.Password); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		h, err := hashPassword(req.Password)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "hash error"})
-			return
-		}
-		u.Password = h
+	if passwordHash != "" {
+		u.Password = passwordHash
 		revokeSessions = true
 		columns = append(columns, "Password")
 	}

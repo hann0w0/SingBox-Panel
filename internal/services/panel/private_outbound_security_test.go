@@ -307,3 +307,82 @@ func TestUserOutboundImportDeduplicatesDNSAndRateLimits(t *testing.T) {
 		t.Fatal("documentation domain should remain allowed")
 	}
 }
+
+func TestCreateUserForwardChecksPermissionBeforeManagedModeAndRedactsApplyError(t *testing.T) {
+	fixture := newForwardFixture(t)
+
+	// Switch the entry server to raw mode. A user without forwarding permission
+	// or without access to the inbound must receive 403 BEFORE requireManagedMode
+	// (which would return 409) and before acquiring the server operation lock.
+	if err := fixture.db.Model(&model.Server{}).Where("id = ?", fixture.server.ID).Update("config_mode", model.ConfigModeRaw).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.Model(&model.User{}).Where("id = ?", fixture.user.ID).Update("forwarding_enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"inbound_server_id":%d,"inbound_tag":%q,"outbound_id":%d}`, fixture.server.ID, fixture.inbound.Tag, fixture.outbound.ID)
+
+	resp := serveJSONRequest(t, fixture.router, http.MethodPost, "/forwards", body)
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 before requireManagedMode when forwarding disabled, got %d %s", resp.Code, resp.Body.String())
+	}
+
+	// Enable forwarding, but restrict InboundIDs to an unrelated inbound ID so HasInbound is false.
+	if err := fixture.db.Model(&model.User{}).Where("id = ?", fixture.user.ID).Updates(map[string]any{
+		"forwarding_enabled": true,
+		"inbound_ids":        fmt.Sprintf("[%d]", fixture.inbound.ID+999),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	resp = serveJSONRequest(t, fixture.router, http.MethodPost, "/forwards", body)
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 before requireManagedMode when inbound not permitted, got %d %s", resp.Code, resp.Body.String())
+	}
+
+	// Restore managed mode and full inbound access, then simulate an agent error
+	// with sensitive internal text and confirm normal users do not receive raw apply_error.
+	if err := fixture.db.Model(&model.Server{}).Where("id = ?", fixture.server.ID).Update("config_mode", model.ConfigModeManaged).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.db.Model(&model.User{}).Where("id = ?", fixture.user.ID).Update("inbound_ids", "[]").Error; err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(fixture.db)
+	fixture.app.hub = hub
+	fixture.app.orch = NewOrchestrator(fixture.db, hub)
+	conn := &agentConn{
+		serverID: fixture.server.ID,
+		send:     make(chan protocol.Envelope, 4),
+		done:     make(chan struct{}),
+		pending:  make(map[string]chan protocol.CommandResultEvt),
+	}
+	hub.conns[fixture.server.ID] = conn
+	t.Cleanup(func() { close(conn.done) })
+	go func() {
+		first := true
+		for {
+			select {
+			case <-conn.done:
+				return
+			case env := <-conn.send:
+				conn.mu.Lock()
+				ch := conn.pending[env.ID]
+				conn.mu.Unlock()
+				if first {
+					first = false
+					ch <- protocol.CommandResultEvt{ID: env.ID, OK: false, Error: "internal-secret-path:/etc/sing-box/config.json"}
+				} else {
+					ch <- protocol.CommandResultEvt{ID: env.ID, OK: true}
+				}
+			}
+		}
+	}()
+
+	failResp := serveJSONRequest(t, fixture.router, http.MethodPost, "/forwards", body)
+	if failResp.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on failed forward apply, got %d %s", failResp.Code, failResp.Body.String())
+	}
+	if strings.Contains(failResp.Body.String(), "internal-secret-path") || strings.Contains(failResp.Body.String(), `"apply_error"`) {
+		t.Fatalf("raw apply_error leaked to normal user: %s", failResp.Body.String())
+	}
+}

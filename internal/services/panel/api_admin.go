@@ -426,9 +426,6 @@ func (a *App) deleteServer(c *gin.Context) {
 		unlockConfig = a.orch.lockServer(id)
 	}
 	defer unlockConfig()
-	a.userAccessMu.Lock()
-	defer a.userAccessMu.Unlock()
-
 	var srv model.Server
 	if err := a.db.First(&srv, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
@@ -442,6 +439,12 @@ func (a *App) deleteServer(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "节点连接仍在处理数据，请稍后重试删除"})
 			return
 		}
+	}
+	a.userAccessMu.Lock()
+	defer a.userAccessMu.Unlock()
+	if err := a.db.First(&srv, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
+		return
 	}
 
 	// Panel-only deletion: never send an Agent command here. In particular,

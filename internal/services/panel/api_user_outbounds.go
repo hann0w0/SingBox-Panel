@@ -783,6 +783,10 @@ func (a *App) createUserForward(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
+	if !userActive(&u) || !u.ForwardingEnabled {
+		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
+		return
+	}
 	if strings.TrimSpace(req.InboundTag) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择入口节点"})
 		return
@@ -796,6 +800,10 @@ func (a *App) createUserForward(c *gin.Context) {
 		}
 		if err := inboundQuery.Where("server_id = ?", req.InboundServerID).First(&inbound).Error; err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "入口节点不存在或未启用"})
+			return
+		}
+		if !u.HasInbound(inbound.ServerID, inbound.ID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "没有该入口节点的访问权限"})
 			return
 		}
 	} else {
@@ -954,15 +962,18 @@ func (a *App) createUserForward(c *gin.Context) {
 		} else {
 			a.orch.PushConfigIfManaged(inbound.ServerID)
 		}
-		errMsg := "下发转发配置失败"
 		if result.ApplyError != "" {
-			errMsg += "：" + result.ApplyError
+			log.Printf("create user forward %d apply failed on server %d: %s", forward.ID, inbound.ServerID, result.ApplyError)
 		}
-		c.JSON(http.StatusBadGateway, gin.H{
-			"error":       errMsg,
+		resp := gin.H{
+			"error":       "下发转发配置失败，请稍后重试或联系管理员",
 			"apply_state": result.ApplyState,
-			"apply_error": result.ApplyError,
-		})
+		}
+		if u.Role == model.RoleAdmin && result.ApplyError != "" {
+			resp["error"] = "下发转发配置失败：" + result.ApplyError
+			resp["apply_error"] = result.ApplyError
+		}
+		c.JSON(http.StatusBadGateway, resp)
 		return
 	}
 	a.reconcileNodeConsumers(inbound.ServerID)
@@ -971,7 +982,11 @@ func (a *App) createUserForward(c *gin.Context) {
 		"apply_state": result.ApplyState,
 	}
 	if result.ApplyError != "" {
-		payload["apply_error"] = result.ApplyError
+		if u.Role == model.RoleAdmin {
+			payload["apply_error"] = result.ApplyError
+		} else {
+			log.Printf("create user forward %d apply warning on server %d: %s", forward.ID, inbound.ServerID, result.ApplyError)
+		}
 	}
 	var srv model.Server
 	if err := a.db.Select("config_revision", "config_applied_revision").First(&srv, inbound.ServerID).Error; err == nil {

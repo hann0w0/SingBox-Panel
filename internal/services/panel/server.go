@@ -133,11 +133,11 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	hub.AfterRegister = func(serverID uint) {
 		// onRegister runs in the Agent read pump. Every command that waits for a
 		// result must run asynchronously so that pump can receive the response.
-		go orch.PushConfigIfManaged(serverID)
+		go orch.PushConfigOnReconnect(serverID)
 		go a.resumeLogStream(serverID)
 	}
 	hub.AfterStatsCapabilityChange = func(serverID uint) {
-		go orch.PushConfigIfManaged(serverID)
+		go orch.PushConfigOnReconnect(serverID)
 	}
 	hub.AfterAddressChange = func(serverID uint) {
 		go a.reconcileNodeAddresses(serverID)

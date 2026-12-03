@@ -178,11 +178,12 @@ type Orchestrator struct {
 	// outbounds keep their imported snapshot.
 	app *App
 
-	ctx           context.Context
-	asyncMu       sync.Mutex
-	asyncRunning  map[uint]bool
-	asyncPending  map[uint]bool
-	stagedRouting stagedRoutingTracker
+	ctx                    context.Context
+	asyncMu                sync.Mutex
+	asyncRunning           map[uint]bool
+	asyncPending           map[uint]bool
+	asyncPendingSkipStaged map[uint]bool
+	stagedRouting          stagedRoutingTracker
 }
 
 func (o *Orchestrator) routingTracker() *stagedRoutingTracker {
@@ -226,7 +227,9 @@ type ConfigApplyResult struct {
 func NewOrchestrator(db *gorm.DB, hub *Hub) *Orchestrator {
 	return &Orchestrator{
 		db: db, hub: hub, locks: newKeyedMutex[uint](),
-		asyncRunning: make(map[uint]bool), asyncPending: make(map[uint]bool),
+		asyncRunning:           make(map[uint]bool),
+		asyncPending:           make(map[uint]bool),
+		asyncPendingSkipStaged: make(map[uint]bool),
 	}
 }
 
@@ -744,24 +747,45 @@ func (o *Orchestrator) finishConsumerRoutingSync(consumerServerID uint) {
 func (o *Orchestrator) PushConfig(ctx context.Context, serverID uint) error {
 	unlock := o.lockServer(serverID)
 	defer unlock()
-	return o.pushConfigUnlocked(ctx, serverID)
+	return o.pushConfigUnlocked(ctx, serverID, false)
 }
 
 // PushConfigWithTimeout starts the command timeout only after the per-server
 // configuration lock has been acquired. Waiting behind another apply must not
 // consume the entire delivery window before this operation can start.
 func (o *Orchestrator) PushConfigWithTimeout(ctx context.Context, serverID uint, timeout time.Duration) error {
+	return o.pushConfigWithPolicyWithTimeout(ctx, serverID, timeout, false)
+}
+
+func (o *Orchestrator) pushConfigWithPolicyWithTimeout(ctx context.Context, serverID uint, timeout time.Duration, skipStagedWithoutProxySync bool) error {
 	unlock := o.lockServer(serverID)
 	defer unlock()
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return o.pushConfigUnlocked(commandCtx, serverID)
+	return o.pushConfigUnlocked(commandCtx, serverID, skipStagedWithoutProxySync)
 }
 
-func (o *Orchestrator) pushConfigUnlocked(ctx context.Context, serverID uint) error {
+// shouldSkipReconnectPush reports whether an automatic reconnect or capability
+// sync should hold off because the server has unapplied staged edits and no
+// pending user credential synchronization.
+func shouldSkipReconnectPush(srv *model.Server) bool {
+	if srv == nil {
+		return false
+	}
+	hasStagedEdits := srv.ConfigRevision > srv.ConfigAppliedRevision
+	hasPendingProxySync := srv.ProxySyncRevision > srv.ProxySyncAppliedRevision
+	return hasStagedEdits && !hasPendingProxySync
+}
+
+func (o *Orchestrator) pushConfigUnlocked(ctx context.Context, serverID uint, skipStagedWithoutProxySync bool) error {
 	var srv model.Server
 	if err := o.db.First(&srv, serverID).Error; err != nil {
 		return err
+	}
+	if skipStagedWithoutProxySync && shouldSkipReconnectPush(&srv) {
+		log.Printf("orchestrator: skip auto-push for server %d: unapplied staged edits (revision %d > %d) and no pending credential sync",
+			serverID, srv.ConfigRevision, srv.ConfigAppliedRevision)
+		return nil
 	}
 	return o.pushConfigSnapshotUnlocked(ctx, &srv)
 }
@@ -983,26 +1007,46 @@ func (o *Orchestrator) shutdownCtx() context.Context {
 
 // PushConfigAsync pushes in the background, ignoring offline agents.
 func (o *Orchestrator) PushConfigAsync(serverID uint) {
+	o.pushConfigAsync(serverID, false)
+}
+
+func (o *Orchestrator) pushConfigAsync(serverID uint, skipStagedWithoutProxySync bool) {
 	ctx := o.shutdownCtx()
 	if ctx.Err() != nil {
 		return
 	}
 
 	o.asyncMu.Lock()
+	if o.asyncRunning == nil {
+		o.asyncRunning = make(map[uint]bool)
+	}
+	if o.asyncPending == nil {
+		o.asyncPending = make(map[uint]bool)
+	}
+	if o.asyncPendingSkipStaged == nil {
+		o.asyncPendingSkipStaged = make(map[uint]bool)
+	}
 	if o.asyncRunning[serverID] {
-		o.asyncPending[serverID] = true
+		if !o.asyncPending[serverID] {
+			o.asyncPending[serverID] = true
+			o.asyncPendingSkipStaged[serverID] = skipStagedWithoutProxySync
+		} else if !skipStagedWithoutProxySync {
+			// Never downgrade an explicit immediate-convergence push to skip staged edits.
+			o.asyncPendingSkipStaged[serverID] = false
+		}
 		o.asyncMu.Unlock()
 		return
 	}
 	o.asyncRunning[serverID] = true
 	o.asyncMu.Unlock()
 
-	go func() {
+	go func(skipStaged bool) {
 		for {
 			if ctx.Err() != nil {
 				o.asyncMu.Lock()
 				delete(o.asyncRunning, serverID)
 				delete(o.asyncPending, serverID)
+				delete(o.asyncPendingSkipStaged, serverID)
 				o.asyncMu.Unlock()
 				return
 			}
@@ -1011,7 +1055,7 @@ func (o *Orchestrator) PushConfigAsync(serverID uint) {
 				if ctx.Err() != nil {
 					break
 				}
-				err = o.PushConfigWithTimeout(ctx, serverID, 60*time.Second)
+				err = o.pushConfigWithPolicyWithTimeout(ctx, serverID, 60*time.Second, skipStaged)
 				if err == nil || errors.Is(err, ErrAgentOffline) || errors.Is(err, context.Canceled) {
 					break
 				}
@@ -1032,19 +1076,58 @@ func (o *Orchestrator) PushConfigAsync(serverID uint) {
 			if ctx.Err() != nil {
 				delete(o.asyncRunning, serverID)
 				delete(o.asyncPending, serverID)
+				delete(o.asyncPendingSkipStaged, serverID)
 				o.asyncMu.Unlock()
 				return
 			}
 			if o.asyncPending[serverID] {
+				skipStaged = o.asyncPendingSkipStaged[serverID]
 				delete(o.asyncPending, serverID)
+				delete(o.asyncPendingSkipStaged, serverID)
 				o.asyncMu.Unlock()
 				continue
 			}
 			delete(o.asyncRunning, serverID)
+			delete(o.asyncPendingSkipStaged, serverID)
 			o.asyncMu.Unlock()
 			return
 		}
-	}()
+	}(skipStagedWithoutProxySync)
+}
+
+// PushConfigOnReconnect reconciles a managed server when an Agent reconnects
+// or reports a stats capability change. Unlike explicit immediate-convergence
+// paths (credential sync, shared rule-set updates), reconnect sync skips
+// auto-pushing when unapplied staged edits exist and no credential sync is
+// pending, preventing network jitter or panel restarts from publishing
+// half-finished changes.
+func (o *Orchestrator) PushConfigOnReconnect(serverID uint) {
+	managed, err := o.serverIsManaged(serverID)
+	if err != nil {
+		log.Printf("orchestrator: inspect desired config for server %d: %v", serverID, err)
+		return
+	}
+	if !managed {
+		_ = o.db.Model(&model.Server{}).
+			Where("id = ? AND proxy_sync_revision > proxy_sync_applied_revision", serverID).
+			Updates(map[string]any{
+				"proxy_sync_failed":           false,
+				"proxy_sync_applied_revision": gorm.Expr("proxy_sync_revision"),
+			}).Error
+		return
+	}
+	var srv model.Server
+	if err := o.db.Select("id", "config_revision", "config_applied_revision", "proxy_sync_revision", "proxy_sync_applied_revision").
+		First(&srv, serverID).Error; err != nil {
+		log.Printf("orchestrator: load revision state for server %d: %v", serverID, err)
+		return
+	}
+	if shouldSkipReconnectPush(&srv) {
+		log.Printf("orchestrator: skip reconnect auto-push for server %d: unapplied staged edits (revision %d > %d) and no pending credential sync",
+			serverID, srv.ConfigRevision, srv.ConfigAppliedRevision)
+		return
+	}
+	o.pushConfigAsync(serverID, true)
 }
 
 // PushConfigIfManaged reconciles nodes that have a raw config, structured

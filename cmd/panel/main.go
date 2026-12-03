@@ -18,7 +18,7 @@ import (
 )
 
 // version is set via -ldflags "-X main.version=x.y.z".
-var version = "v1.0.20"
+var version = "v1.0.21"
 
 // commit is set via -ldflags "-X main.commit=<40-character SHA>".
 var commit string

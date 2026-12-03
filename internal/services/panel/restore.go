@@ -221,6 +221,10 @@ func (a *App) restoreBackup(c *gin.Context) {
 // restores. It validates and migrates the staged copy completely before the
 // live database is closed or renamed.
 func (a *App) restoreBackupReader(c *gin.Context, src io.Reader) (restartScheduled bool) {
+	return a.restoreBackupReaderWithHook(c, src, nil)
+}
+
+func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeSwitch func(tx *gorm.DB, runtimeSecret string) error) (restartScheduled bool) {
 	dbPath, ok := a.sqliteDBPath()
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "仅 SQLite 部署支持一键恢复"})
@@ -356,6 +360,17 @@ func (a *App) restoreBackupReader(c *gin.Context, src io.Reader) (restartSchedul
 			secretWarning += "；"
 		}
 		secretWarning += cloudWarning
+	}
+	if beforeSwitch != nil {
+		if err := staged.Transaction(func(tx *gorm.DB) error {
+			return beforeSwitch(tx, runtimeSecret)
+		}); err != nil {
+			if sqlDB, closeErr := staged.DB(); closeErr == nil {
+				_ = sqlDB.Close()
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "写入恢复后配置失败：" + err.Error()})
+			return
+		}
 	}
 	if sqlDB, err := staged.DB(); err == nil {
 		_ = sqlDB.Close()

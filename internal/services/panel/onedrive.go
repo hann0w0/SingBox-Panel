@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
@@ -1195,20 +1196,24 @@ func (a *App) restoreOneDriveBackup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	// If this fresh recovery host paused auto-sync to protect an existing cloud
-	// backup before restore, re-arm hourly sync starting from this restore point.
-	_ = a.mutateOneDriveSettings(func(s *oneDriveSettings) error {
-		if s.LastSyncAt == nil {
-			now := time.Now()
-			s.AutoSync = true
-			s.LastSyncAt = &now
-			if s.LastBackupName == "" {
-				s.LastBackupName = file.Name
+	// Re-arm hourly sync only inside the validated staged database right before
+	// switching files, so a corrupt or rejected backup can never mutate live
+	// AutoSync state on a fresh recovery host.
+	restartScheduled := a.restoreBackupReaderWithHook(c, plain, func(tx *gorm.DB, runtimeSecret string) error {
+		target := &App{cfg: a.cfg, db: tx}
+		target.cfg.JWTSecret = runtimeSecret
+		return target.mutateOneDriveSettings(func(s *oneDriveSettings) error {
+			if s.LastSyncAt == nil {
+				now := time.Now()
+				s.AutoSync = true
+				s.LastSyncAt = &now
+				if s.LastBackupName == "" {
+					s.LastBackupName = file.Name
+				}
 			}
-		}
-		return nil
+			return nil
+		})
 	})
-	restartScheduled := a.restoreBackupReader(c, plain)
 	releaseMaintenanceLock = !restartScheduled
 }
 

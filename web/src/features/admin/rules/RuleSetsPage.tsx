@@ -77,6 +77,7 @@ export default function RuleSetsPage() {
   const openEdit = (rs: RuleSet) => {
     setEditing(rs)
     setRsType(rs.type || 'remote')
+    form.resetFields()
     form.setFieldsValue({
       tag: rs.tag, type: rs.type || 'remote', format: rs.format || 'binary',
       url: rs.url || '', path: rs.path || '',

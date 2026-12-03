@@ -122,3 +122,22 @@ it('edits rule-set update_interval with custom quantity and unit controls', asyn
   fireEvent.click(within(dialog).getByRole('button', { name: '确定' }))
   await waitFor(() => expect(updateSharedRuleSet).toHaveBeenCalledWith(5, expect.objectContaining({ update_interval: '45m' })))
 })
+
+it('resets stale validation errors when opening the edit modal', async () => {
+  render(<MemoryRouter><RuleSetsPage /></MemoryRouter>)
+  await screen.findByText('geosite-cn')
+
+  fireEvent.click(screen.getByRole('button', { name: '新增规则集' }))
+  const createDialog = screen.getByRole('dialog', { name: '新增规则集' })
+  fireEvent.click(within(createDialog).getByRole('button', { name: '确定' }))
+  await screen.findByText('请输入规则集标签')
+  await screen.findByText('请输入远程规则集下载 URL')
+  fireEvent.click(within(createDialog).getByRole('button', { name: '取消' }))
+
+  fireEvent.click(screen.getByRole('button', { name: '编辑规则集 geosite-cn' }))
+  const editDialog = screen.getByRole('dialog', { name: '编辑规则集' })
+  expect(within(editDialog).queryByText('请输入规则集标签')).toBeNull()
+  expect(within(editDialog).queryByText('请输入远程规则集下载 URL')).toBeNull()
+  expect((within(editDialog).getByRole('textbox', { name: /标签/ }) as HTMLInputElement).value).toBe('geosite-cn')
+  expect((within(editDialog).getByRole('textbox', { name: /^URL/ }) as HTMLInputElement).value).toBe('https://example.com/cn.srs')
+})

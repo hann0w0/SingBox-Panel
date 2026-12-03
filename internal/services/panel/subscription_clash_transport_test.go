@@ -117,4 +117,43 @@ func TestClashProxyGRPCAndHTTPTransports(t *testing.T) {
 			t.Fatalf("clashProxies did not skip quic cleanly: proxies=%#v names=%#v", proxies, names)
 		}
 	})
+
+	t.Run("skipped nodes do not consume unique proxy names", func(t *testing.T) {
+		skippedQUIC := makeNode("vless", singbox.TransportSettings{Type: "quic"})
+		skippedQUIC.name = "Edge"
+
+		skippedHTTPPath := node{
+			name:   "Edge",
+			server: "edge.example.com",
+			port:   8080,
+			typ:    "http",
+			settings: singbox.InboundSettings{
+				HTTPPath: "/connect",
+			},
+		}
+
+		skippedUnknown := makeNode("wireguard", singbox.TransportSettings{})
+		skippedUnknown.name = "Edge"
+
+		firstExportable := makeNode("vless", singbox.TransportSettings{Type: "grpc", ServiceName: "ok"})
+		firstExportable.name = "Edge"
+
+		secondExportable := makeNode("trojan", singbox.TransportSettings{Type: "ws", Path: "/ws"})
+		secondExportable.name = "Edge"
+
+		proxies, names := clashProxies([]node{
+			skippedQUIC,
+			skippedHTTPPath,
+			skippedUnknown,
+			firstExportable,
+			secondExportable,
+		})
+		wantNames := []string{"Edge", "Edge-2"}
+		if !reflect.DeepEqual(names, wantNames) {
+			t.Fatalf("clashProxies names = %#v, want %#v (proxies=%#v)", names, wantNames, proxies)
+		}
+		if len(proxies) != 2 || proxies[0]["name"] != "Edge" || proxies[1]["name"] != "Edge-2" {
+			t.Fatalf("unexpected exported proxy names: %#v", proxies)
+		}
+	})
 }

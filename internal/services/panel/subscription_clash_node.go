@@ -10,7 +10,6 @@ import (
 )
 
 func clashProxy(n node, seen map[string]int) map[string]any {
-	name := uniqueName(seen, n.name)
 	st := n.settings
 	u := n.getUserIdentity()
 	tlsOn := nodeTLSOn(st)
@@ -134,7 +133,7 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 		fp = "chrome"
 	}
 
-	base := map[string]any{"name": name, "server": serverHost, "port": n.port}
+	base := map[string]any{"server": serverHost, "port": n.port}
 	switch n.typ {
 	case "vless":
 		if !supportedTransport {
@@ -406,6 +405,7 @@ func clashProxy(n node, seen map[string]int) map[string]any {
 	default:
 		return nil
 	}
+	base["name"] = uniqueName(seen, n.name)
 	return base
 }
 

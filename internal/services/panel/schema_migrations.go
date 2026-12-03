@@ -562,7 +562,7 @@ var migrationReplaySafe = map[uint]bool{
 	30: true,  // AutoMigrate of durable credential synchronization revisions
 	31: true,  // AutoMigrate of external subscription sync status
 	32: true,  // AutoMigrate adds nullable outbound source columns
-	33: true,  // AutoMigrate plus insert-only server assignments
+	33: false, // deduplicates/renames legacy per-server rule sets and drops server_id before unique index; partial rename before route_rules update is not replay-safe after DDL commit
 	34: true,  // only removes assignments no saved route rule references
 	35: true,  // AutoMigrate adds the user-private outbound owner column
 	36: true,  // moves private exits to server_id=0 and suffixes duplicate tags

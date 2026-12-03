@@ -80,9 +80,22 @@ func credentialMissing(typ string, s singbox.InboundSettings) bool {
 
 // migrateSharedRuleSets turns per-server rule-set rows into shared definitions
 // plus per-server assignments. Rows with identical connection details and tag
-// collapse into one definition; download_detour stays on the assignment
-// because outbound tags are local to each node.
+// collapse into one definition; rows sharing a tag with different definitions
+// receive deterministic unique tags with matching route_rules references
+// updated before the unique index on rule_sets.tag is created. download_detour
+// stays on the assignment because outbound tags are local to each node.
 func migrateSharedRuleSets(tx *gorm.DB) error {
+	if err := tx.AutoMigrate(&model.ServerRuleSet{}); err != nil {
+		return err
+	}
+	if !tx.Migrator().HasTable(&model.RuleSet{}) || !tx.Migrator().HasColumn("rule_sets", "server_id") {
+		if tx.Migrator().HasTable(&model.RuleSet{}) && tx.Migrator().HasColumn("rule_sets", "download_detour") {
+			if err := dropLegacyRuleSetColumn(tx, "download_detour"); err != nil {
+				return err
+			}
+		}
+		return tx.AutoMigrate(&model.RuleSet{}, &model.ServerRuleSet{})
+	}
 	type legacyRuleSet struct {
 		ID             uint
 		ServerID       uint
@@ -94,50 +107,161 @@ func migrateSharedRuleSets(tx *gorm.DB) error {
 		DownloadDetour string
 		UpdateInterval string
 	}
+	hasDownloadDetour := tx.Migrator().HasColumn("rule_sets", "download_detour")
+	query := tx.Table("rule_sets").Order("id")
+	if !hasDownloadDetour {
+		query = query.Select("id, server_id, tag, type, format, url, path, update_interval")
+	}
 	var rows []legacyRuleSet
-	if err := tx.Table("rule_sets").Order("id").Find(&rows).Error; err != nil {
+	if err := query.Find(&rows).Error; err != nil {
 		return err
 	}
-	if err := tx.AutoMigrate(&model.RuleSet{}, &model.ServerRuleSet{}); err != nil {
-		return err
+
+	allOriginalTags := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		allOriginalTags[row.Tag] = true
 	}
+
 	type definitionKey struct {
 		Tag, Type, Format, URL, Path, UpdateInterval string
 	}
-	definitions := make(map[definitionKey]uint)
-	var existing []model.RuleSet
-	if err := tx.Order("id").Find(&existing).Error; err != nil {
-		return err
+	type canonicalDef struct {
+		id  uint
+		tag string
 	}
-	for _, row := range existing {
-		definitions[definitionKey{row.Tag, row.Type, row.Format, row.URL, row.Path, row.UpdateInterval}] = row.ID
-	}
+	definitions := make(map[definitionKey]canonicalDef, len(rows))
+	usedTags := make(map[string]bool, len(rows))
+	deleteIDs := make([]uint, 0)
+	hasRouteRules := tx.Migrator().HasTable(&model.RouteRule{})
+
 	for _, row := range rows {
 		key := definitionKey{row.Tag, row.Type, row.Format, row.URL, row.Path, row.UpdateInterval}
-		ruleSetID := definitions[key]
-		if ruleSetID == 0 {
-			created := model.RuleSet{
-				Tag: row.Tag, Type: row.Type, Format: row.Format,
-				URL: row.URL, Path: row.Path, UpdateInterval: row.UpdateInterval,
+		def, exists := definitions[key]
+		if !exists {
+			def = canonicalDef{id: row.ID, tag: row.Tag}
+			if usedTags[row.Tag] {
+				def.tag = uniqueMigratedRuleSetTag(row.Tag, row.ServerID, allOriginalTags, usedTags)
+				if err := tx.Table("rule_sets").Where("id = ?", row.ID).Update("tag", def.tag).Error; err != nil {
+					return err
+				}
 			}
-			if err := tx.Create(&created).Error; err != nil {
+			usedTags[def.tag] = true
+			definitions[key] = def
+		} else {
+			deleteIDs = append(deleteIDs, row.ID)
+		}
+
+		if def.tag != row.Tag && row.ServerID != 0 && hasRouteRules {
+			if err := renameServerRouteRuleSetRefs(tx, row.ServerID, row.Tag, def.tag); err != nil {
 				return err
 			}
-			definitions[key] = created.ID
-			ruleSetID = created.ID
 		}
-		assignment := model.ServerRuleSet{ServerID: row.ServerID, RuleSetID: ruleSetID, DownloadDetour: row.DownloadDetour}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&assignment).Error; err != nil {
+
+		if row.ServerID != 0 {
+			assignment := model.ServerRuleSet{
+				ServerID:       row.ServerID,
+				RuleSetID:      def.id,
+				DownloadDetour: row.DownloadDetour,
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&assignment).Error; err != nil {
+				return err
+			}
+		}
+	}
+
+	if len(deleteIDs) > 0 {
+		if err := tx.Table("rule_sets").Where("id IN ?", deleteIDs).Delete(&model.RuleSet{}).Error; err != nil {
 			return err
 		}
 	}
-	if tx.Migrator().HasColumn(&model.RuleSet{}, "server_id") {
-		if err := tx.Migrator().DropColumn(&model.RuleSet{}, "server_id"); err != nil {
+
+	if err := tx.AutoMigrate(&model.RuleSet{}, &model.ServerRuleSet{}); err != nil {
+		return err
+	}
+	if tx.Migrator().HasColumn("rule_sets", "server_id") {
+		if err := dropLegacyRuleSetColumn(tx, "server_id"); err != nil {
 			return err
 		}
 	}
-	if tx.Migrator().HasColumn(&model.RuleSet{}, "download_detour") {
-		if err := tx.Migrator().DropColumn(&model.RuleSet{}, "download_detour"); err != nil {
+	if tx.Migrator().HasColumn("rule_sets", "download_detour") {
+		if err := dropLegacyRuleSetColumn(tx, "download_detour"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func dropLegacyRuleSetColumn(tx *gorm.DB, column string) error {
+	if tx.Dialector.Name() == "sqlite" {
+		if column == "server_id" {
+			if err := tx.Exec(`DROP INDEX IF EXISTS "idx_rule_sets_server_id"`).Error; err != nil {
+				return fmt.Errorf("drop index idx_rule_sets_server_id: %w", err)
+			}
+		}
+		return tx.Exec(`ALTER TABLE "rule_sets" DROP COLUMN "` + column + `"`).Error
+	}
+	return tx.Migrator().DropColumn("rule_sets", column)
+}
+
+func uniqueMigratedRuleSetTag(baseTag string, serverID uint, reserved, used map[string]bool) string {
+	const maxLen = 64
+	suffixBase := fmt.Sprintf("-s%d", serverID)
+	if serverID == 0 {
+		suffixBase = "-dup"
+	}
+	fit := func(base, suffix string) string {
+		limit := maxLen - len(suffix)
+		if limit < 0 {
+			limit = 0
+		}
+		if len(base) <= limit {
+			return base + suffix
+		}
+		runes := []rune(base)
+		var out []rune
+		bytes := 0
+		for _, r := range runes {
+			n := len(string(r))
+			if bytes+n > limit {
+				break
+			}
+			out = append(out, r)
+			bytes += n
+		}
+		return string(out) + suffix
+	}
+	candidate := fit(baseTag, suffixBase)
+	if !used[candidate] && !reserved[candidate] {
+		return candidate
+	}
+	for n := 2; ; n++ {
+		candidate = fit(baseTag, fmt.Sprintf("%s-%d", suffixBase, n))
+		if !used[candidate] && !reserved[candidate] {
+			return candidate
+		}
+	}
+}
+
+func renameServerRouteRuleSetRefs(tx *gorm.DB, serverID uint, oldTag, newTag string) error {
+	var rules []model.RouteRule
+	if err := tx.Where("server_id = ?", serverID).Order("id").Find(&rules).Error; err != nil {
+		return err
+	}
+	for i := range rules {
+		var rule singbox.RuleInput
+		if len(rules[i].Match) == 0 || json.Unmarshal(rules[i].Match, &rule) != nil {
+			continue
+		}
+		var changed bool
+		rule.RuleSet, changed = replaceString(rule.RuleSet, oldTag, newTag)
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(rule)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.RouteRule{}).Where("id = ?", rules[i].ID).Update("match", model.JSONText(raw)).Error; err != nil {
 			return err
 		}
 	}

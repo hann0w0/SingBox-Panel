@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hann0w0/singbox-panel/internal/config"
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
+	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
 func TestInitDBRecordsSchemaVersion(t *testing.T) {
@@ -778,5 +780,146 @@ func TestSchemaMigrationsNeverInsertZeroAppliedAt(t *testing.T) {
 	}
 	if err := runSchemaMigrations(db, config.DatabaseConfig{Driver: "mysql", DSN: databaseFile, SkipMigrationBackup: true}); err != nil {
 		t.Fatalf("runSchemaMigrations inserted zero AppliedAt (MySQL NO_ZERO_DATE failure): %v", err)
+	}
+}
+
+func TestMigrateSharedRuleSetsDeduplicatesAndRenamesMultiServerTags(t *testing.T) {
+	databaseFile := filepath.Join(t.TempDir(), "legacy-rulesets.db")
+	db, err := gorm.Open(sqlite.Open(databaseFile), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Server{}, &model.RouteRule{}); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the pre-v33 per-server rule_sets table (no unique index on tag).
+	if err := db.Exec(`CREATE TABLE rule_sets (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		server_id INTEGER NOT NULL,
+		tag VARCHAR(64) NOT NULL,
+		type VARCHAR(16) NOT NULL DEFAULT 'remote',
+		format VARCHAR(16) NOT NULL DEFAULT 'binary',
+		url VARCHAR(512) DEFAULT '',
+		path VARCHAR(512) DEFAULT '',
+		download_detour VARCHAR(64) DEFAULT '',
+		update_interval VARCHAR(32) DEFAULT '',
+		created_at DATETIME,
+		updated_at DATETIME
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE INDEX idx_rule_sets_server_id ON rule_sets(server_id)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Servers 1 & 2 share identical geo-cn definition with different download_detour.
+	// Servers 3 & 4 share a conflicting geo-cn definition (different URL).
+	// Server 5 already owns a rule_set named geo-cn-s3 to test collision avoidance.
+	if err := db.Exec(`INSERT INTO rule_sets (id, server_id, tag, type, format, url, path, download_detour, update_interval) VALUES
+		(1, 1, 'geo-cn',    'remote', 'binary', 'https://a.example/cn.srs', '', 'detour-1', '1d'),
+		(2, 2, 'geo-cn',    'remote', 'binary', 'https://a.example/cn.srs', '', 'detour-2', '1d'),
+		(3, 3, 'geo-cn',    'remote', 'binary', 'https://b.example/cn.srs', '', 'detour-3', '1d'),
+		(4, 4, 'geo-cn',    'remote', 'binary', 'https://b.example/cn.srs', '', 'detour-4', '1d'),
+		(5, 5, 'geo-cn-s3', 'remote', 'binary', 'https://c.example/x.srs',  '', '',         '1d')
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, srvID := range []uint{1, 2, 3, 4} {
+		if err := db.Create(&model.RouteRule{
+			ServerID: srvID,
+			Outbound: "direct",
+			Match:    model.JSONText(`{"rule_set":["geo-cn"],"domain_suffix":["example.com"]}`),
+			Enabled:  true,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := db.Transaction(migrateSharedRuleSets); err != nil {
+		t.Fatalf("migrateSharedRuleSets failed: %v", err)
+	}
+
+	if db.Migrator().HasColumn(&model.RuleSet{}, "server_id") {
+		t.Fatal("legacy server_id column was not dropped")
+	}
+	if db.Migrator().HasColumn(&model.RuleSet{}, "download_detour") {
+		t.Fatal("legacy download_detour column was not dropped")
+	}
+
+	var sets []model.RuleSet
+	if err := db.Order("id").Find(&sets).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(sets) != 3 {
+		t.Fatalf("expected 3 deduplicated rule_sets, got %d: %+v", len(sets), sets)
+	}
+	byID := make(map[uint]model.RuleSet, len(sets))
+	for _, rs := range sets {
+		byID[rs.ID] = rs
+	}
+	if byID[1].Tag != "geo-cn" {
+		t.Fatalf("canonical row 1 tag = %q, want geo-cn", byID[1].Tag)
+	}
+	if byID[3].Tag != "geo-cn-s3-2" {
+		t.Fatalf("conflicting row 3 tag = %q, want geo-cn-s3-2 (avoiding existing geo-cn-s3)", byID[3].Tag)
+	}
+	if byID[5].Tag != "geo-cn-s3" {
+		t.Fatalf("existing row 5 tag = %q, want geo-cn-s3", byID[5].Tag)
+	}
+
+	var assignments []model.ServerRuleSet
+	if err := db.Order("server_id").Find(&assignments).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(assignments) != 5 {
+		t.Fatalf("expected 5 server_rule_sets assignments, got %d: %+v", len(assignments), assignments)
+	}
+	wantAssignments := map[uint]struct {
+		ruleSetID uint
+		detour    string
+	}{
+		1: {1, "detour-1"},
+		2: {1, "detour-2"},
+		3: {3, "detour-3"},
+		4: {3, "detour-4"},
+		5: {5, ""},
+	}
+	for _, a := range assignments {
+		want := wantAssignments[a.ServerID]
+		if a.RuleSetID != want.ruleSetID || a.DownloadDetour != want.detour {
+			t.Fatalf("server %d assignment = (ruleSetID=%d, detour=%q), want (%d, %q)", a.ServerID, a.RuleSetID, a.DownloadDetour, want.ruleSetID, want.detour)
+		}
+	}
+
+	// Verify route_rules references were updated only on servers 3 & 4.
+	var rules []model.RouteRule
+	if err := db.Order("server_id").Find(&rules).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rules {
+		var match singbox.RuleInput
+		if err := json.Unmarshal(r.Match, &match); err != nil {
+			t.Fatal(err)
+		}
+		wantTag := "geo-cn"
+		if r.ServerID == 3 || r.ServerID == 4 {
+			wantTag = "geo-cn-s3-2"
+		}
+		if len(match.RuleSet) != 1 || match.RuleSet[0] != wantTag {
+			t.Fatalf("server %d route_rule rule_set = %v, want [%s]", r.ServerID, match.RuleSet, wantTag)
+		}
+	}
+
+	// Unique index on rule_sets.tag must be enforced.
+	if err := db.Create(&model.RuleSet{Tag: "geo-cn", Type: "remote", Format: "binary", URL: "https://dup.example/x.srs"}).Error; err == nil {
+		t.Fatal("expected unique index violation on duplicate rule_sets.tag")
+	}
+
+	// Idempotent no-op once server_id has been dropped.
+	if err := db.Transaction(migrateSharedRuleSets); err != nil {
+		t.Fatalf("idempotent re-run of migrateSharedRuleSets failed: %v", err)
+	}
+	if migrationReplaySafe[33] {
+		t.Fatal("expected migrationReplaySafe[33] to be false")
 	}
 }

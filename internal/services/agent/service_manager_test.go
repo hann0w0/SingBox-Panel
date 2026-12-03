@@ -245,6 +245,7 @@ func TestOpenRCSingboxServiceScriptIsValidShell(t *testing.T) {
 		"supervise-daemon",
 		`command="/usr/bin/sing-box"`,
 		`command_args="run --disable-color -D /var/lib/sing-box -C /etc/sing-box"`,
+		`pidfile="/run/sing-box.pid"`,
 		`check -D /var/lib/sing-box -C /etc/sing-box`,
 		`checkconfig()`,
 		`reload()`,
@@ -355,6 +356,15 @@ func TestReadProcessStartTimeAt(t *testing.T) {
 
 func writeProcessFixture(t *testing.T, procRoot string, pid int, cmdline, state string) {
 	t.Helper()
+	exe := singboxBinary()
+	if args := splitNULTerminated([]byte(cmdline)); len(args) > 0 && filepath.Base(args[0]) != "sing-box" {
+		exe = args[0]
+	}
+	writeProcessFixtureFull(t, procRoot, pid, cmdline, state, exe, 0)
+}
+
+func writeProcessFixtureFull(t *testing.T, procRoot string, pid int, cmdline, state, exe string, uid int) {
+	t.Helper()
 	dir := filepath.Join(procRoot, intString(pid))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -363,6 +373,17 @@ func writeProcessFixture(t *testing.T, procRoot string, pid int, cmdline, state 
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(intString(pid)+" (sing-box) "+state+" 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if exe != "" {
+		exePath := filepath.Join(dir, "exe")
+		_ = os.Remove(exePath)
+		if err := os.Symlink(exe, exePath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := "Name:\tsing-box\nUid:\t" + intString(uid) + "\t" + intString(uid) + "\t" + intString(uid) + "\t" + intString(uid) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -398,5 +419,150 @@ func TestSystemdStartedAtFallsBackWithoutBusctl(t *testing.T) {
 	want := time.Date(2026, 8, 21, 4, 14, 1, 404504000, time.UTC)
 	if !started.Equal(want) {
 		t.Fatalf("StartedAt = %s; want %s", started, want)
+	}
+}
+
+func TestSystemdStartedAtProcFallbackAnchorsSingleClock(t *testing.T) {
+	ctx := context.Background()
+	procRoot := t.TempDir()
+	writeTestFile(t, filepath.Join(procRoot, "uptime"), "100.00 0.00\n")
+	writeProcessStartFixture(t, procRoot, 4321, 9500)
+
+	nowVal := time.Unix(1700000100, 123000000)
+	nowCalls := 0
+	manager := newSystemdServiceManager(
+		func(context.Context, string, ...string) (string, error) {
+			return "", errors.New("dbus and systemctl unavailable")
+		},
+		procRoot,
+		func() time.Time {
+			nowCalls++
+			return nowVal
+		},
+	)
+	first, err := manager.StartedAt(ctx, 4321)
+	if err != nil {
+		t.Fatalf("first StartedAt failed: %v", err)
+	}
+
+	// Simulate wall-clock and /proc/uptime drift across subsequent waitServiceStable polls.
+	nowVal = nowVal.Add(255 * time.Millisecond)
+	writeTestFile(t, filepath.Join(procRoot, "uptime"), "100.25 0.00\n")
+
+	second, err := manager.StartedAt(ctx, 4321)
+	if err != nil {
+		t.Fatalf("second StartedAt failed: %v", err)
+	}
+	if !second.Equal(first) {
+		t.Fatalf("StartedAt drifted across polls: first=%s second=%s", first, second)
+	}
+	if nowCalls != 2 {
+		t.Fatalf("expected process clock to be anchored once (2 now calls), got %d", nowCalls)
+	}
+}
+
+func TestSystemdWaitForConfigStartCoversProcClockUncertainty(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	writeTestFile(t, cfgPath, `{"inbounds":[]}`)
+
+	// Set now to 995ms into the second so nextWholeSecondTarget is only 20ms away,
+	// while the anchored /proc clock has 80ms uncertainty.
+	now := time.Now().Truncate(time.Second).Add(995 * time.Millisecond)
+	if err := os.Chtimes(cfgPath, now, now); err != nil {
+		t.Fatal(err)
+	}
+	manager := systemdServiceManager{
+		run: func(context.Context, string, ...string) (string, error) {
+			return "", errors.New("busctl unavailable")
+		},
+		configPath: cfgPath,
+		now:        func() time.Time { return now },
+		clock: processStartClock{
+			bootLower:   now.Add(-10 * time.Second),
+			uncertainty: 80 * time.Millisecond,
+		},
+	}
+	before := time.Now()
+	if err := manager.waitForConfigStart(context.Background()); err != nil {
+		t.Fatalf("waitForConfigStart failed: %v", err)
+	}
+	if elapsed := time.Since(before); elapsed < 75*time.Millisecond {
+		t.Fatalf("waitForConfigStart waited only %s, expected >= 80ms clock uncertainty", elapsed)
+	}
+}
+
+func TestOpenRCFindManagedPIDPrefersTrustedPIDFileAndValidatesExeAndUID(t *testing.T) {
+	procRoot := t.TempDir()
+	pidDir := t.TempDir()
+	pidFile := filepath.Join(pidDir, "sing-box.pid")
+	expectedBin := "/usr/bin/sing-box"
+
+	// Valid root sing-box process (PID 201) + rogue non-root sing-box (PID 202)
+	// + rogue fake binary with spoofed cmdline (PID 203).
+	writeProcessFixtureFull(t, procRoot, 201, "/usr/bin/sing-box\x00run\x00-C\x00/etc/sing-box\x00", "S", expectedBin, 0)
+	writeProcessFixtureFull(t, procRoot, 202, "/usr/bin/sing-box\x00run\x00-C\x00/etc/sing-box\x00", "S", expectedBin, 1000)
+	writeProcessFixtureFull(t, procRoot, 203, "/usr/bin/sing-box\x00run\x00-C\x00/etc/sing-box\x00", "S", "/tmp/fake-sing-box", 0)
+
+	// 1. Without pidfile (older Alpine node), restricted /proc fallback finds only PID 201.
+	pid, err := findManagedSingboxPIDWithOptions(openRCPIDOptions{
+		procRoot:       procRoot,
+		pidFile:        pidFile,
+		expectedBinary: expectedBin,
+		allowedUIDs:    []int{0},
+	})
+	if err != nil || pid != 201 {
+		t.Fatalf("fallback scan = %d, err=%v; want 201", pid, err)
+	}
+
+	// 2. With trusted pidfile pointing to PID 204 (even if 201 also exists), pidfile wins.
+	writeProcessFixtureFull(t, procRoot, 204, "/usr/bin/sing-box\x00run\x00-C\x00/etc/sing-box\x00", "S", expectedBin+" (deleted)", 0)
+	writeTestFile(t, pidFile, "204\n")
+	pid, err = findManagedSingboxPIDWithOptions(openRCPIDOptions{
+		procRoot:       procRoot,
+		pidFile:        pidFile,
+		expectedBinary: expectedBin,
+		allowedUIDs:    []int{0},
+	})
+	if err != nil || pid != 204 {
+		t.Fatalf("trusted pidfile = %d, err=%v; want 204", pid, err)
+	}
+
+	// 3. Pidfile pointing to untrusted UID or fake exe is ignored; fallback rejects ambiguity between 201 & 204.
+	writeTestFile(t, pidFile, "202\n")
+	if _, err := findManagedSingboxPIDWithOptions(openRCPIDOptions{
+		procRoot:       procRoot,
+		pidFile:        pidFile,
+		expectedBinary: expectedBin,
+		allowedUIDs:    []int{0},
+	}); err == nil || !strings.Contains(err.Error(), "multiple") {
+		t.Fatalf("expected invalid pidfile to be ignored and fallback to detect multiple valid PIDs, got err=%v", err)
+	}
+
+	// 4. Symlink pidfile is never trusted.
+	_ = os.RemoveAll(filepath.Join(procRoot, "204"))
+	linkPIDFile := filepath.Join(pidDir, "link.pid")
+	if err := os.Symlink(pidFile, linkPIDFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readTrustedPIDFile(linkPIDFile); ok {
+		t.Fatal("symlink pidfile was accepted")
+	}
+
+	// 5. Configured pidfile outside /run or /var/run falls back to default /run/sing-box.pid.
+	confDir := t.TempDir()
+	initPath := filepath.Join(confDir, "init")
+	confPath := filepath.Join(confDir, "conf")
+	writeTestFile(t, initPath, "pidfile=\"/tmp/evil.pid\"\ncommand_user=\"1000:1000\"\n")
+	if got := openRCPidfilePath(initPath, confPath); got != openRCSingboxPIDFile {
+		t.Fatalf("untrusted pidfile path accepted: %q", got)
+	}
+	writeTestFile(t, confPath, "pidfile=\"/run/sing-box-custom.pid\"\n")
+	if got := openRCPidfilePath(initPath, confPath); got != "/run/sing-box-custom.pid" {
+		t.Fatalf("trusted pidfile path = %q, want /run/sing-box-custom.pid", got)
+	}
+	uids := openRCAllowedUIDs(initPath, confPath)
+	if len(uids) != 2 || uids[0] != 0 || uids[1] != 1000 {
+		t.Fatalf("openRCAllowedUIDs = %v, want [0 1000]", uids)
 	}
 }

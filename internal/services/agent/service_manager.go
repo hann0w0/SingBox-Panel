@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,7 +59,7 @@ func currentServiceManager() (serviceManager, error) {
 	}
 	switch kind {
 	case serviceKindSystemd:
-		return systemdServiceManager{run: run}, nil
+		return newSystemdServiceManager(run, "/proc", time.Now), nil
 	case serviceKindOpenRC:
 		clock, err := readProcessClockAt("/proc", time.Now)
 		if err != nil {
@@ -104,10 +105,33 @@ func startSystemdAgentTask(ctx context.Context, unit string, runner commandRunne
 	return runner(ctx, "systemctl", "start", unit)
 }
 
+type systemdClockAnchor struct {
+	mu    sync.Mutex
+	ready bool
+	clock processStartClock
+	err   error
+}
+
 type systemdServiceManager struct {
-	run      commandRunner
-	procRoot string
-	now      func() time.Time
+	run        commandRunner
+	procRoot   string
+	configPath string
+	now        func() time.Time
+	clock      processStartClock
+	anchor     *systemdClockAnchor
+}
+
+func newSystemdServiceManager(runner commandRunner, procRoot string, nowFn func() time.Time) systemdServiceManager {
+	mgr := systemdServiceManager{
+		run:      runner,
+		procRoot: procRoot,
+		now:      nowFn,
+		anchor:   &systemdClockAnchor{},
+	}
+	if clock, err := readProcessClockAt(mgr.procRootOrDefault(), mgr.nowOrDefault()); err == nil {
+		mgr.clock = clock
+	}
+	return mgr
 }
 
 func (m systemdServiceManager) nowOrDefault() func() time.Time {
@@ -115,6 +139,29 @@ func (m systemdServiceManager) nowOrDefault() func() time.Time {
 		return m.now
 	}
 	return time.Now
+}
+
+func (m systemdServiceManager) configPathOrDefault() string {
+	if m.configPath != "" {
+		return m.configPath
+	}
+	return ConfigFile
+}
+
+func (m systemdServiceManager) processClock() (processStartClock, error) {
+	if !m.clock.bootLower.IsZero() {
+		return m.clock, nil
+	}
+	if m.anchor != nil {
+		m.anchor.mu.Lock()
+		defer m.anchor.mu.Unlock()
+		if !m.anchor.ready {
+			m.anchor.clock, m.anchor.err = readProcessClockAt(m.procRootOrDefault(), m.nowOrDefault())
+			m.anchor.ready = true
+		}
+		return m.anchor.clock, m.anchor.err
+	}
+	return readProcessClockAt(m.procRootOrDefault(), m.nowOrDefault())
 }
 
 func (m systemdServiceManager) waitForConfigStart(ctx context.Context) error {
@@ -125,18 +172,36 @@ func (m systemdServiceManager) waitForConfigStart(ctx context.Context) error {
 			return nil
 		}
 	}
-	return waitUntilNextWholeSecond(ctx, ConfigFile, m.nowOrDefault())
+	configPath := m.configPathOrDefault()
+	now := m.nowOrDefault()()
+	target := nextWholeSecondTarget(configPath, now)
+	// When D-Bus is unavailable, StartedAt may fall back to /proc/<pid>/stat
+	// anchored against processStartClock. Anchor the clock once here and ensure
+	// we wait past both whole-second truncation and /proc clock uncertainty so
+	// startedAt is guaranteed strictly newer than config.json mtime.
+	if clock, clockErr := m.processClock(); clockErr == nil && clock.uncertainty > 0 {
+		clockBase := now
+		if info, statErr := os.Stat(configPath); statErr == nil && info.ModTime().After(clockBase) {
+			clockBase = info.ModTime()
+		}
+		if clockTarget := clockBase.Add(clock.uncertainty); clockTarget.After(target) {
+			target = clockTarget
+		}
+	}
+	return waitUntilTime(ctx, target, now)
 }
 
-func waitUntilNextWholeSecond(ctx context.Context, configPath string, nowFn func() time.Time) error {
-	now := nowFn()
+func nextWholeSecondTarget(configPath string, now time.Time) time.Time {
 	floor := now.Truncate(time.Second)
 	if info, err := os.Stat(configPath); err == nil {
 		if modFloor := info.ModTime().Truncate(time.Second); modFloor.After(floor) {
 			floor = modFloor
 		}
 	}
-	target := floor.Add(time.Second + 15*time.Millisecond)
+	return floor.Add(time.Second + 15*time.Millisecond)
+}
+
+func waitUntilTime(ctx context.Context, target, now time.Time) error {
 	wait := target.Sub(now)
 	if wait <= 0 {
 		return nil
@@ -149,6 +214,11 @@ func waitUntilNextWholeSecond(ctx context.Context, configPath string, nowFn func
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func waitUntilNextWholeSecond(ctx context.Context, configPath string, nowFn func() time.Time) error {
+	now := nowFn()
+	return waitUntilTime(ctx, nextWholeSecondTarget(configPath, now), now)
 }
 
 func (m systemdServiceManager) procRootOrDefault() string {
@@ -228,7 +298,7 @@ func (m systemdServiceManager) StartedAt(ctx context.Context, pid int) (time.Tim
 		}
 	}
 	if pid > 0 {
-		if clock, clockErr := readProcessClockAt(m.procRootOrDefault(), time.Now); clockErr == nil {
+		if clock, clockErr := m.processClock(); clockErr == nil {
 			if ts, statErr := readProcessStartTimeAt(m.procRootOrDefault(), pid, clock.bootLower); statErr == nil {
 				return ts, nil
 			}

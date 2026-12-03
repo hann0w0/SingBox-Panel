@@ -4,24 +4,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
-	openRCSingboxInit   = "/etc/init.d/sing-box"
-	openRCSingboxConf   = "/etc/conf.d/sing-box"
-	openRCSingboxLog    = "/var/log/sing-box.log"
-	openRCManagedMarker = "Managed by SingBox Panel"
+	openRCSingboxInit    = "/etc/init.d/sing-box"
+	openRCSingboxConf    = "/etc/conf.d/sing-box"
+	openRCSingboxPIDFile = "/run/sing-box.pid"
+	openRCSingboxLog     = "/var/log/sing-box.log"
+	openRCManagedMarker  = "Managed by SingBox Panel"
 )
 
 type openRCServiceManager struct {
-	run          commandRunner
-	runlevelRoot string
-	clock        processStartClock
+	run            commandRunner
+	runlevelRoot   string
+	procRoot       string
+	pidFile        string
+	initPath       string
+	confPath       string
+	expectedBinary string
+	allowedUIDs    []int
+	clock          processStartClock
 }
 
 func (m openRCServiceManager) Kind() serviceKind { return serviceKindOpenRC }
@@ -84,12 +95,59 @@ func (m openRCServiceManager) Status(ctx context.Context) string {
 	return out
 }
 
+func (m openRCServiceManager) procRootOrDefault() string {
+	if m.procRoot != "" {
+		return m.procRoot
+	}
+	return "/proc"
+}
+
+func (m openRCServiceManager) initPathOrDefault() string {
+	if m.initPath != "" {
+		return m.initPath
+	}
+	return openRCSingboxInit
+}
+
+func (m openRCServiceManager) confPathOrDefault() string {
+	if m.confPath != "" {
+		return m.confPath
+	}
+	return openRCSingboxConf
+}
+
+func (m openRCServiceManager) pidFileOrDefault() string {
+	if m.pidFile != "" {
+		return m.pidFile
+	}
+	return openRCPidfilePath(m.initPathOrDefault(), m.confPathOrDefault())
+}
+
+func (m openRCServiceManager) expectedBinaryOrDefault() string {
+	if m.expectedBinary != "" {
+		return m.expectedBinary
+	}
+	return singboxBinary()
+}
+
+func (m openRCServiceManager) allowedUIDsOrDefault() []int {
+	if len(m.allowedUIDs) > 0 {
+		return m.allowedUIDs
+	}
+	return openRCAllowedUIDs(m.initPathOrDefault(), m.confPathOrDefault())
+}
+
 func (m openRCServiceManager) MainPID(context.Context) (int, error) {
-	return findManagedSingboxPIDAt("/proc")
+	return findManagedSingboxPIDWithOptions(openRCPIDOptions{
+		procRoot:       m.procRootOrDefault(),
+		pidFile:        m.pidFileOrDefault(),
+		expectedBinary: m.expectedBinaryOrDefault(),
+		allowedUIDs:    m.allowedUIDsOrDefault(),
+	})
 }
 
 func (m openRCServiceManager) StartedAt(_ context.Context, pid int) (time.Time, error) {
-	return readProcessStartTimeAt("/proc", pid, m.clock.bootLower)
+	return readProcessStartTimeAt(m.procRootOrDefault(), pid, m.clock.bootLower)
 }
 
 func (m openRCServiceManager) waitForConfigStart(ctx context.Context) error {
@@ -164,6 +222,7 @@ supervisor="supervise-daemon"
 rc_cgroup_cleanup="NO"
 command=%q
 command_args="run --disable-color -D /var/lib/sing-box -C /etc/sing-box"
+pidfile=%q
 extra_commands="checkconfig"
 extra_started_commands="reload"
 respawn_delay=5
@@ -187,7 +246,7 @@ reload() {
 	checkconfig && $supervisor "$RC_SVCNAME" --signal HUP
 	eend $?
 }
-`, openRCManagedMarker, binary)
+`, openRCManagedMarker, binary, openRCSingboxPIDFile)
 }
 
 var openRCLogrotatePath = "/etc/logrotate.d/sing-box"
@@ -305,8 +364,205 @@ func openRCLogSetting(raw, key string) (string, bool) {
 	return "", false
 }
 
+type openRCPIDOptions struct {
+	procRoot       string
+	pidFile        string
+	expectedBinary string
+	allowedUIDs    []int
+}
+
+func isTrustedPIDFilePath(path string) bool {
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, " \t\r\n$`\"'\\") {
+		return false
+	}
+	clean := filepath.Clean(path)
+	if clean != path {
+		return false
+	}
+	return strings.HasPrefix(clean, "/run/") || strings.HasPrefix(clean, "/var/run/")
+}
+
+func openRCPidfilePath(initPath, confPath string) string {
+	for _, path := range []string{confPath, initPath} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if val, ok := openRCLogSetting(string(raw), "pidfile"); ok && isTrustedPIDFilePath(val) {
+			return val
+		}
+	}
+	return openRCSingboxPIDFile
+}
+
+func openRCAllowedUIDs(initPath, confPath string) []int {
+	allowed := []int{0}
+	for _, path := range []string{confPath, initPath} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		val, ok := openRCLogSetting(string(raw), "command_user")
+		if !ok || strings.TrimSpace(val) == "" {
+			continue
+		}
+		userSpec := strings.TrimSpace(val)
+		if before, _, hasColon := strings.Cut(userSpec, ":"); hasColon {
+			userSpec = strings.TrimSpace(before)
+		}
+		if userSpec == "" {
+			continue
+		}
+		if uid, err := strconv.Atoi(userSpec); err == nil && uid >= 0 {
+			if !slices.Contains(allowed, uid) {
+				allowed = append(allowed, uid)
+			}
+			continue
+		}
+		if u, err := user.Lookup(userSpec); err == nil {
+			if uid, err := strconv.Atoi(u.Uid); err == nil && uid >= 0 && !slices.Contains(allowed, uid) {
+				allowed = append(allowed, uid)
+			}
+		}
+	}
+	return allowed
+}
+
+func readTrustedPIDFile(path string) (int, bool) {
+	if strings.TrimSpace(path) == "" {
+		return 0, false
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		expectedOwner := uint32(0)
+		if euid := os.Geteuid(); euid > 0 {
+			expectedOwner = uint32(euid)
+		}
+		if st.Uid != expectedOwner {
+			return 0, false
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 64))
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	return pid, true
+}
+
+func processExeMatchesBinary(exeTarget, expectedBinary string) bool {
+	if strings.TrimSpace(expectedBinary) == "" || strings.TrimSpace(exeTarget) == "" {
+		return false
+	}
+	actual := filepath.Clean(strings.TrimSuffix(exeTarget, " (deleted)"))
+	want := filepath.Clean(expectedBinary)
+	if actual == want {
+		return true
+	}
+	if resolvedWant, err := filepath.EvalSymlinks(want); err == nil {
+		resolvedWant = filepath.Clean(resolvedWant)
+		if actual == resolvedWant {
+			return true
+		}
+		if resolvedActual, err := filepath.EvalSymlinks(actual); err == nil && filepath.Clean(resolvedActual) == resolvedWant {
+			return true
+		}
+	}
+	return false
+}
+
+func parseProcessUIDs(status string) (realUID, effectiveUID int, ok bool) {
+	for _, line := range strings.Split(status, "\n") {
+		if !strings.HasPrefix(line, "Uid:") {
+			continue
+		}
+		fields := strings.Fields(strings.TrimPrefix(line, "Uid:"))
+		if len(fields) < 2 {
+			return 0, 0, false
+		}
+		ruid, err1 := strconv.Atoi(fields[0])
+		euid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil || ruid < 0 || euid < 0 {
+			return 0, 0, false
+		}
+		return ruid, euid, true
+	}
+	return 0, 0, false
+}
+
+func isValidManagedSingboxProcessAt(procRoot string, pid int, expectedBinary string, allowedUIDs []int) bool {
+	if pid <= 0 {
+		return false
+	}
+	pidDir := filepath.Join(procRoot, strconv.Itoa(pid))
+	raw, err := os.ReadFile(filepath.Join(pidDir, "cmdline"))
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	args := splitNULTerminated(raw)
+	if len(args) == 0 || filepath.Base(args[0]) != "sing-box" || !processArgsLoadManagedConfig(args) {
+		return false
+	}
+	if processIsZombieAt(procRoot, pid) {
+		return false
+	}
+	exeTarget, err := os.Readlink(filepath.Join(pidDir, "exe"))
+	if err != nil || !processExeMatchesBinary(exeTarget, expectedBinary) {
+		return false
+	}
+	statusRaw, err := os.ReadFile(filepath.Join(pidDir, "status"))
+	if err != nil {
+		return false
+	}
+	ruid, euid, ok := parseProcessUIDs(string(statusRaw))
+	if !ok {
+		return false
+	}
+	if len(allowedUIDs) == 0 {
+		allowedUIDs = []int{0}
+	}
+	return slices.Contains(allowedUIDs, ruid) && slices.Contains(allowedUIDs, euid)
+}
+
 func findManagedSingboxPIDAt(procRoot string) (int, error) {
-	entries, err := os.ReadDir(procRoot)
+	return findManagedSingboxPIDWithOptions(openRCPIDOptions{
+		procRoot:       procRoot,
+		expectedBinary: singboxBinary(),
+		allowedUIDs:    []int{0},
+	})
+}
+
+func findManagedSingboxPIDWithOptions(opts openRCPIDOptions) (int, error) {
+	if opts.procRoot == "" {
+		opts.procRoot = "/proc"
+	}
+	if opts.expectedBinary == "" {
+		opts.expectedBinary = singboxBinary()
+	}
+	if len(opts.allowedUIDs) == 0 {
+		opts.allowedUIDs = []int{0}
+	}
+	// Prefer the trusted pidfile managed by OpenRC's init script.
+	if pid, ok := readTrustedPIDFile(opts.pidFile); ok {
+		if isValidManagedSingboxProcessAt(opts.procRoot, pid, opts.expectedBinary, opts.allowedUIDs) {
+			return pid, nil
+		}
+	}
+	// Restricted fallback for older Alpine nodes whose init script does not yet
+	// maintain a pidfile: every candidate must still match the real sing-box
+	// executable and an allowed service UID.
+	entries, err := os.ReadDir(opts.procRoot)
 	if err != nil {
 		return 0, fmt.Errorf("scan processes for OpenRC sing-box: %w", err)
 	}
@@ -319,15 +575,7 @@ func findManagedSingboxPIDAt(procRoot string) (int, error) {
 		if err != nil || pid <= 0 {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline"))
-		if err != nil || len(raw) == 0 {
-			continue
-		}
-		args := splitNULTerminated(raw)
-		if len(args) == 0 || filepath.Base(args[0]) != "sing-box" || !processArgsLoadManagedConfig(args) {
-			continue
-		}
-		if processIsZombieAt(procRoot, pid) {
+		if !isValidManagedSingboxProcessAt(opts.procRoot, pid, opts.expectedBinary, opts.allowedUIDs) {
 			continue
 		}
 		matches = append(matches, pid)

@@ -347,4 +347,72 @@ describe('external node detail credential masking', () => {
     expect(within(reopened).queryByText('top-secret-password')).toBeNull()
     expect(within(reopened).getByText('vless://••••••••')).toBeTruthy()
   })
+
+  it('hides the credential toggle when the node detail has neither URI nor sensitive parameters', async () => {
+    const plainNode: CustomNode = {
+      id: 43,
+      name: 'Plain SOCKS',
+      group: 'HK',
+      link: '',
+      protocol: 'socks',
+      address: 'hk.example.com',
+      port: 1080,
+      sort_order: 0,
+      all_users: true,
+      user_ids: [],
+      excluded_user_ids: [],
+      params: {},
+      detail: {
+        protocol: 'socks',
+        address: 'hk.example.com',
+        port: 1080,
+        uri: '',
+        params: {
+          SNI: 'plain.example.com',
+          传输: 'tcp',
+        },
+      },
+    }
+    const secretParamOnlyNode: CustomNode = {
+      ...plainNode,
+      id: 44,
+      name: 'Password Only',
+      detail: {
+        protocol: 'socks',
+        address: 'hk.example.com',
+        port: 1080,
+        uri: '',
+        params: { 密码: 'only-param-secret' },
+      },
+    }
+    const uriOnlyNode: CustomNode = {
+      ...plainNode,
+      id: 45,
+      name: 'URI Only',
+      detail: {
+        protocol: 'socks',
+        address: 'hk.example.com',
+        port: 1080,
+        uri: 'socks://hk.example.com:1080#URIOnly',
+        params: { SNI: 'uri-only.example.com' },
+      },
+    }
+
+    await showNodes([plainNode, secretParamOnlyNode, uriOnlyNode])
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 Plain SOCKS' }))
+    const plainDialog = await screen.findByRole('dialog', { name: 'Plain SOCKS' })
+    expect(within(plainDialog).getByText('plain.example.com')).toBeTruthy()
+    expect(within(plainDialog).queryByRole('button', { name: /显示凭据|隐藏凭据/ })).toBeNull()
+    fireEvent.click(within(plainDialog.querySelector('footer')!).getByRole('button', { name: '关闭' }))
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 Password Only' }))
+    const secretParamDialog = await screen.findByRole('dialog', { name: 'Password Only' })
+    expect(within(secretParamDialog).getByRole('button', { name: '显示凭据' })).toBeTruthy()
+    fireEvent.click(within(secretParamDialog.querySelector('footer')!).getByRole('button', { name: '关闭' }))
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 URI Only' }))
+    const uriDialog = await screen.findByRole('dialog', { name: 'URI Only' })
+    expect(within(uriDialog).getByRole('button', { name: '显示凭据' })).toBeTruthy()
+  })
 })

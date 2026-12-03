@@ -519,6 +519,9 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
       .map(([key, value]) => [detailParamLabels[key] ?? key, detailValue(value)] as const)
   }, [detailNode])
 
+  const hasDetailSecrets = Boolean(detailNode?.detail?.uri)
+    || detailParams.some(([label, value]) => !!value && isSensitiveDetailKey(label))
+
   const detailSubscription = detailNode?.subscription_id
     ? subscriptions.find((subscription) => subscription.id === detailNode.subscription_id)
     : undefined
@@ -887,14 +890,16 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
         open={!!detailNode}
         onCancel={closeDetailNode}
         footer={
-          <div className="flex items-center justify-between gap-2 w-full">
-            <Button
-              size="small"
-              icon={revealDetailSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-              onClick={() => setRevealDetailSecrets((v) => !v)}
-            >
-              {revealDetailSecrets ? '隐藏凭据' : '显示凭据'}
-            </Button>
+          <div className={`flex items-center gap-2 w-full ${hasDetailSecrets ? 'justify-between' : 'justify-end'}`}>
+            {hasDetailSecrets ? (
+              <Button
+                size="small"
+                icon={revealDetailSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                onClick={() => setRevealDetailSecrets((v) => !v)}
+              >
+                {revealDetailSecrets ? '隐藏凭据' : '显示凭据'}
+              </Button>
+            ) : null}
             <Button onClick={closeDetailNode}>关闭</Button>
           </div>
         }

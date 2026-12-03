@@ -6,24 +6,28 @@ on:
   push:
     tags: ['v*']
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     name: Build release assets
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
-      contents: write  # 允许上传 Release Assets
-      id-token: write
-      attestations: write
+      contents: read
     env:
       RELEASE_TAG: ${{ github.ref_name }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Validate release tag
         run: |
@@ -64,7 +68,7 @@ jobs:
           VERSION: ${{ env.RELEASE_TAG }}
           CGO_ENABLED: 0
         run: |
-          mkdir -p dist/panel
+          mkdir -p dist/release
           commit="$(git rev-parse HEAD)"
 
           AGENT_VER="$(cat cmd/agent/VERSION)"
@@ -97,45 +101,82 @@ jobs:
           GOOS=linux GOARCH=amd64 go build \
             -trimpath -buildvcs=false \
             -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${commit}" \
-            -o dist/panel/singbox-panel-linux-amd64 \
+            -o dist/release/singbox-panel-linux-amd64 \
             ./cmd/panel
 
           echo "==> panel linux/arm64 (${VERSION})"
           GOOS=linux GOARCH=arm64 go build \
             -trimpath -buildvcs=false \
             -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${commit}" \
-            -o dist/panel/singbox-panel-linux-arm64 \
+            -o dist/release/singbox-panel-linux-arm64 \
             ./cmd/panel
 
       # 打包必须全部先于校验和计算，否则漏进 checksums.txt 的产物在安装时
       # 会静默跳过校验。
       - name: Prepare deployment files
         run: |
-          cp install.sh dist/install.sh
-          cp compose.yaml dist/compose.yaml
+          cp install.sh dist/release/install.sh
+          cp compose.yaml dist/release/compose.yaml
           image="ghcr.io/${GITHUB_REPOSITORY,,}:${RELEASE_TAG}"
-          sed "s|^PANEL_IMAGE=.*|PANEL_IMAGE=${image}|" .env.example > dist/panel.env.example
+          sed "s|^PANEL_IMAGE=.*|PANEL_IMAGE=${image}|" .env.example > dist/release/panel.env.example
 
       - name: Compute checksums
         run: |
-          cd dist
+          cd dist/release
           sha256sum \
-            panel/singbox-panel-linux-amd64 \
-            panel/singbox-panel-linux-arm64 \
+            singbox-panel-linux-amd64 \
+            singbox-panel-linux-arm64 \
             install.sh compose.yaml panel.env.example \
-            | sed 's#panel/##' > checksums.txt
+            > checksums.txt
           cat checksums.txt
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-assets
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Attest and publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # 允许上传 Release Assets
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Verify release checksums
+        run: |
+          cd release-assets
+          test -f checksums.txt
+          for f in singbox-panel-linux-amd64 singbox-panel-linux-arm64 install.sh compose.yaml panel.env.example; do
+            test -f "$f"
+            grep -Fq "  $f" checksums.txt || { echo "Missing checksum entry for $f" >&2; exit 1; }
+          done
+          sha256sum -c checksums.txt
 
       - name: Attest release assets
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: |
-            dist/panel/singbox-panel-linux-amd64
-            dist/panel/singbox-panel-linux-arm64
-            dist/install.sh
-            dist/compose.yaml
-            dist/panel.env.example
-            dist/checksums.txt
+            release-assets/singbox-panel-linux-amd64
+            release-assets/singbox-panel-linux-arm64
+            release-assets/install.sh
+            release-assets/compose.yaml
+            release-assets/panel.env.example
+            release-assets/checksums.txt
 
       - name: Create / update GitHub Release and upload assets
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3
@@ -170,12 +211,12 @@ jobs:
             `docker run` 部署使用 `docker stop singbox-panel && docker rm singbox-panel`；Compose 部署使用 `docker compose down`。两者均保留数据卷。
 
           files: |
-            dist/panel/singbox-panel-linux-amd64
-            dist/panel/singbox-panel-linux-arm64
-            dist/checksums.txt
-            dist/install.sh
-            dist/compose.yaml
-            dist/panel.env.example
+            release-assets/singbox-panel-linux-amd64
+            release-assets/singbox-panel-linux-arm64
+            release-assets/checksums.txt
+            release-assets/install.sh
+            release-assets/compose.yaml
+            release-assets/panel.env.example
 
   docker:
     name: Publish release image

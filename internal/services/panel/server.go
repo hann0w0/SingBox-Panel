@@ -3,6 +3,7 @@ package panel
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"log"
@@ -535,47 +536,107 @@ func (a *App) mountFrontend(r *gin.Engine) {
 	})
 }
 
+const (
+	panelHTTPShutdownTimeout = 10 * time.Second
+	panelHubDrainTimeout     = 2 * time.Second
+	panelWorkerDrainTimeout  = 6 * time.Second
+)
+
 // Run starts the reconciler and HTTP server, shutting down when ctx is cancelled.
 func (a *App) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", a.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	return a.runWithListener(ctx, ln)
+}
+
+func (a *App) runWithListener(ctx context.Context, ln net.Listener) error {
 	ResetServersOffline(a.db)
 
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
 	if a.orch != nil {
-		a.orch.SetShutdownContext(ctx)
+		a.orch.SetShutdownContext(runCtx)
 	}
 
-	go a.host.run(ctx)
+	var bgWG sync.WaitGroup
+	startBG := func(fn func()) {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			fn()
+		}()
+	}
+	if a.host != nil {
+		startBG(func() { a.host.run(runCtx) })
+	}
 	if a.hub != nil && a.hub.traffic != nil {
-		go a.hub.traffic.run(ctx)
+		startBG(func() { a.hub.traffic.run(runCtx) })
 	}
-
 	rec := NewReconciler(a.db, func(serverIDs []uint) { a.refreshUserProxyAccess(serverIDs) })
-	go rec.Run(ctx)
-	go a.customSubscriptions.run(ctx)
-	go a.runOneDriveBackupScheduler(ctx)
+	startBG(func() { rec.Run(runCtx) })
+	if a.customSubscriptions != nil {
+		startBG(func() { a.customSubscriptions.run(runCtx) })
+	}
+	startBG(func() { a.runOneDriveBackupScheduler(runCtx) })
 
-	srv := newPanelHTTPServer(a.cfg.Listen, a.engine)
-	srv.BaseContext = func(net.Listener) context.Context { return ctx }
+	srv := newPanelHTTPServer(ln.Addr().String(), a.engine)
+	srv.BaseContext = func(net.Listener) context.Context { return runCtx }
+
+	shutdownDone := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer close(shutdownDone)
+		<-runCtx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), panelHTTPShutdownTimeout)
 		defer cancel()
-		_ = srv.Shutdown(shutCtx)
+		if shutErr := srv.Shutdown(shutCtx); shutErr != nil && !errors.Is(shutErr, context.Canceled) {
+			log.Printf("panel: http shutdown: %v", shutErr)
+		}
 	}()
 
-	log.Printf("panel listening on %s (base URL %s)", a.cfg.Listen, a.cfg.BaseURL)
-	err := srv.ListenAndServe()
+	log.Printf("panel listening on %s (base URL %s)", ln.Addr().String(), a.cfg.BaseURL)
+	err := srv.Serve(ln)
+	// Always cancel runCtx so Serve failures also trigger shutdown of
+	// background workers instead of leaking goroutines.
+	cancelRun()
+
+	// 1. Wait for HTTP/SSE handlers to finish draining before closing Hub/DB.
+	<-shutdownDone
+
+	// 2. Stop log sessions and close active Agent WebSocket connections.
 	a.stopLogSessions()
 	if a.hub != nil {
-		a.hub.Close()
+		hubCtx, cancelHub := context.WithTimeout(context.Background(), panelHubDrainTimeout)
+		a.hub.CloseAndWait(hubCtx)
+		cancelHub()
 	}
-	// Persist buffered traffic history before the process exits.
+
+	// 3. Wait for all background workers to exit within the remaining budget.
+	bgDone := make(chan struct{})
+	go func() {
+		bgWG.Wait()
+		close(bgDone)
+	}()
+	drainTimer := time.NewTimer(panelWorkerDrainTimeout)
+	select {
+	case <-bgDone:
+		drainTimer.Stop()
+	case <-drainTimer.C:
+		log.Printf("panel: timed out waiting for background workers to exit")
+	}
+
+	// 4. Persist buffered traffic history before closing the database.
 	a.flushTraffic()
+
+	// 5. Close SQL DB last after all request handlers and workers have stopped.
 	if a.db != nil {
 		if sqlDB, dbErr := a.db.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}
 	}
-	if err != nil && err != http.ErrServerClosed {
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

@@ -195,6 +195,34 @@ func (h *Hub) Close() {
 	}
 }
 
+// CloseAndWait terminates all active agent WebSocket connections and waits for
+// their read pumps to stop (or ctx to expire) so no handler can write to the
+// database after shutdown moves to traffic flush and DB close.
+func (h *Hub) CloseAndWait(ctx context.Context) {
+	h.mu.RLock()
+	conns := make([]*agentConn, 0, len(h.conns))
+	for _, ac := range h.conns {
+		if ac != nil {
+			conns = append(conns, ac)
+		}
+	}
+	h.mu.RUnlock()
+	for _, ac := range conns {
+		ac.close()
+		h.unregister(ac)
+	}
+	for _, ac := range conns {
+		if ac.stopped == nil {
+			continue
+		}
+		select {
+		case <-ac.stopped:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 // Disconnect closes a node connection after its database record has been
 // deleted. A removed Agent cannot reconnect because its token no longer exists.
 func (h *Hub) Disconnect(serverID uint) {

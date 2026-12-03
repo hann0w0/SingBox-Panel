@@ -18,7 +18,13 @@ vi.mock('../../../lib/api', async (original) => ({
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
   OutboundForm: () => null,
-  RuleForm: ({ open, users, onSaved }: { open: boolean; users: ServerAuthUser[]; onSaved: () => void }) => open ? <div role="group" aria-label="可选路由用户">{users.map((user) => <span key={user.id}>{user.name}</span>)}<button onClick={onSaved}>保存规则并刷新</button></div> : null,
+  RuleForm: ({ open, users, usersError, onRetryUsers, onSaved }: { open: boolean; users: ServerAuthUser[]; usersError?: string | null; onRetryUsers?: () => void; onSaved: () => void }) => open ? (
+    <div role="group" aria-label="可选路由用户">
+      {users.map((user) => <span key={user.id}>{user.name}</span>)}
+      {usersError ? <button type="button" onClick={onRetryUsers}>重试路由用户</button> : null}
+      <button onClick={onSaved}>保存规则并刷新</button>
+    </div>
+  ) : null,
 }))
 vi.mock('./ServerDialogs', () => ({ ConfigEditorModal: () => null, ImportPreviewModal: () => null, InstallSingboxModal: () => null }))
 vi.mock('./NodeFormatsModal', () => ({ NodeFormatsExportModal: () => null }))
@@ -331,13 +337,33 @@ it('asks for confirmation before restarting sing-box', async () => {
   await waitFor(() => expect(serviceAction).toHaveBeenCalledWith(1, 'restart'))
 })
 
-it('surfaces route auth user load failures with retry in the rules section', async () => {
+it('retries route auth user load failures lightly without reloading the whole server', async () => {
   vi.mocked(listServerAuthUsers)
     .mockRejectedValueOnce(new Error('用户接口不可用'))
+    .mockRejectedValueOnce(new Error('仍不可用'))
     .mockResolvedValueOnce([alice])
   mount('/admin/servers/1/rules')
   expect(await screen.findByText('可选路由用户加载失败：用户接口不可用')).toBeTruthy()
+  expect(getServer).toHaveBeenCalledTimes(1)
+  expect(listOutbounds).toHaveBeenCalledTimes(1)
+  expect(listRules).toHaveBeenCalledTimes(1)
+
+  // Retry from the rules section banner only re-fetches listServerAuthUsers.
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
-  await waitFor(() => expect(screen.queryByText(/可选路由用户加载失败/)).toBeNull())
+  expect(await screen.findByText('可选路由用户加载失败：仍不可用')).toBeTruthy()
   expect(listServerAuthUsers).toHaveBeenCalledTimes(2)
+  expect(getServer).toHaveBeenCalledTimes(1)
+  expect(listOutbounds).toHaveBeenCalledTimes(1)
+  expect(listRules).toHaveBeenCalledTimes(1)
+
+  // Retry from RuleForm's onRetryUsers also only re-fetches listServerAuthUsers.
+  fireEvent.click(screen.getByRole('button', { name: '新增规则' }))
+  const formGroup = screen.getByRole('group', { name: '可选路由用户' })
+  fireEvent.click(within(formGroup).getByRole('button', { name: '重试路由用户' }))
+  await waitFor(() => expect(screen.queryByText(/可选路由用户加载失败/)).toBeNull())
+  expect(within(formGroup).getByText('alice')).toBeTruthy()
+  expect(listServerAuthUsers).toHaveBeenCalledTimes(3)
+  expect(getServer).toHaveBeenCalledTimes(1)
+  expect(listOutbounds).toHaveBeenCalledTimes(1)
+  expect(listRules).toHaveBeenCalledTimes(1)
 })

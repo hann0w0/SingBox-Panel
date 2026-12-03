@@ -158,6 +158,7 @@ export default function ServerDetail() {
   const loadAbortRef = useRef<AbortController | null>(null)
   const routeUsersAbortRef = useRef<AbortController | null>(null)
   const loadGenerationRef = useRef(0)
+  const routeUsersGenerationRef = useRef(0)
   const delayedLoadsRef = useRef<Set<number>>(new Set())
   const scopedControllersRef = useRef<Set<AbortController>>(new Set())
   const currentSIDRef = useRef(sid)
@@ -198,6 +199,31 @@ export default function ServerDetail() {
     setCfgSaving(false)
   }
 
+  const loadRouteUsers = useCallback(() => {
+    if (parsedSid === null) return
+    const targetSID = parsedSid
+    if (currentSIDRef.current !== targetSID) return
+    routeUsersAbortRef.current?.abort()
+    const controller = new AbortController()
+    const generation = ++routeUsersGenerationRef.current
+    routeUsersAbortRef.current = controller
+    setRouteUsersError(null)
+    void listServerAuthUsers(targetSID, controller.signal)
+      .then((users) => {
+        if (!controller.signal.aborted && generation === routeUsersGenerationRef.current && currentSIDRef.current === targetSID) {
+          setRouteUsers(users)
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted && !isCanceledRequest(error) && generation === routeUsersGenerationRef.current && currentSIDRef.current === targetSID) {
+          setRouteUsersError(errMsg(error))
+        }
+      })
+      .finally(() => {
+        if (routeUsersAbortRef.current === controller) routeUsersAbortRef.current = null
+      })
+  }, [parsedSid])
+
   const load = useCallback(async () => {
     if (parsedSid === null) {
       setServer(null)
@@ -209,11 +235,10 @@ export default function ServerDetail() {
     if (currentSIDRef.current !== targetSID) return
     loadAbortRef.current?.abort()
     routeUsersAbortRef.current?.abort()
+    routeUsersGenerationRef.current += 1
     const controller = new AbortController()
-    const routeUsersController = new AbortController()
     const generation = ++loadGenerationRef.current
     loadAbortRef.current = controller
-    routeUsersAbortRef.current = routeUsersController
     const ruleOrderGeneration = ruleOrderGenerationRef.current
     setPageLoading(true)
     setLoadError(null)
@@ -232,19 +257,7 @@ export default function ServerDetail() {
         ruleOrderRef.current = ruleRows.value
         setRules(ruleRows.value)
       }
-      setRouteUsersError(null)
-      void listServerAuthUsers(targetSID, routeUsersController.signal)
-        .then((users) => {
-          if (!routeUsersController.signal.aborted && generation === loadGenerationRef.current && currentSIDRef.current === targetSID) setRouteUsers(users)
-        })
-        .catch((error) => {
-          if (!routeUsersController.signal.aborted && !isCanceledRequest(error) && generation === loadGenerationRef.current && currentSIDRef.current === targetSID) {
-            setRouteUsersError(errMsg(error))
-          }
-        })
-        .finally(() => {
-          if (routeUsersAbortRef.current === routeUsersController) routeUsersAbortRef.current = null
-        })
+      loadRouteUsers()
       const failures = [
         outboundRows.status === 'rejected' ? `出站：${errMsg(outboundRows.reason)}` : '',
         ruleRows.status === 'rejected' ? `规则：${errMsg(ruleRows.reason)}` : '',
@@ -259,7 +272,7 @@ export default function ServerDetail() {
         setPageLoading(false)
       }
     }
-  }, [parsedSid])
+  }, [loadRouteUsers, parsedSid])
 
   const scheduleLoad = useCallback((delay: number) => {
     const targetSID = sid
@@ -404,6 +417,7 @@ export default function ServerDetail() {
     })
     return () => {
       loadGenerationRef.current += 1
+      routeUsersGenerationRef.current += 1
       loadAbortRef.current?.abort()
       routeUsersAbortRef.current?.abort()
       for (const controller of scopedControllersRef.current) controller.abort()
@@ -1035,7 +1049,7 @@ export default function ServerDetail() {
           type="warning"
           showIcon
           message={`可选路由用户加载失败：${routeUsersError}`}
-          action={<Button size="small" type="text" onClick={() => void loadCurrentServer()}>重试</Button>}
+          action={<Button size="small" type="text" onClick={loadRouteUsers}>重试</Button>}
         />
       )}
       <Table
@@ -1233,7 +1247,7 @@ export default function ServerDetail() {
         inboundTags={inboundTags}
         users={routeUsers}
         usersError={routeUsersError}
-        onRetryUsers={loadCurrentServer}
+        onRetryUsers={loadRouteUsers}
         open={ruleOpen}
         onClose={() => setRuleOpen(false)}
         onSaved={loadCurrentServer}

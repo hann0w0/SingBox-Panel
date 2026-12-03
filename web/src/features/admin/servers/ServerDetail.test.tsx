@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, reorderRules, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
@@ -13,7 +13,7 @@ import { message } from '../../../components/kit/feedback'
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderRules: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -109,7 +109,7 @@ it('keeps form controls editable for an imported raw configuration without a loc
   vi.mocked(listRules).mockResolvedValue([{ id: 5, server_id: 1, outbound: 'direct', match: { domain: ['example.com'] }, enabled: true, sort: 0, remark: '' }])
   mount()
   const add = await screen.findByRole('button', { name: '新增规则' })
-  for (const button of [add, screen.getByRole('button', { name: '编辑 规则 5' }), screen.getByRole('button', { name: '删除 规则 5' }), screen.getByRole('button', { name: '调整第 1 条规则顺序' })]) {
+  for (const button of [add, screen.getByRole('button', { name: '编辑 第 1 条规则' }), screen.getByRole('button', { name: '删除 第 1 条规则' }), screen.getByRole('button', { name: '调整第 1 条规则顺序' })]) {
     expect(button.hasAttribute('disabled')).toBe(false)
   }
   expect(screen.queryByText('原始配置模式，面板编辑已锁定')).toBeNull()
@@ -281,4 +281,35 @@ it('shows uninstall agent and sing-box failures inline in the confirm dialog wit
   fireEvent.click(within(sbDialog).getByRole('button', { name: /确认卸载/ }))
   expect((await within(sbDialog).findByRole('alert')).textContent).toContain('sing-box 卸载失败')
   expect(errorToast).not.toHaveBeenCalled()
+})
+
+it('limits route rule drag initiation to the drag handle and uses user-facing rule aria-labels', async () => {
+  vi.mocked(reorderRules).mockResolvedValue({ apply_state: 'staged', config_dirty: true })
+  vi.mocked(listRules).mockResolvedValue([
+    { id: 901, server_id: 1, outbound: 'direct', match: { domain: ['example.com'] }, enabled: true, sort: 0, remark: '' },
+    { id: 902, server_id: 1, outbound: 'proxy-hk', match: { domain: ['google.com'] }, enabled: true, sort: 10, remark: '谷歌代理' },
+  ])
+  mount('/admin/servers/1/rules')
+  const firstHandle = await screen.findByRole('button', { name: '调整第 1 条规则顺序' })
+  const secondHandle = screen.getByRole('button', { name: '调整第 2 条规则顺序' })
+  const firstRow = firstHandle.closest('tr')!
+  const secondRow = secondHandle.closest('tr')!
+
+  expect(firstRow.getAttribute('draggable')).toBeNull()
+  expect(firstHandle.getAttribute('draggable')).toBe('true')
+  expect(screen.getByRole('switch', { name: '启用 第 1 条规则' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '编辑 第 1 条规则' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '删除 第 1 条规则' })).toBeTruthy()
+  expect(screen.getByRole('switch', { name: '启用 谷歌代理' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '编辑 谷歌代理' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '删除 谷歌代理' })).toBeTruthy()
+  expect(screen.queryByLabelText(/901|902/)).toBeNull()
+
+  const dataTransfer = { effectAllowed: '', setData: vi.fn(), setDragImage: vi.fn() }
+  fireEvent.dragStart(firstHandle, { dataTransfer })
+  fireEvent.dragOver(secondRow, { dataTransfer })
+  fireEvent.drop(secondRow, { dataTransfer })
+  fireEvent.dragEnd(firstHandle, { dataTransfer })
+
+  await waitFor(() => expect(reorderRules).toHaveBeenCalledWith(1, [902, 901]))
 })

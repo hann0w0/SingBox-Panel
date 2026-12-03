@@ -310,7 +310,7 @@ export default function ServerDetail() {
     ruleOrderRef.current = next
     ruleOrderGenerationRef.current += 1
     setRules(next)
-    setSortAnnouncement(`${moved.remark || moved.outbound || `规则 ${moved.id}`} 已移动到第 ${to + 1} 位`)
+    setSortAnnouncement(`${moved.remark?.trim() || moved.outbound || `第 ${from + 1} 条规则`} 已移动到第 ${to + 1} 位`)
     pendingRuleOrderRef.current = { sid, order: next.map((rule) => rule.id) }
     void flushRuleReorder()
   }, [flushRuleReorder, sid])
@@ -993,6 +993,8 @@ export default function ServerDetail() {
     return <span className="sd-rule-target"><span className="sd-rule-verb">转发</span><span className="mono">{v}</span></span>
   }
 
+  const ruleLabel = (r: RouteRule, index: number) => r.remark?.trim() || `第 ${index + 1} 条规则`
+
   const rulesTable = (
     <>
       <Table
@@ -1002,18 +1004,7 @@ export default function ServerDetail() {
         locale={{ emptyText: '暂无规则' }}
         rowClassName={(r: RouteRule) => (r.enabled ? '' : 'is-disabled')}
         onRow={(_, index) => ({
-          draggable: true,
-          onDragStart: (e) => {
-            draggedRuleIndexRef.current = index!
-            setDraggedRuleIndex(index!)
-            e.dataTransfer.effectAllowed = 'move'
-            e.dataTransfer.setData('text/plain', String(index))
-          },
           onDragOver: (e) => e.preventDefault(),
-          onDragEnd: () => {
-            draggedRuleIndexRef.current = null
-            setDraggedRuleIndex(null)
-          },
           onDrop: () => handleRuleDrop(index!),
           style: {
             outline: ruleDropIndex === index ? '2px solid var(--console-focus)' : undefined,
@@ -1028,9 +1019,22 @@ export default function ServerDetail() {
               <span className="sd-rule-order">
                 <button
                   type="button"
+                  draggable
                   className="rule-drag-handle sd-drag"
                   aria-label={`调整第 ${index + 1} 条规则顺序`}
                   aria-describedby="rule-sort-help"
+                  onDragStart={(e) => {
+                    draggedRuleIndexRef.current = index
+                    setDraggedRuleIndex(index)
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', String(index))
+                    const row = e.currentTarget.closest('tr')
+                    if (row && typeof e.dataTransfer.setDragImage === 'function') e.dataTransfer.setDragImage(row, 24, 24)
+                  }}
+                  onDragEnd={() => {
+                    draggedRuleIndexRef.current = null
+                    setDraggedRuleIndex(null)
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
                       event.preventDefault()
@@ -1054,17 +1058,17 @@ export default function ServerDetail() {
             title: '启用',
             dataIndex: 'enabled',
             width: 72,
-            render: (v: boolean, r: RouteRule) => (
+            render: (v: boolean, r: RouteRule, index: number) => (
               <Switch
                 size="small"
                 checked={v}
                 disabled={busy === `rule-toggle-${r.id}`}
-                aria-label={`启用规则 ${r.id}`}
+                aria-label={`启用 ${ruleLabel(r, index)}`}
                 onChange={(checked) => void onToggleRule(r, checked)}
               />
             ),
           },
-          { title: '', width: 88, align: 'right', render: (_, r: RouteRule) => rowActions(() => { setRuleEditing(r); setRuleOpen(true) }, () => onDeleteRule(r), `规则 ${r.id}`) },
+          { title: '', width: 88, align: 'right', render: (_, r: RouteRule, index: number) => rowActions(() => { setRuleEditing(r); setRuleOpen(true) }, () => onDeleteRule(r), ruleLabel(r, index)) },
         ]}
       />
       <div className="sd-final">

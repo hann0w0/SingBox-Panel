@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerTraffic } from '../../../lib/api'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
@@ -125,5 +125,33 @@ describe('live traffic freshness', () => {
     advance(3000)
     emit({ ts: SERVER_TS + 3000 })
     expectRates(true)
+  })
+
+  it('retains traffic history load error with retry action instead of showing empty state', async () => {
+    vi.useRealTimers()
+    vi.mocked(getServerTraffic)
+      .mockRejectedValueOnce(new Error('metrics backend timeout'))
+      .mockResolvedValueOnce({
+        available: true,
+        updated_at: '2026-10-25T10:00:00Z',
+        step_seconds: 3600,
+        upload: 100,
+        download: 200,
+        unattributed_upload: 0,
+        unattributed_download: 0,
+        points: [{ time: '2026-10-25T10:00:00Z', upload: 100, download: 200 }],
+        ports: [],
+      } as never)
+
+    render(<ServerTraffic serverId={1} />)
+
+    expect(await screen.findByText('加载失败')).toBeTruthy()
+    expect(screen.getByText('metrics backend timeout')).toBeTruthy()
+    expect(screen.queryByText('暂无数据')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(getServerTraffic).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('加载失败')).toBeNull())
+    expect(screen.getByText('300 B')).toBeTruthy()
   })
 })

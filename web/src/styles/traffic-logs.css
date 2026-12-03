@@ -37,6 +37,10 @@
 .tr-tooltip-time { fill: var(--console-muted); font-size: 11px; }
 .tr-tooltip-value { fill: var(--console-ink); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .tr-chart-empty { display: grid; place-items: center; height: 258px; color: var(--console-faint); font-size: 13px; }
+.tr-panel > .request-state { margin-top: 12px; }
+.tr-panel > .request-state-loading { min-height: 246px; }
+.tr-panel > .request-state .request-state-alert { margin-bottom: 0; }
+.tr-panel > .request-state-stale { margin-top: 12px; margin-bottom: 8px; }
 
 .tr-port-table .tr-tag-name { font-weight: 500; }
 .tr-port-table :is(.ui-table-thead, .ui-table-tbody, .ui-table-summary) > tr > :first-child { padding-left: 20px; }
@@ -98,6 +102,10 @@
   scrollbar-color: var(--console-border-strong) transparent; scrollbar-width: thin; overscroll-behavior: contain;
 }
 .lg-empty { display: grid; place-items: center; color: var(--console-faint); font-size: 13px; }
+.lg-box > .request-state { box-sizing: border-box; padding: 16px; }
+.lg-box > .request-state-loading { height: clamp(380px, calc(calc(100 * var(--dvh)) - 340px), 760px); padding: 0; }
+.lg-box > .request-state .request-state-alert { margin-bottom: 0; }
+.lg-box > .request-state-stale { margin: 12px 16px 0; }
 
 /* One column template shared by the header and every row, so labels sit over
    their data. Only the last (copy) column is fixed. */

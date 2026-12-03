@@ -19,6 +19,7 @@ import { useSearchParams } from 'react-router-dom'
 import type { SSEMessage } from '../../../hooks/useSSE'
 import { copyToClipboard } from '../../../lib/util'
 import { VirtualList } from '../../../components/VirtualList'
+import { RequestState } from '../../../components/RequestState'
 import { PageHeader } from '../../../components/kit/Page'
 import {
   DropdownMenu,
@@ -286,6 +287,7 @@ export default function Logs({
   const lines = 200
   const [logEntries, setLogEntries] = useState<LogEntry[]>([])
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [live, setLive] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [savingLevel, setSavingLevel] = useState(false)
@@ -308,24 +310,39 @@ export default function Logs({
   const streamStartPendingRef = useRef(false)
   const streamActiveRef = useRef(false)
 
+  const serversAbortRef = useRef<AbortController | null>(null)
+  const loadServers = useCallback(async () => {
+    if (serverId !== undefined) return
+    serversAbortRef.current?.abort()
+    const controller = new AbortController()
+    serversAbortRef.current = controller
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const s = await listServers(controller.signal)
+      if (controller.signal.aborted) return
+      setServers(s)
+      setLoadError(null)
+    } catch (e) {
+      if (!controller.signal.aborted && !isCanceledRequest(e)) setLoadError(errMsg(e))
+    } finally {
+      if (serversAbortRef.current === controller) {
+        serversAbortRef.current = null
+        setLoading(false)
+      }
+    }
+  }, [serverId])
+
   useEffect(() => {
     if (serverId !== undefined) {
       setLive(false)
       return
     }
-    const controller = new AbortController()
-    listServers(controller.signal)
-      .then((s) => {
-        if (controller.signal.aborted) return
-        setServers(s)
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) message.error(errMsg(e))
-      })
+    void loadServers()
     return () => {
-      controller.abort()
+      serversAbortRef.current?.abort()
     }
-  }, [serverId])
+  }, [serverId, loadServers])
 
   useEffect(() => {
     if (serverId !== undefined || !servers.length || servers.some((server) => server.id === requestedId)) return
@@ -361,7 +378,10 @@ export default function Logs({
     const generation = ++loadGenerationRef.current
     const liveSequenceAtStart = liveSequenceRef.current
     loadAbortRef.current = controller
-    if (!quiet) setLoading(true)
+    if (!quiet) {
+      setLoading(true)
+      setLoadError(null)
+    }
     try {
       const t = await serverLogs(sid, lines, controller.signal)
       if (generation !== loadGenerationRef.current) return
@@ -376,6 +396,7 @@ export default function Logs({
         .map((raw) => ({ ...parseLogLine(raw), id: nextLogIDRef.current++ }))
       if (!streamActiveRef.current) replayRef.current = new LogReplay(entries.map((entry) => entry.raw))
       setLogEntries(merged.length > MAX_LIVE_LINES ? merged.slice(merged.length - MAX_LIVE_LINES) : merged)
+      setLoadError(null)
       setLastUpdatedAt(Date.now())
       scrollToLatest()
       // Live tail is the default view; it only pauses when the stream fails
@@ -383,7 +404,9 @@ export default function Logs({
       const online = serverOnlineRef.current ?? serversRef.current.find((s) => s.id === sid)?.online
       if (online !== false) setLive(true)
     } catch (e) {
-      if (!quiet && !isCanceledRequest(e)) message.error(errMsg(e))
+      if (generation === loadGenerationRef.current && !isCanceledRequest(e)) {
+        setLoadError(errMsg(e))
+      }
     } finally {
       if (generation === loadGenerationRef.current) {
         loadAbortRef.current = null
@@ -515,6 +538,7 @@ export default function Logs({
     if (liveFlushTimerRef.current) clearTimeout(liveFlushTimerRef.current)
     liveFlushTimerRef.current = null
     setLogEntries([])
+    setLoadError(null)
     setLastUpdatedAt(null)
     setLoading(false)
     void load()
@@ -629,11 +653,7 @@ export default function Logs({
 
   const liveStatus = !live ? '已暂停' : sseConnected ? '实时' : '连接中'
   const liveTone = !live ? 'is-paused' : sseConnected ? 'is-live' : 'is-connecting'
-  const emptyDescription = loading
-    ? '读取中…'
-      : logEntries.length
-      ? '没有匹配的日志'
-      : '暂无日志'
+  const emptyDescription = logEntries.length ? '没有匹配的日志' : '暂无日志'
 
   const toolbarControls = (
     <div className="lg-toolbar">
@@ -716,128 +736,138 @@ export default function Logs({
           </div>
         </div>
 
-        {filteredLines.length ? (
-          <div className="lg-viewer-shell">
-            <VirtualList
-              ref={boxRef}
-              items={displayLines}
-              getKey={logEntryKey}
-              estimatedItemHeight={28}
-              overscan={12}
-              className={`lg-viewer ${wrapLines ? 'is-wrap' : 'is-nowrap'}`}
-              onScroll={handleScroll}
-              role="log"
-              ariaLabel="sing-box 日志内容"
-              header={displayMode === 'compact' ? (
-                <div className="lg-thead" aria-hidden="true">
-                  <span>时间</span>
-                  <span>方向</span>
-                  <span>协议</span>
-                  <span>标签</span>
-                  <span>用户</span>
-                  <span>目标</span>
-                  <span>报错</span>
-                  <span />
-                </div>
-              ) : undefined}
-              renderItem={(line) => {
-                const compact = displayMode === 'compact' && line.parsed
-                const componentText = compactComponent(line.component || 'sing-box', line.direction)
-                const compactMsg = compactMessage(line.message, line.direction)
-                const { address, detail } = splitAddress(compactMsg)
-                const tone = levelClass(line.level)
-                const isAlertTone = tone === 'warn' || tone === 'error'
-                const hasErrorContent = Boolean(detail || isAlertTone)
-                const copyableErrorText = hasErrorContent ? (compactMsg.trim() || detail) : ''
-                const errorCopied = copiedErrorId === line.id
-                return (
-                  <div
-                    className={`lg-line ${compact ? 'lg-line-compact' : 'lg-line-raw'} lg-line-${tone}${connectionBands.get(line.id) ? ' is-band' : ''}`}
-                    title={compact ? line.raw : undefined}
-                  >
-                    {compact ? (
-                      <>
-                        <span className="lg-time">{line.time || '--:--:--'}</span>
-                        <span className={`lg-dir lg-dir-${line.direction || 'none'}`}>
-                          {line.direction === 'inbound' ? '入站' : line.direction === 'outbound' ? '出站' : '·'}
-                        </span>
-                        <span className="lg-proto" title={line.component}>
-                          {componentText.proto ? highlightText(componentText.proto, keyword) : <span className="lg-cell-empty">—</span>}
-                        </span>
-                        <span className="lg-tag" title={line.component}>
-                          {componentText.tag ? highlightText(componentText.tag, keyword) : <span className="lg-cell-empty">—</span>}
-                        </span>
-                        <span className="lg-user" title={line.user ? `用户 ${line.user}` : undefined}>
-                          {line.user ? highlightText(line.user, keyword) : <span className="lg-cell-empty">—</span>}
-                        </span>
-                        <span className="lg-address" title={address || undefined}>
-                          {address ? highlightText(address, keyword) : <span className="lg-cell-empty">—</span>}
-                        </span>
-                        <div className={`lg-error-cell${hasErrorContent ? '' : ' is-empty'}`}>
-                          <div
-                            className={`lg-error-scroll${tone === 'warn' || tone === 'error' ? ` is-${tone}` : ''}`}
-                            title={detail || undefined}
-                            tabIndex={hasErrorContent ? 0 : undefined}
-                          >
-                            <span className="lg-error-content">
-                              {isAlertTone ? (
-                                <>
-                                  <span className={`lg-badge lg-badge-${tone}`}>{line.level}</span>
-                                  {detail ? <span className="lg-error-text">{renderSemanticText(detail, keyword)}</span> : null}
-                                </>
-                              ) : detail ? (
-                                <span className="lg-error-text">{renderSemanticText(detail, keyword)}</span>
-                              ) : (
-                                <span className="lg-cell-empty">—</span>
-                              )}
-                            </span>
-                          </div>
-                          {copyableErrorText ? (
-                            <button
-                              type="button"
-                              className={`lg-error-copy${errorCopied ? ' is-copied' : ''}`}
-                              onClick={() => void copyError(line.id, copyableErrorText)}
-                              title="复制报错信息"
-                              aria-label="复制报错信息"
-                            >
-                              {errorCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                              <span>{errorCopied ? '已复制' : '复制报错'}</span>
-                            </button>
-                          ) : null}
-                        </div>
-                      </>
-                    ) : (
-                      <span className="lg-raw-text">{renderSemanticText(line.raw, keyword)}</span>
-                    )}
-                    <button
-                      type="button"
-                      className="lg-copy-button"
-                      onClick={() => copyLine(line.raw)}
-                      title="复制该行"
-                      aria-label="复制该行日志"
-                    >
-                      <Copy />
-                    </button>
+        <RequestState
+          loading={loading}
+          error={loadError}
+          hasData={logEntries.length > 0}
+          onRetry={() => {
+            if (!sid && serverId === undefined) void loadServers()
+            else void load()
+          }}
+        >
+          {filteredLines.length ? (
+            <div className="lg-viewer-shell">
+              <VirtualList
+                ref={boxRef}
+                items={displayLines}
+                getKey={logEntryKey}
+                estimatedItemHeight={28}
+                overscan={12}
+                className={`lg-viewer ${wrapLines ? 'is-wrap' : 'is-nowrap'}`}
+                onScroll={handleScroll}
+                role="log"
+                ariaLabel="sing-box 日志内容"
+                header={displayMode === 'compact' ? (
+                  <div className="lg-thead" aria-hidden="true">
+                    <span>时间</span>
+                    <span>方向</span>
+                    <span>协议</span>
+                    <span>标签</span>
+                    <span>用户</span>
+                    <span>目标</span>
+                    <span>报错</span>
+                    <span />
                   </div>
-                )
-              }}
-            />
+                ) : undefined}
+                renderItem={(line) => {
+                  const compact = displayMode === 'compact' && line.parsed
+                  const componentText = compactComponent(line.component || 'sing-box', line.direction)
+                  const compactMsg = compactMessage(line.message, line.direction)
+                  const { address, detail } = splitAddress(compactMsg)
+                  const tone = levelClass(line.level)
+                  const isAlertTone = tone === 'warn' || tone === 'error'
+                  const hasErrorContent = Boolean(detail || isAlertTone)
+                  const copyableErrorText = hasErrorContent ? (compactMsg.trim() || detail) : ''
+                  const errorCopied = copiedErrorId === line.id
+                  return (
+                    <div
+                      className={`lg-line ${compact ? 'lg-line-compact' : 'lg-line-raw'} lg-line-${tone}${connectionBands.get(line.id) ? ' is-band' : ''}`}
+                      title={compact ? line.raw : undefined}
+                    >
+                      {compact ? (
+                        <>
+                          <span className="lg-time">{line.time || '--:--:--'}</span>
+                          <span className={`lg-dir lg-dir-${line.direction || 'none'}`}>
+                            {line.direction === 'inbound' ? '入站' : line.direction === 'outbound' ? '出站' : '·'}
+                          </span>
+                          <span className="lg-proto" title={line.component}>
+                            {componentText.proto ? highlightText(componentText.proto, keyword) : <span className="lg-cell-empty">—</span>}
+                          </span>
+                          <span className="lg-tag" title={line.component}>
+                            {componentText.tag ? highlightText(componentText.tag, keyword) : <span className="lg-cell-empty">—</span>}
+                          </span>
+                          <span className="lg-user" title={line.user ? `用户 ${line.user}` : undefined}>
+                            {line.user ? highlightText(line.user, keyword) : <span className="lg-cell-empty">—</span>}
+                          </span>
+                          <span className="lg-address" title={address || undefined}>
+                            {address ? highlightText(address, keyword) : <span className="lg-cell-empty">—</span>}
+                          </span>
+                          <div className={`lg-error-cell${hasErrorContent ? '' : ' is-empty'}`}>
+                            <div
+                              className={`lg-error-scroll${tone === 'warn' || tone === 'error' ? ` is-${tone}` : ''}`}
+                              title={detail || undefined}
+                              tabIndex={hasErrorContent ? 0 : undefined}
+                            >
+                              <span className="lg-error-content">
+                                {isAlertTone ? (
+                                  <>
+                                    <span className={`lg-badge lg-badge-${tone}`}>{line.level}</span>
+                                    {detail ? <span className="lg-error-text">{renderSemanticText(detail, keyword)}</span> : null}
+                                  </>
+                                ) : detail ? (
+                                  <span className="lg-error-text">{renderSemanticText(detail, keyword)}</span>
+                                ) : (
+                                  <span className="lg-cell-empty">—</span>
+                                )}
+                              </span>
+                            </div>
+                            {copyableErrorText ? (
+                              <button
+                                type="button"
+                                className={`lg-error-copy${errorCopied ? ' is-copied' : ''}`}
+                                onClick={() => void copyError(line.id, copyableErrorText)}
+                                title="复制报错信息"
+                                aria-label="复制报错信息"
+                              >
+                                {errorCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                                <span>{errorCopied ? '已复制' : '复制报错'}</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : (
+                        <span className="lg-raw-text">{renderSemanticText(line.raw, keyword)}</span>
+                      )}
+                      <button
+                        type="button"
+                        className="lg-copy-button"
+                        onClick={() => copyLine(line.raw)}
+                        title="复制该行"
+                        aria-label="复制该行日志"
+                      >
+                        <Copy />
+                      </button>
+                    </div>
+                  )
+                }}
+              />
 
-            {!following ? (
-              <Button
-                className="lg-jump-latest"
-                type="primary"
-                size="small"
-                icon={<ArrowUpToLine />}
-                onClick={() => scrollToLatest(true)}
-              >
-                回到最新
-              </Button>
-            ) : null}
-          </div>
-        ) : (
-          <div className="lg-empty">{emptyDescription}</div>
-        )}
+              {!following ? (
+                <Button
+                  className="lg-jump-latest"
+                  type="primary"
+                  size="small"
+                  icon={<ArrowUpToLine />}
+                  onClick={() => scrollToLatest(true)}
+                >
+                  回到最新
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="lg-empty">{emptyDescription}</div>
+          )}
+        </RequestState>
       </div>
     </div>
   )

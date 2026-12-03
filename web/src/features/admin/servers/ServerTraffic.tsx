@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
-import { Button, Grid, Segmented, Select, Table, message } from '../../../components/kit'
+import { Button, Grid, Segmented, Select, Table } from '../../../components/kit'
+import { RequestState } from '../../../components/RequestState'
 import { errMsg, getServerTraffic, isCanceledRequest } from '../../../lib/api'
 import type { TrafficPoint, TrafficPortSeries, TrafficRange, TrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
@@ -344,6 +345,7 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
   const compact = !screens.md
   const [data, setData] = useState<TrafficSeries | null>(null)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [range, setRange] = useState<TrafficRange>('24h')
   const loadAbortRef = useRef<AbortController | null>(null)
   const loadGenerationRef = useRef(0)
@@ -354,12 +356,20 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
     const controller = new AbortController()
     const generation = ++loadGenerationRef.current
     loadAbortRef.current = controller
-    if (!quiet) setLoading(true)
+    if (!quiet) {
+      setLoading(true)
+      setLoadError(null)
+    }
     try {
       const next = await getServerTraffic(serverId, range, controller.signal)
-      if (generation === loadGenerationRef.current) setData(next)
+      if (generation === loadGenerationRef.current) {
+        setData(next)
+        setLoadError(null)
+      }
     } catch (error) {
-      if (!quiet && !isCanceledRequest(error)) message.error(errMsg(error))
+      if (generation === loadGenerationRef.current && !isCanceledRequest(error)) {
+        setLoadError(errMsg(error))
+      }
     } finally {
       if (generation === loadGenerationRef.current) {
         loadAbortRef.current = null
@@ -370,6 +380,7 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
 
   useEffect(() => {
     setData(null)
+    setLoadError(null)
     void load()
     const timer = window.setInterval(() => void load(true), 60000)
     return () => window.clearInterval(timer)
@@ -428,11 +439,18 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
             </h3>
             <TrafficLegend />
           </header>
-          {data ? (
-            <TrafficTrend points={data.points} range={range} stepSeconds={data.step_seconds} mode="usage" />
-          ) : (
-            <div className="tr-chart-empty">{loading ? '读取中…' : '暂无数据'}</div>
-          )}
+          <RequestState
+            loading={loading}
+            error={loadError}
+            hasData={!!data}
+            onRetry={() => void load()}
+          >
+            {data ? (
+              <TrafficTrend points={data.points} range={range} stepSeconds={data.step_seconds} mode="usage" />
+            ) : (
+              <div className="tr-chart-empty">暂无数据</div>
+            )}
+          </RequestState>
         </section>
       </div>
 

@@ -121,3 +121,23 @@ it('renders error details in a horizontally scrollable cell and copies error tex
   fireEvent.click(copyLineButtons[0])
   await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(errorRaw))
 })
+
+it('retains persistent load error with retry action instead of showing empty log state', async () => {
+  vi.mocked(serverLogs)
+    .mockRejectedValueOnce(new Error('agent unreachable'))
+    .mockResolvedValueOnce('recovered line')
+
+  render(
+    <MemoryRouter>
+      <Logs serverId={1} serverOnline serverLogLevel="info" embedded />
+    </MemoryRouter>,
+  )
+
+  expect(await screen.findByText('加载失败')).toBeTruthy()
+  expect(screen.getByText('agent unreachable')).toBeTruthy()
+  expect(screen.queryByText('暂无日志')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(screen.getByText(/1 \/ 1 行/)).toBeTruthy())
+  expect(screen.queryByText('加载失败')).toBeNull()
+})

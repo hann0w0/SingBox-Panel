@@ -23,14 +23,19 @@
 .sd-remark { flex-basis: 100%; min-width: 0; color: var(--console-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sd-raw { margin: -12px 0 24px; }
 .sd-page :is(.ui-table-tbody > tr.is-disabled > td) { color: var(--console-faint); }
+.sd-page :is(.ui-table-tbody > tr.is-dragging) { opacity: .45; }
+.sd-page :is(.ui-table-tbody > tr.is-drop-before > td) { box-shadow: inset 0 2px var(--console-ink); }
+.sd-page :is(.ui-table-tbody > tr.is-drop-after > td) { box-shadow: inset 0 -2px var(--console-ink); }
 .sd-test { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .sd-test-result { display: inline-flex; min-width: 76px; }
 .sd-test .ui-btn { color: var(--console-faint); }
 .sd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .sd-chip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--console-border); border-radius: 6px; font-family: var(--app-mono); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .sd-chip > span { font-family: var(--app-font); color: var(--console-faint); }
-.sd-drag.rule-drag-handle { width: 28px; height: 28px; border-radius: 6px; color: var(--console-faint); }
-.sd-drag.rule-drag-handle:hover:not(:disabled) { color: var(--console-ink); background: var(--console-hover); }
+.sd-drag.rule-drag-handle { width: 20px; height: 28px; border-radius: 4px; background: transparent; color: var(--console-faint); opacity: .45; }
+.sd-page :is(.ui-table-tbody > tr:hover) .sd-drag.rule-drag-handle,
+.sd-drag.rule-drag-handle:hover:not(:disabled),
+.sd-drag.rule-drag-handle:focus-visible { background: transparent; color: var(--console-faint); opacity: 1; }
 .sd-drag.rule-drag-handle:focus-visible { outline: 2px solid var(--console-focus); }
 .sd-rule-order { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .sd-rule-idx { font-family: var(--app-mono); font-size: 12px; color: var(--console-faint); font-variant-numeric: tabular-nums; }

@@ -23,9 +23,15 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
   const runningRef = useRef(false)
   const runnerRef = useRef(0)
   const draggedIndexRef = useRef<number | null>(null)
+  const [draggedIndex, setDraggedIndexState] = useState<number | null>(null)
   const pointerDragRef = useRef<{ pointerId: number; sourceIndex: number } | null>(null)
   const dropIndexRef = useRef<number | null>(null)
   const [dropIndex, setDropIndexState] = useState<number | null>(null)
+
+  const setDraggedIndex = useCallback((next: number | null) => {
+    draggedIndexRef.current = next
+    setDraggedIndexState(next)
+  }, [])
 
   const setDropIndex = useCallback((next: number | null) => {
     dropIndexRef.current = next
@@ -44,9 +50,9 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     runnerRef.current += 1
     runningRef.current = false
     pointerDragRef.current = null
-    draggedIndexRef.current = null
+    setDraggedIndex(null)
     setDropIndex(null)
-  }, [setDropIndex])
+  }, [setDraggedIndex, setDropIndex])
 
   const flush = useCallback(async () => {
     if (runningRef.current) return
@@ -89,11 +95,11 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
 
   const handleDrop = useCallback((targetIndex: number) => {
     const sourceIndex = draggedIndexRef.current
-    draggedIndexRef.current = null
+    setDraggedIndex(null)
     setDropIndex(null)
     if (sourceIndex === null) return
     commitMove(sourceIndex, targetIndex)
-  }, [commitMove, setDropIndex])
+  }, [commitMove, setDraggedIndex, setDropIndex])
 
   const startPointerDrag = useCallback((event: ReactPointerEvent<HTMLButtonElement>, sourceIndex: number) => {
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
@@ -101,8 +107,9 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     pointerDragRef.current = { pointerId: event.pointerId, sourceIndex }
+    setDraggedIndex(sourceIndex)
     setDropIndex(sourceIndex)
-  }, [setDropIndex])
+  }, [setDraggedIndex, setDropIndex])
 
   const movePointerDrag = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = pointerDragRef.current
@@ -124,17 +131,28 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     pointerDragRef.current = null
     const targetIndex = dropIndexRef.current
+    setDraggedIndex(null)
     setDropIndex(null)
     commitMove(drag.sourceIndex, targetIndex ?? drag.sourceIndex)
-  }, [commitMove, setDropIndex])
+  }, [commitMove, setDraggedIndex, setDropIndex])
 
   const cancelPointerDrag = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = pointerDragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     pointerDragRef.current = null
+    setDraggedIndex(null)
     setDropIndex(null)
-  }, [setDropIndex])
+  }, [setDraggedIndex, setDropIndex])
+
+  const rowClassName = useCallback((index: number, base = '') => {
+    const classes: string[] = base ? [base] : []
+    if (draggedIndex === index) classes.push('is-dragging')
+    if (draggedIndex !== null && dropIndex === index && draggedIndex !== index) {
+      classes.push(draggedIndex < index ? 'is-drop-after' : 'is-drop-before')
+    }
+    return classes.join(' ')
+  }, [draggedIndex, dropIndex])
 
   const onRow = useCallback((index: number) => ({
     onDragOver: (event: ReactDragEvent<HTMLTableRowElement>) => {
@@ -142,11 +160,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
       if (draggedIndexRef.current !== null && dropIndexRef.current !== index) setDropIndex(index)
     },
     onDrop: () => handleDrop(index),
-    style: {
-      outline: dropIndex === index ? '2px solid var(--console-focus)' : undefined,
-      outlineOffset: -2,
-    },
-  }), [dropIndex, handleDrop, setDropIndex])
+  }), [handleDrop, setDropIndex])
 
   const dragHandleProps = useCallback((index: number, ariaLabel: string, describedBy?: string) => ({
     type: 'button' as const,
@@ -155,14 +169,14 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     'aria-label': ariaLabel,
     'aria-describedby': describedBy,
     onDragStart: (event: ReactDragEvent<HTMLButtonElement>) => {
-      draggedIndexRef.current = index
+      setDraggedIndex(index)
       event.dataTransfer.effectAllowed = 'move'
       event.dataTransfer.setData('text/plain', String(index))
       const row = event.currentTarget.closest('tr')
       if (row && typeof event.dataTransfer.setDragImage === 'function') event.dataTransfer.setDragImage(row, 24, 24)
     },
     onDragEnd: () => {
-      draggedIndexRef.current = null
+      setDraggedIndex(null)
       setDropIndex(null)
     },
     onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -175,12 +189,13 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     onPointerMove: movePointerDrag,
     onPointerUp: finishPointerDrag,
     onPointerCancel: cancelPointerDrag,
-  }), [cancelPointerDrag, commitMove, finishPointerDrag, movePointerDrag, setDropIndex, startPointerDrag])
+  }), [cancelPointerDrag, commitMove, finishPointerDrag, movePointerDrag, setDraggedIndex, setDropIndex, startPointerDrag])
 
   return {
     sync,
     generation,
     reset,
+    rowClassName,
     onRow,
     dragHandleProps,
   }

@@ -861,7 +861,7 @@ export default function ServerDetail() {
       scroll={{ x: 640 }}
       dataSource={server.inbounds || []}
       locale={{ emptyText: '暂无入站' }}
-      rowClassName={(ib: Inbound) => (ib.enabled === false ? 'is-disabled' : '')}
+      rowClassName={(ib: Inbound, index) => inboundReorder.rowClassName(index, ib.enabled === false ? 'is-disabled' : '')}
       onRow={(_, index) => inboundReorder.onRow(index!)}
       columns={[
         {
@@ -921,6 +921,7 @@ export default function ServerDetail() {
       scroll={{ x: 680 }}
       dataSource={outbounds}
       locale={{ emptyText: '暂无出站' }}
+      rowClassName={(_, index) => outboundReorder.rowClassName(index)}
       onRow={(_, index) => outboundReorder.onRow(index!)}
       columns={[
         {
@@ -1038,7 +1039,7 @@ export default function ServerDetail() {
         scroll={{ x: 640 }}
         dataSource={rules}
         locale={{ emptyText: '暂无规则' }}
-        rowClassName={(r: RouteRule) => (r.enabled ? '' : 'is-disabled')}
+        rowClassName={(r: RouteRule, index) => ruleReorder.rowClassName(index, r.enabled ? '' : 'is-disabled')}
         onRow={(_, index) => ruleReorder.onRow(index!)}
         columns={[
           {

@@ -918,7 +918,7 @@ export default function ServerDetail() {
     <Table
       rowKey="id"
       tableLayout="fixed"
-      scroll={{ x: 764 }}
+      scroll={{ x: 680 }}
       dataSource={outbounds}
       locale={{ emptyText: '暂无出站' }}
       onRow={(_, index) => outboundReorder.onRow(index!)}
@@ -932,12 +932,12 @@ export default function ServerDetail() {
             </button>
           ),
         },
-        { title: '标签', dataIndex: 'tag', width: 160, ellipsis: true, render: (v: string) => <span className="sd-strong">{v}</span> },
-        { title: '类型', dataIndex: 'type', width: 120, render: (v: string) => <ProtocolTag type={v} /> },
-        { title: '地址', width: 240, ellipsis: true, render: (_, o: Outbound) => <span className="mono">{formatHostPort(o.settings?.server, o.settings?.server_port, '—')}</span> },
+        { title: '标签', dataIndex: 'tag', width: 140, ellipsis: true, render: (v: string) => <span className="sd-strong">{v}</span> },
+        { title: '类型', dataIndex: 'type', width: 112, render: (v: string) => <ProtocolTag type={v} /> },
+        { title: '地址', ellipsis: true, render: (_, o: Outbound) => <span className="mono">{formatHostPort(o.settings?.server, o.settings?.server_port, '—')}</span> },
         {
           title: '连通性',
-          width: 150,
+          width: 136,
           render: (_, o: Outbound) => {
             const t = obTests[o.id]
             const isTesting = testing.has(o.id)

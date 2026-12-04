@@ -573,7 +573,7 @@ func syncImportedInbounds(tx *gorm.DB, serverID uint, parsed []singbox.ParsedInb
 		byTag[existing[i].Tag] = &existing[i]
 	}
 	keepIDs := make([]uint, 0, len(parsed))
-	for _, in := range parsed {
+	for i, in := range parsed {
 		row := byTag[in.Tag]
 		if row != nil && string(row.Type) == in.Type {
 			var previous singbox.InboundSettings
@@ -600,6 +600,7 @@ func syncImportedInbounds(tx *gorm.DB, serverID uint, parsed []singbox.ParsedInb
 			"listen_port": in.ListenPort,
 			"enabled":     true,
 			"settings":    model.JSONText(settings),
+			"sort":        i * 10,
 			"remark":      "同步自服务器配置",
 		}).Error; err != nil {
 			return err
@@ -682,7 +683,7 @@ func syncImportedOutbounds(tx *gorm.DB, serverID uint, parsed []singbox.ParsedOu
 			byTag[ob.Tag] = row
 		}
 		if err := tx.Model(row).Updates(map[string]any{
-			"type": ob.Type, "settings": model.JSONText(blob), "sort": i,
+			"type": ob.Type, "settings": model.JSONText(blob), "sort": i * 10,
 			"remark":      "同步自服务器配置",
 			"source_kind": "",
 			"source_id":   0,

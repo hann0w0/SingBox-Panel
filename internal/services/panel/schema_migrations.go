@@ -520,6 +520,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "persist staged cross-server routing retentions",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.StagedRoutingRetention{}) },
 	},
+	{
+		version: 48,
+		name:    "add inbound sort order",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.Inbound{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -586,6 +591,7 @@ var migrationReplaySafe = map[uint]bool{
 	45: true,  // AutoMigrate adds nullable updated_at and backfills unset cursor timestamps
 	46: true,  // widening custom_nodes.link to TEXT is idempotent across MySQL/Postgres and a no-op on SQLite
 	47: true,  // AutoMigrate of staged_routing_retentions is idempotent across SQLite/MySQL/Postgres
+	48: true,  // AutoMigrate adds inbound sort column with default zero
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

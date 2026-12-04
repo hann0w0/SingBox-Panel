@@ -354,6 +354,7 @@ export interface Inbound {
   enabled: boolean
   settings: InboundSettings
   remark: string
+  sort?: number
   created_at: string
   updated_at: string
 }

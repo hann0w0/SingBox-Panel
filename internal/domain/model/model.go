@@ -313,6 +313,7 @@ type Inbound struct {
 	Enabled    bool        `gorm:"index" json:"enabled"`
 	Settings   JSONText    `json:"settings"`
 	Remark     string      `gorm:"size:255" json:"remark"`
+	Sort       int         `json:"sort"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

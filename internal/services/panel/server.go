@@ -269,6 +269,7 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/servers/:id/node-formats", a.serverNodeFormats)
 
 		admin.GET("/servers/:id/inbounds", a.listInbounds)
+		admin.PUT("/servers/:id/inbounds/reorder", a.reorderInbounds)
 		admin.POST("/servers/:id/inbounds", a.createInbound)
 		admin.PUT("/servers/:id/inbounds/:inboundID", a.updateInbound)
 		admin.DELETE("/servers/:id/inbounds/:inboundID", a.deleteInbound)
@@ -276,6 +277,7 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/servers/:id/outbound-sources", a.listOutboundSources)
 		admin.POST("/servers/:id/outbound-preview", a.previewOutboundImport)
 		admin.GET("/servers/:id/outbounds", a.listOutbounds)
+		admin.PUT("/servers/:id/outbounds/reorder", a.reorderOutbounds)
 		admin.POST("/servers/:id/outbounds", a.createOutbound)
 		admin.PUT("/servers/:id/outbounds/:outboundID", a.updateOutbound)
 		admin.DELETE("/servers/:id/outbounds/:outboundID", a.deleteOutbound)

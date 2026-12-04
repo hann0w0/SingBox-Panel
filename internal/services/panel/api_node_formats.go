@@ -29,7 +29,7 @@ func (a *App) serverNodeFormats(c *gin.Context) {
 		return
 	}
 	var srv model.Server
-	if err := a.db.Preload("Inbounds").First(&srv, id).Error; err != nil {
+	if err := a.db.Preload("Inbounds", orderInbounds).First(&srv, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
 		return
 	}

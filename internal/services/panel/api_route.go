@@ -35,7 +35,7 @@ func (a *App) listOutbounds(c *gin.Context) {
 		return
 	}
 	var rows []model.Outbound
-	if err := a.db.Where("server_id = ? AND owner_user_id = ?", id, 0).Order("sort").Find(&rows).Error; err != nil {
+	if err := a.db.Where("server_id = ? AND owner_user_id = ?", id, 0).Order("sort, id").Find(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -106,13 +106,29 @@ func (a *App) createOutbound(c *gin.Context) {
 	if req.Remark != nil {
 		remark = *req.Remark
 	}
-	sort := 0
+	sortOrder := 0
 	if req.Sort != nil {
-		sort = *req.Sort
+		sortOrder = *req.Sort
+	} else {
+		var sortStat struct {
+			Count int64
+			Max   int
+		}
+		if err := a.db.Model(&model.Outbound{}).
+			Where("server_id = ? AND owner_user_id = ?", id, 0).
+			Select("COUNT(*) as count, COALESCE(MAX(sort), 0) as max").
+			Scan(&sortStat).Error; err != nil {
+			a.userAccessMu.Unlock()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if sortStat.Count > 0 {
+			sortOrder = sortStat.Max + 10
+		}
 	}
 	ob := &model.Outbound{
 		ServerID: id, OwnerUserID: req.OwnerUserID, Tag: req.Tag, Type: req.Type,
-		Settings: model.JSONText(req.Settings), Remark: remark, Sort: sort,
+		Settings: model.JSONText(req.Settings), Remark: remark, Sort: sortOrder,
 		SourceKind: sourceKind, SourceID: sourceID,
 	}
 	if err := a.db.Create(ob).Error; err != nil {
@@ -315,6 +331,57 @@ func (a *App) deleteOutbound(c *gin.Context) {
 		a.recordStagedRoutingSourceRemove(sid, ob.SourceID)
 	}
 	a.stageConfigAndRespond(c, sid, gin.H{"ok": true})
+}
+
+func (a *App) reorderOutbounds(c *gin.Context) {
+	sid, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	var req reorderRulesReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	unlockOperation := a.lockServerOperation(sid)
+	defer unlockOperation()
+	if rejectTooManyIDs(c, req.Order) {
+		return
+	}
+	var existing []uint
+	if err := a.db.Model(&model.Outbound{}).Where("server_id = ? AND owner_user_id = ?", sid, 0).Pluck("id", &existing).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if len(req.Order) != len(existing) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "排序列表必须包含该节点的全部出站"})
+		return
+	}
+	allowed := make(map[uint]bool, len(existing))
+	for _, id := range existing {
+		allowed[id] = true
+	}
+	seen := make(map[uint]bool, len(req.Order))
+	for _, id := range req.Order {
+		if !allowed[id] || seen[id] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "排序列表包含无效或重复的出站"})
+			return
+		}
+		seen[id] = true
+	}
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		for i, outboundID := range req.Order {
+			if err := tx.Model(&model.Outbound{}).
+				Where("id = ? AND server_id = ? AND owner_user_id = ?", outboundID, sid, 0).
+				Update("sort", i*10).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // testOutbound asks the node itself to open a TCP connection to this landing

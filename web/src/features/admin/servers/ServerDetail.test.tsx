@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, reorderInbounds, reorderOutbounds, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
@@ -13,7 +13,7 @@ import { message } from '../../../components/kit/feedback'
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderInbounds: vi.fn(), reorderOutbounds: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -319,6 +319,50 @@ it('limits route rule drag initiation to the drag handle and uses user-facing ru
   fireEvent.dragEnd(firstHandle, { dataTransfer })
 
   await waitFor(() => expect(reorderRules).toHaveBeenCalledWith(1, [902, 901]))
+})
+
+it('reorders inbounds and outbounds via drag handle and keyboard', async () => {
+  vi.mocked(reorderInbounds).mockResolvedValue({ ok: true })
+  vi.mocked(reorderOutbounds).mockResolvedValue({ ok: true })
+  vi.mocked(getServer).mockResolvedValue({
+    server: {
+      id: 1,
+      name: 'Server 1',
+      address: 'example.com',
+      config_mode: 'managed',
+      inbounds: [
+        { id: 101, server_id: 1, tag: 'hawaii', type: 'snell', listen_port: 51802, enabled: true, settings: { single_user: true }, remark: '', sort: 0, created_at: '', updated_at: '' },
+        { id: 102, server_id: 1, tag: 'anytls', type: 'anytls', listen_port: 5443, enabled: true, settings: { multi_user: true }, remark: '', sort: 10, created_at: '', updated_at: '' },
+      ],
+    } as unknown as Server,
+    install_command: 'curl install',
+    public_url: '',
+  })
+  vi.mocked(listOutbounds).mockResolvedValue([
+    { id: 201, server_id: 1, tag: 'Verizon', type: 'snell', settings: { server: '1.1.1.1', server_port: 443 }, remark: '', sort: 0 },
+    { id: 202, server_id: 1, tag: 'sv', type: 'anytls', settings: { server: '1.1.1.2', server_port: 443 }, remark: '', sort: 10 },
+  ])
+
+  const { unmount } = mount('/admin/servers/1')
+  const firstInboundHandle = await screen.findByRole('button', { name: '调整入站 hawaii 顺序' })
+  const secondInboundHandle = screen.getByRole('button', { name: '调整入站 anytls 顺序' })
+  const firstInboundRow = firstInboundHandle.closest('tr')!
+  const secondInboundRow = secondInboundHandle.closest('tr')!
+  expect(firstInboundRow.getAttribute('draggable')).toBeNull()
+  expect(firstInboundHandle.getAttribute('draggable')).toBe('true')
+
+  const dataTransfer = { effectAllowed: '', setData: vi.fn(), setDragImage: vi.fn() }
+  fireEvent.dragStart(firstInboundHandle, { dataTransfer })
+  fireEvent.dragOver(secondInboundRow, { dataTransfer })
+  fireEvent.drop(secondInboundRow, { dataTransfer })
+  fireEvent.dragEnd(firstInboundHandle, { dataTransfer })
+  await waitFor(() => expect(reorderInbounds).toHaveBeenCalledWith(1, [102, 101]))
+
+  unmount()
+  mount('/admin/servers/1/outbounds')
+  const firstOutboundHandle = await screen.findByRole('button', { name: '调整出站 Verizon 顺序' })
+  fireEvent.keyDown(firstOutboundHandle, { key: 'ArrowDown' })
+  await waitFor(() => expect(reorderOutbounds).toHaveBeenCalledWith(1, [202, 201]))
 })
 
 it('asks for confirmation before restarting sing-box', async () => {

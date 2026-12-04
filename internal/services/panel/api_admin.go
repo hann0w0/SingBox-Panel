@@ -216,7 +216,7 @@ func (a *App) latestAgentVersion() string {
 func (a *App) listServers(c *gin.Context) {
 	var servers []model.Server
 	// Inbounds are preloaded so the admin UI can offer per-protocol access.
-	if err := a.db.Preload("Inbounds").Order("id").Find(&servers).Error; err != nil {
+	if err := a.db.Preload("Inbounds", orderInbounds).Order("id").Find(&servers).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -297,7 +297,7 @@ func (a *App) getServer(c *gin.Context) {
 		return
 	}
 	var srv model.Server
-	if err := a.db.Preload("Inbounds").First(&srv, id).Error; err != nil {
+	if err := a.db.Preload("Inbounds", orderInbounds).First(&srv, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
 		return
 	}

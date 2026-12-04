@@ -317,7 +317,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 		return append([]byte(nil), srv.RawConfig...), nil
 	}
 	var inbounds []model.Inbound
-	if err := db.Where("server_id = ? AND enabled = ?", srv.ID, true).Find(&inbounds).Error; err != nil {
+	if err := db.Where("server_id = ? AND enabled = ?", srv.ID, true).Order("sort, id").Find(&inbounds).Error; err != nil {
 		return nil, fmt.Errorf("load inbounds for server %d: %w", srv.ID, err)
 	}
 
@@ -435,7 +435,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 		if len(privateTags) > 0 {
 			query = db.Where("(server_id = ? AND owner_user_id = 0) OR (server_id = 0 AND owner_user_id <> 0 AND tag IN ?)", srv.ID, privateTags)
 		}
-		if err := query.Order("sort").Find(&obRows).Error; err != nil {
+		if err := query.Order("sort, id").Find(&obRows).Error; err != nil {
 			return nil, fmt.Errorf("load outbounds for server %d: %w", srv.ID, err)
 		}
 		obs := make([]singbox.OutboundInput, 0, len(obRows))

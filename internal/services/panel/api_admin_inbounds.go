@@ -25,13 +25,17 @@ type inboundReq struct {
 	Enabled    *bool           `json:"enabled"`
 }
 
+func orderInbounds(tx *gorm.DB) *gorm.DB {
+	return tx.Order("sort, id")
+}
+
 func (a *App) listInbounds(c *gin.Context) {
 	id, ok := uintParam(c, "id")
 	if !ok {
 		return
 	}
 	var inbounds []model.Inbound
-	if err := a.db.Where("server_id = ?", id).Order("id").Find(&inbounds).Error; err != nil {
+	if err := a.db.Where("server_id = ?", id).Order("sort, id").Find(&inbounds).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -125,6 +129,21 @@ func (a *App) createInbound(c *gin.Context) {
 	if req.Remark != nil {
 		remark = *req.Remark
 	}
+	var sortStat struct {
+		Count int64
+		Max   int
+	}
+	if err := a.db.Model(&model.Inbound{}).
+		Where("server_id = ?", id).
+		Select("COUNT(*) as count, COALESCE(MAX(sort), 0) as max").
+		Scan(&sortStat).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	nextSort := 0
+	if sortStat.Count > 0 {
+		nextSort = sortStat.Max + 10
+	}
 	ib := &model.Inbound{
 		ServerID:   id,
 		Type:       model.InboundType(req.Type),
@@ -133,6 +152,7 @@ func (a *App) createInbound(c *gin.Context) {
 		Settings:   model.JSONText(raw),
 		Remark:     remark,
 		Enabled:    enabled,
+		Sort:       nextSort,
 	}
 	if err := a.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(ib).Error; err != nil {
@@ -435,6 +455,57 @@ func (a *App) deleteInbound(c *gin.Context) {
 		return
 	}
 	a.stageConfigAndRespond(c, sid, gin.H{"ok": true})
+}
+
+func (a *App) reorderInbounds(c *gin.Context) {
+	sid, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	var req reorderRulesReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	unlockOperation := a.lockServerOperation(sid)
+	defer unlockOperation()
+	if rejectTooManyIDs(c, req.Order) {
+		return
+	}
+	var existing []uint
+	if err := a.db.Model(&model.Inbound{}).Where("server_id = ?", sid).Pluck("id", &existing).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if len(req.Order) != len(existing) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "排序列表必须包含该节点的全部入站"})
+		return
+	}
+	allowed := make(map[uint]bool, len(existing))
+	for _, id := range existing {
+		allowed[id] = true
+	}
+	seen := make(map[uint]bool, len(req.Order))
+	for _, id := range req.Order {
+		if !allowed[id] || seen[id] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "排序列表包含无效或重复的入站"})
+			return
+		}
+		seen[id] = true
+	}
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		for i, inboundID := range req.Order {
+			if err := tx.Model(&model.Inbound{}).
+				Where("id = ? AND server_id = ?", inboundID, sid).
+				Update("sort", i*10).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // removeInboundUserAssignments removes an explicitly assigned inbound without

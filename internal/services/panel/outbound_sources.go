@@ -207,7 +207,7 @@ func (a *App) listOutboundSources(c *gin.Context) {
 
 func (a *App) outboundSourceRows(targetServerID uint) ([]outboundSource, error) {
 	var servers []model.Server
-	if err := a.db.Preload("Inbounds", func(tx *gorm.DB) *gorm.DB { return tx.Order("id") }).Order("id").Find(&servers).Error; err != nil {
+	if err := a.db.Preload("Inbounds", orderInbounds).Order("id").Find(&servers).Error; err != nil {
 		return nil, err
 	}
 	applyServerOrder(a.db, servers)

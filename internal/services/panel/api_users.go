@@ -238,7 +238,13 @@ func canonicalUserNodeOrder(db *gorm.DB, inboundIDs, customNodeIDs []uint) ([]us
 					serverIDsForOrder = append(serverIDsForOrder, id)
 				}
 			}
-			sort.Slice(serverIDsForOrder, func(i, j int) bool { return serverIDsForOrder[i] < serverIDsForOrder[j] })
+			sort.Slice(serverIDsForOrder, func(i, j int) bool {
+				a, b := selectedInbounds[serverIDsForOrder[i]], selectedInbounds[serverIDsForOrder[j]]
+				if a.Sort != b.Sort {
+					return a.Sort < b.Sort
+				}
+				return a.ID < b.ID
+			})
 			for _, id := range serverIDsForOrder {
 				out = append(out, userNodeOrderItem{NodeType: userNodeTypeManaged, NodeID: id})
 			}

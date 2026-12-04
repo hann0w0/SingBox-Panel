@@ -279,6 +279,8 @@ export const updateInbound = (serverId: number, inboundId: number, body: Partial
   http.put<{ inbound: Inbound } & Partial<ConfigApplyResult>>(`/api/admin/servers/${serverId}/inbounds/${inboundId}`, body).then((r) => r.data)
 export const deleteInbound = (serverId: number, inboundId: number) =>
   http.delete<ConfigApplyResult>(`/api/admin/servers/${serverId}/inbounds/${inboundId}`).then((r) => r.data)
+export const reorderInbounds = (serverId: number, order: number[]) =>
+  http.put<{ ok: boolean }>(`/api/admin/servers/${serverId}/inbounds/reorder`, { order }).then((r) => r.data)
 
 // ---- admin: outbounds (landing / transit targets) ----
 export type OutboundSourceKind = 'inbound' | 'custom_node'
@@ -317,6 +319,8 @@ export const updateOutbound = (serverId: number, id: number, body: OutboundBody)
   http.put<{ outbound: Outbound } & ConfigApplyResult>(`/api/admin/servers/${serverId}/outbounds/${id}`, body).then((r) => r.data)
 export const deleteOutbound = (serverId: number, id: number) =>
   http.delete<ConfigApplyResult>(`/api/admin/servers/${serverId}/outbounds/${id}`).then((r) => r.data)
+export const reorderOutbounds = (serverId: number, order: number[]) =>
+  http.put<{ ok: boolean }>(`/api/admin/servers/${serverId}/outbounds/reorder`, { order }).then((r) => r.data)
 export interface OutboundTest {
   ok: boolean
   latency_ms: number

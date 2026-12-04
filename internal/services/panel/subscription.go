@@ -165,7 +165,7 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 		for i := range servers {
 			srv := &servers[i]
 			var inbounds []model.Inbound
-			if err := a.db.Where("server_id = ? AND enabled = ?", srv.ID, true).Order("id").Find(&inbounds).Error; err != nil {
+			if err := a.db.Where("server_id = ? AND enabled = ?", srv.ID, true).Order("sort, id").Find(&inbounds).Error; err != nil {
 				return nil, err
 			}
 			first := len(out)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
   Alert,
   Button,
@@ -39,6 +39,8 @@ import {
   listRules,
   listServerAuthUsers,
   remoteConfig,
+  reorderInbounds,
+  reorderOutbounds,
   reorderRules,
   serviceAction,
   setFinalOutbound,
@@ -58,6 +60,7 @@ import { OutboundForm, RuleForm } from './RoutingForms'
 import { ConfigEditorModal, ImportPreviewModal, InstallSingboxModal } from './ServerDialogs'
 import { NodeFormatsExportModal } from './NodeFormatsModal'
 import { ServerOverviewCard } from './ServerOverviewCard'
+import { useTableRowReorder } from './useTableRowReorder'
 import ServerTraffic from './ServerTraffic'
 import Logs from '../logs/Logs'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
@@ -164,15 +167,60 @@ export default function ServerDetail() {
   const currentSIDRef = useRef(sid)
   currentSIDRef.current = sid
 
-  const ruleOrderRef = useRef<RouteRule[]>([])
-  const ruleOrderGenerationRef = useRef(0)
-  const pendingRuleOrderRef = useRef<{ sid: number; order: number[] } | null>(null)
-  const ruleReorderRunningRef = useRef(false)
-  const ruleReorderRunnerRef = useRef(0)
-  const draggedRuleIndexRef = useRef<number | null>(null)
-  const pointerRuleDragRef = useRef<{ pointerId: number; sourceIndex: number } | null>(null)
-  const [ruleDropIndex, setRuleDropIndex] = useState<number | null>(null)
   const [sortAnnouncement, setSortAnnouncement] = useState('')
+
+  const reloadOnReorderError = useRef<() => void>(() => {})
+
+  const inboundReorder = useTableRowReorder<Inbound>({
+    sid,
+    currentSIDRef,
+    onApply: (next) => setServer((prev) => (prev && prev.id === sid ? { ...prev, inbounds: next } : prev)),
+    onSave: reorderInbounds,
+    onError: (error) => {
+      message.error(errMsg(error))
+      reloadOnReorderError.current()
+    },
+    onAnnounce: setSortAnnouncement,
+    getLabel: (ib) => `入站 ${ib.tag}`,
+    transform: (items) => items.map((ib, idx) => ({ ...ib, sort: idx * 10 })),
+  })
+
+  const outboundReorder = useTableRowReorder<Outbound>({
+    sid,
+    currentSIDRef,
+    onApply: setOutbounds,
+    onSave: reorderOutbounds,
+    onError: (error) => {
+      message.error(errMsg(error))
+      reloadOnReorderError.current()
+    },
+    onAnnounce: setSortAnnouncement,
+    getLabel: (ob) => `出站 ${ob.tag}`,
+    transform: (items) => items.map((ob, idx) => ({ ...ob, sort: idx * 10 })),
+  })
+
+  const ruleReorder = useTableRowReorder<RouteRule>({
+    sid,
+    currentSIDRef,
+    onApply: setRules,
+    onSave: reorderRules,
+    onSaved: (targetSID, result, isFinal) => {
+      const applyResult = result as { config_dirty?: boolean }
+      if (typeof applyResult?.config_dirty === 'boolean') {
+        setServer((prev) => (prev && prev.id === targetSID ? { ...prev, config_dirty: applyResult.config_dirty } : prev))
+      }
+      // Only the final queued order needs a toast; intermediate responses are
+      // implementation details of a rapid sequence of drag operations.
+      if (isFinal && isConfigApplyResult(result)) showConfigApplyResult(result)
+    },
+    onError: (error) => {
+      message.error(errMsg(error))
+      reloadOnReorderError.current()
+    },
+    onAnnounce: setSortAnnouncement,
+    getLabel: (rule, from) => rule.remark?.trim() || rule.outbound || `第 ${from + 1} 条规则`,
+    transform: (items) => items.map((rule, idx) => ({ ...rule, sort: idx * 10 })),
+  })
 
   const scopedController = () => {
     const controller = new AbortController()
@@ -239,22 +287,32 @@ export default function ServerDetail() {
     const controller = new AbortController()
     const generation = ++loadGenerationRef.current
     loadAbortRef.current = controller
-    const ruleOrderGeneration = ruleOrderGenerationRef.current
+    const inboundOrderGeneration = inboundReorder.generation()
+    const outboundOrderGeneration = outboundReorder.generation()
+    const ruleOrderGeneration = ruleReorder.generation()
     setPageLoading(true)
     setLoadError(null)
     try {
       const d = await getServer(targetSID, controller.signal)
       if (generation !== loadGenerationRef.current || currentSIDRef.current !== targetSID) return
-      setServer(d.server)
+      if (inboundOrderGeneration === inboundReorder.generation()) {
+        inboundReorder.sync(d.server.inbounds || [])
+        setServer(d.server)
+      } else {
+        setServer((prev) => (prev && prev.id === targetSID ? { ...d.server, inbounds: prev.inbounds } : d.server))
+      }
       setInstall(d.install_command)
       const [outboundRows, ruleRows] = await Promise.allSettled([
         listOutbounds(targetSID, controller.signal),
         listRules(targetSID, controller.signal),
       ])
       if (generation !== loadGenerationRef.current || currentSIDRef.current !== targetSID) return
-      if (outboundRows.status === 'fulfilled') setOutbounds(outboundRows.value)
-      if (ruleRows.status === 'fulfilled' && ruleOrderGeneration === ruleOrderGenerationRef.current) {
-        ruleOrderRef.current = ruleRows.value
+      if (outboundRows.status === 'fulfilled' && outboundOrderGeneration === outboundReorder.generation()) {
+        outboundReorder.sync(outboundRows.value)
+        setOutbounds(outboundRows.value)
+      }
+      if (ruleRows.status === 'fulfilled' && ruleOrderGeneration === ruleReorder.generation()) {
+        ruleReorder.sync(ruleRows.value)
         setRules(ruleRows.value)
       }
       loadRouteUsers()
@@ -272,7 +330,11 @@ export default function ServerDetail() {
         setPageLoading(false)
       }
     }
-  }, [loadRouteUsers, parsedSid])
+  }, [inboundReorder.generation, inboundReorder.sync, loadRouteUsers, outboundReorder.generation, outboundReorder.sync, parsedSid, ruleReorder.generation, ruleReorder.sync])
+
+  reloadOnReorderError.current = () => {
+    void load().catch(() => {})
+  }
 
   const scheduleLoad = useCallback((delay: number) => {
     const targetSID = sid
@@ -286,107 +348,6 @@ export default function ServerDetail() {
     delayedLoadsRef.current.add(timer)
   }, [load, sid])
 
-  const [draggedRuleIndex, setDraggedRuleIndex] = useState<number | null>(null)
-
-  const flushRuleReorder = useCallback(async () => {
-    if (ruleReorderRunningRef.current) return
-    ruleReorderRunningRef.current = true
-    const runner = ++ruleReorderRunnerRef.current
-    try {
-      while (runner === ruleReorderRunnerRef.current && pendingRuleOrderRef.current) {
-        const pending = pendingRuleOrderRef.current
-        pendingRuleOrderRef.current = null
-        if (currentSIDRef.current !== pending.sid) continue
-        const result = await reorderRules(pending.sid, pending.order)
-        if (currentSIDRef.current !== pending.sid) continue
-        if (typeof result.config_dirty === 'boolean') {
-          setServer((prev) => (prev && prev.id === pending.sid ? { ...prev, config_dirty: result.config_dirty } : prev))
-        }
-        // Only the final queued order needs a toast; intermediate responses are
-        // implementation details of a rapid sequence of drag operations.
-        if (!pendingRuleOrderRef.current) showConfigApplyResult(result)
-      }
-    } catch (error) {
-      if (runner !== ruleReorderRunnerRef.current) return
-      pendingRuleOrderRef.current = null
-      if (currentSIDRef.current === sid) {
-        message.error(errMsg(error))
-        void load().catch(() => {})
-      }
-    } finally {
-      if (runner !== ruleReorderRunnerRef.current) return
-      ruleReorderRunningRef.current = false
-      if (pendingRuleOrderRef.current) void flushRuleReorder()
-    }
-  }, [load, sid])
-
-  const commitRuleMove = useCallback((from: number, to: number) => {
-    const current = ruleOrderRef.current
-    if (from < 0 || to < 0 || from >= current.length || to >= current.length || from === to) return
-    const reordered = [...current]
-    const [moved] = reordered.splice(from, 1)
-    reordered.splice(to, 0, moved)
-    const next = reordered.map((rule, idx) => ({ ...rule, sort: idx * 10 }))
-    ruleOrderRef.current = next
-    ruleOrderGenerationRef.current += 1
-    setRules(next)
-    setSortAnnouncement(`${moved.remark?.trim() || moved.outbound || `第 ${from + 1} 条规则`} 已移动到第 ${to + 1} 位`)
-    pendingRuleOrderRef.current = { sid, order: next.map((rule) => rule.id) }
-    void flushRuleReorder()
-  }, [flushRuleReorder, sid])
-
-  const handleRuleDrop = (dropIndex: number) => {
-    const sourceIndex = draggedRuleIndexRef.current ?? draggedRuleIndex
-    draggedRuleIndexRef.current = null
-    setDraggedRuleIndex(null)
-    if (sourceIndex === null) return
-    commitRuleMove(sourceIndex, dropIndex)
-  }
-
-  const startRulePointerDrag = (event: ReactPointerEvent<HTMLButtonElement>, sourceIndex: number) => {
-    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
-    event.preventDefault()
-    event.stopPropagation()
-    event.currentTarget.setPointerCapture(event.pointerId)
-    pointerRuleDragRef.current = { pointerId: event.pointerId, sourceIndex }
-    setDraggedRuleIndex(sourceIndex)
-    setRuleDropIndex(sourceIndex)
-  }
-
-  const moveRulePointerDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const drag = pointerRuleDragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
-    event.preventDefault()
-    const edgeMargin = 48
-    if (event.clientY < edgeMargin) window.scrollBy?.(0, -16)
-    else if (window.innerHeight - event.clientY < edgeMargin) window.scrollBy?.(0, 16)
-    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('tr[data-row-key]')
-    const rowID = Number(row?.getAttribute('data-row-key'))
-    const targetIndex = ruleOrderRef.current.findIndex((rule) => rule.id === rowID)
-    if (targetIndex >= 0) setRuleDropIndex(targetIndex)
-  }
-
-  const finishRulePointerDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const drag = pointerRuleDragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
-    event.preventDefault()
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    pointerRuleDragRef.current = null
-    const targetIndex = ruleDropIndex
-    setRuleDropIndex(null)
-    setDraggedRuleIndex(null)
-    commitRuleMove(drag.sourceIndex, targetIndex ?? drag.sourceIndex)
-  }
-
-  const cancelRulePointerDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const drag = pointerRuleDragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    pointerRuleDragRef.current = null
-    setRuleDropIndex(null)
-    setDraggedRuleIndex(null)
-  }
-
 
   useEffect(() => {
     setServer(null)
@@ -394,7 +355,9 @@ export default function ServerDetail() {
     setRules([])
     setRouteUsers([])
     setRouteUsersError(null)
-    ruleOrderRef.current = []
+    inboundReorder.reset()
+    outboundReorder.reset()
+    ruleReorder.reset()
     setCfgOpen(false)
     setCfgText('')
     setCfgLoading(false)
@@ -424,13 +387,11 @@ export default function ServerDetail() {
       scopedControllersRef.current.clear()
       for (const timer of delayedLoadsRef.current) window.clearTimeout(timer)
       delayedLoadsRef.current.clear()
-      pendingRuleOrderRef.current = null
-      ruleReorderRunnerRef.current += 1
-      ruleReorderRunningRef.current = false
-      pointerRuleDragRef.current = null
-      draggedRuleIndexRef.current = null
+      inboundReorder.reset()
+      outboundReorder.reset()
+      ruleReorder.reset()
     }
-  }, [load])
+  }, [inboundReorder.reset, load, outboundReorder.reset, ruleReorder.reset])
 
   const outboundTags = outbounds.map((o) => o.tag)
   const inboundTags = (server?.inbounds || []).map((i) => i.tag)
@@ -901,7 +862,17 @@ export default function ServerDetail() {
       dataSource={server.inbounds || []}
       locale={{ emptyText: '暂无入站' }}
       rowClassName={(ib: Inbound) => (ib.enabled === false ? 'is-disabled' : '')}
+      onRow={(_, index) => inboundReorder.onRow(index!)}
       columns={[
+        {
+          title: '',
+          width: 44,
+          render: (_, ib: Inbound, index) => (
+            <button {...inboundReorder.dragHandleProps(index, `调整入站 ${ib.tag} 顺序`, 'table-sort-help')}>
+              <ChevronsUpDown />
+            </button>
+          ),
+        },
         { title: '标签', dataIndex: 'tag', render: (v: string) => <span className="sd-strong">{v}</span> },
         { title: '协议', dataIndex: 'type', render: (v: string) => <ProtocolTag type={v} /> },
         {
@@ -947,10 +918,20 @@ export default function ServerDetail() {
     <Table
       rowKey="id"
       tableLayout="fixed"
-      scroll={{ x: 720 }}
+      scroll={{ x: 764 }}
       dataSource={outbounds}
       locale={{ emptyText: '暂无出站' }}
+      onRow={(_, index) => outboundReorder.onRow(index!)}
       columns={[
+        {
+          title: '',
+          width: 44,
+          render: (_, o: Outbound, index) => (
+            <button {...outboundReorder.dragHandleProps(index, `调整出站 ${o.tag} 顺序`, 'table-sort-help')}>
+              <ChevronsUpDown />
+            </button>
+          ),
+        },
         { title: '标签', dataIndex: 'tag', width: 160, ellipsis: true, render: (v: string) => <span className="sd-strong">{v}</span> },
         { title: '类型', dataIndex: 'type', width: 120, render: (v: string) => <ProtocolTag type={v} /> },
         { title: '地址', width: 240, ellipsis: true, render: (_, o: Outbound) => <span className="mono">{formatHostPort(o.settings?.server, o.settings?.server_port, '—')}</span> },
@@ -1058,49 +1039,14 @@ export default function ServerDetail() {
         dataSource={rules}
         locale={{ emptyText: '暂无规则' }}
         rowClassName={(r: RouteRule) => (r.enabled ? '' : 'is-disabled')}
-        onRow={(_, index) => ({
-          onDragOver: (e) => e.preventDefault(),
-          onDrop: () => handleRuleDrop(index!),
-          style: {
-            outline: ruleDropIndex === index ? '2px solid var(--console-focus)' : undefined,
-            outlineOffset: -2,
-          },
-        })}
+        onRow={(_, index) => ruleReorder.onRow(index!)}
         columns={[
           {
             title: '',
             width: 72,
             render: (_, __, index) => (
               <span className="sd-rule-order">
-                <button
-                  type="button"
-                  draggable
-                  className="rule-drag-handle sd-drag"
-                  aria-label={`调整第 ${index + 1} 条规则顺序`}
-                  aria-describedby="rule-sort-help"
-                  onDragStart={(e) => {
-                    draggedRuleIndexRef.current = index
-                    setDraggedRuleIndex(index)
-                    e.dataTransfer.effectAllowed = 'move'
-                    e.dataTransfer.setData('text/plain', String(index))
-                    const row = e.currentTarget.closest('tr')
-                    if (row && typeof e.dataTransfer.setDragImage === 'function') e.dataTransfer.setDragImage(row, 24, 24)
-                  }}
-                  onDragEnd={() => {
-                    draggedRuleIndexRef.current = null
-                    setDraggedRuleIndex(null)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                      event.preventDefault()
-                      commitRuleMove(index, index + (event.key === 'ArrowUp' ? -1 : 1))
-                    }
-                  }}
-                  onPointerDown={(event) => startRulePointerDrag(event, index)}
-                  onPointerMove={moveRulePointerDrag}
-                  onPointerUp={finishRulePointerDrag}
-                  onPointerCancel={cancelRulePointerDrag}
-                >
+                <button {...ruleReorder.dragHandleProps(index, `调整第 ${index + 1} 条规则顺序`, 'rule-sort-help')}>
                   <ChevronsUpDown />
                 </button>
                 <span className="sd-rule-idx">#{index + 1}</span>
@@ -1282,6 +1228,7 @@ export default function ServerDetail() {
 
       <NodeFormatsExportModal serverId={sid} open={fmtOpen} onCancel={() => setFmtOpen(false)} />
 
+      <span id="table-sort-help" className="sr-only">拖动或使用上方向键、下方向键调整顺序</span>
       <span id="rule-sort-help" className="sr-only">使用上方向键或下方向键调整规则顺序</span>
       <div className="sr-only" aria-live="polite" aria-atomic="true">{sortAnnouncement}</div>
     </div>

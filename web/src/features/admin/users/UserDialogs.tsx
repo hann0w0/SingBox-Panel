@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Form, Input, InputNumber, Modal, Segmented, Switch, Table, message } from '../../../components/kit'
+import { Alert, Form, Input, InputNumber, Modal, Segmented, Table, message } from '../../../components/kit'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
 import type { TrafficCalcMode, User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
@@ -30,7 +30,7 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       const resetDay = q?.reset_day ?? user.traffic_reset_day ?? 0
       form.setFieldsValue({
         email: user.email,
-        forwarding_enabled: !!user.forwarding_enabled,
+        forwarding_enabled: user.forwarding_enabled ? 'on' : 'off',
         traffic_limit_gb: limitGB,
         traffic_reset_mode: limitBytes > 0 && resetDay === 0 ? 'never' : 'monthly',
         traffic_reset_day: resetDay > 0 ? resetDay : 1,
@@ -38,7 +38,7 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       })
     } else {
       form.setFieldsValue({
-        forwarding_enabled: false,
+        forwarding_enabled: 'off',
         traffic_reset_mode: 'monthly',
         traffic_reset_day: 1,
         traffic_calc_mode: 'both',
@@ -60,7 +60,7 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       const body = pending || {
         email: values.email,
         password: values.password || undefined,
-        forwarding_enabled: !!values.forwarding_enabled,
+        forwarding_enabled: values.forwarding_enabled === 'on' || values.forwarding_enabled === true,
         traffic_limit,
         traffic_reset_day,
         traffic_calc_mode,
@@ -114,11 +114,18 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
         )}
       </div>
       <div className="um-quota-row">
-        <Form.Item name="traffic_limit_gb" label="流量限额 (GB)" className="um-quota-limit">
-          <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
+        <Form.Item name="forwarding_enabled" label="允许创建转发" className="um-quota-cycle">
+          <Segmented<'off' | 'on'>
+            block
+            aria-label="允许创建转发"
+            options={[
+              { value: 'off', label: '关闭' },
+              { value: 'on', label: '允许' },
+            ]}
+          />
         </Form.Item>
-        <Form.Item name="forwarding_enabled" label="允许创建转发" valuePropName="checked" className="um-quota-forward">
-          <Switch />
+        <Form.Item name="traffic_limit_gb" label="流量限额 (GB)" className="um-quota-day">
+          <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
         </Form.Item>
       </div>
     </Form>

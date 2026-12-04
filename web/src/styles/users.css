@@ -196,6 +196,8 @@
 .nodes-ruleset-servers { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .nodes-ruleset-servers .ui-tag { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .um-quota-row { display: flex; gap: 12px; align-items: flex-start; }
-.um-quota-cycle { flex: 1 1 auto; min-width: 0; }
+.um-quota-cycle, .um-quota-limit { flex: 1 1 auto; min-width: 0; }
 .um-quota-day { flex: 0 0 112px; }
+.um-quota-forward { flex: 0 0 auto; }
+.um-quota-forward .ui-form-item-control-input { min-height: var(--app-control-h); display: flex; align-items: center; }
 .um-quota-exceeded, .um-quota-exceeded small { color: var(--console-error); }

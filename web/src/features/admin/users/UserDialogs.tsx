@@ -87,12 +87,6 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       <Form.Item name="password" label={user ? '新密码' : '密码'} rules={user ? [{ min: 6, message: '密码至少 6 位' }, { max: 72 }] : [{ required: true, message: '请输入密码' }, { min: 6, message: '密码至少 6 位' }, { max: 72 }]}>
         <Input.Password placeholder={user ? '不修改' : undefined} autoComplete="new-password" />
       </Form.Item>
-      <Form.Item name="forwarding_enabled" label="允许创建转发" valuePropName="checked">
-        <Switch />
-      </Form.Item>
-      <Form.Item name="traffic_limit_gb" label="流量限额 (GB)">
-        <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
-      </Form.Item>
       <Form.Item name="traffic_calc_mode" label="统计方式">
         <Segmented<TrafficCalcMode>
           block
@@ -118,6 +112,14 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
             <InputNumber min={1} max={31} precision={0} style={{ width: '100%' }} />
           </Form.Item>
         )}
+      </div>
+      <div className="um-quota-row">
+        <Form.Item name="traffic_limit_gb" label="流量限额 (GB)" className="um-quota-limit">
+          <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
+        </Form.Item>
+        <Form.Item name="forwarding_enabled" label="允许创建转发" valuePropName="checked" className="um-quota-forward">
+          <Switch />
+        </Form.Item>
       </div>
     </Form>
   </Modal>

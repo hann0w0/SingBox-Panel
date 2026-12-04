@@ -19,9 +19,7 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
   const [saving, setSaving] = useState(false)
   const [pending, setPending] = useState<Parameters<typeof updateUser>[1] | null>(null)
   const lock = useRef(false)
-  const watchedLimitGB = Form.useWatch('traffic_limit_gb', form)
   const watchedResetMode = Form.useWatch('traffic_reset_mode', form)
-  const hasLimit = typeof watchedLimitGB === 'number' && watchedLimitGB > 0
   useEffect(() => {
     form.resetFields()
     setPending(null)
@@ -95,36 +93,32 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       <Form.Item name="traffic_limit_gb" label="流量限额 (GB)">
         <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
       </Form.Item>
-      {hasLimit && (
-        <>
-          <Form.Item name="traffic_calc_mode" label="统计方式">
-            <Segmented<TrafficCalcMode>
-              block
-              options={[
-                { value: 'both', label: '双向' },
-                { value: 'download', label: '仅下行' },
-                { value: 'max', label: '取大值' },
-              ]}
-            />
+      <Form.Item name="traffic_calc_mode" label="统计方式">
+        <Segmented<TrafficCalcMode>
+          block
+          options={[
+            { value: 'both', label: '双向' },
+            { value: 'download', label: '仅下行' },
+            { value: 'max', label: '取大值' },
+          ]}
+        />
+      </Form.Item>
+      <div className="um-quota-row">
+        <Form.Item name="traffic_reset_mode" label="重置周期" className="um-quota-cycle">
+          <Segmented<'monthly' | 'never'>
+            block
+            options={[
+              { value: 'monthly', label: '每月重置' },
+              { value: 'never', label: '不重置' },
+            ]}
+          />
+        </Form.Item>
+        {watchedResetMode !== 'never' && (
+          <Form.Item name="traffic_reset_day" label="重置日 (1–31)" className="um-quota-day">
+            <InputNumber min={1} max={31} precision={0} style={{ width: '100%' }} />
           </Form.Item>
-          <div className="um-quota-row">
-            <Form.Item name="traffic_reset_mode" label="重置周期" className="um-quota-cycle">
-              <Segmented<'monthly' | 'never'>
-                block
-                options={[
-                  { value: 'monthly', label: '每月重置' },
-                  { value: 'never', label: '不重置' },
-                ]}
-              />
-            </Form.Item>
-            {watchedResetMode !== 'never' && (
-              <Form.Item name="traffic_reset_day" label="重置日" className="um-quota-day">
-                <InputNumber min={1} max={31} precision={0} style={{ width: '100%' }} />
-              </Form.Item>
-            )}
-          </div>
-        </>
-      )}
+        )}
+      </div>
     </Form>
   </Modal>
 }

@@ -67,7 +67,7 @@ it('submits traffic quota settings with calc mode and monthly reset day', async 
   const limitInput = screen.getByLabelText('流量限额 (GB)')
   fireEvent.change(limitInput, { target: { value: '500' } })
   fireEvent.click(await screen.findByText('仅下行'))
-  const dayInput = screen.getByLabelText('重置日')
+  const dayInput = screen.getByLabelText('重置日 (1–31)')
   fireEvent.change(dayInput, { target: { value: '22' } })
   fireEvent.click(screen.getByRole('button', { name: '确定' }))
   await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))

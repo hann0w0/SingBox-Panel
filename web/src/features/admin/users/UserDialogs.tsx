@@ -94,11 +94,9 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
             ]}
           />
         </Form.Item>
-        {watchedResetMode !== 'never' && (
-          <Form.Item name="traffic_reset_day" label="重置日 (1–31)" className="um-quota-day">
-            <InputNumber min={1} max={31} precision={0} style={{ width: '100%' }} />
-          </Form.Item>
-        )}
+        <Form.Item name="traffic_reset_day" label="重置日 (1–31)" className="um-quota-day">
+          <InputNumber min={1} max={31} precision={0} disabled={watchedResetMode === 'never'} style={{ width: '100%' }} />
+        </Form.Item>
       </div>
       <div className="um-quota-row">
         <Form.Item name="forwarding_enabled" label="允许创建转发" className="um-quota-cycle">

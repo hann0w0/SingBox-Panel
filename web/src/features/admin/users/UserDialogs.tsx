@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Form, Input, InputNumber, Modal, Segmented, Table, message } from '../../../components/kit'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
-import type { TrafficCalcMode, User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
+import type { User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { ProtocolTag } from '../servers/ServerTraffic'
 import { RequestState } from '../../../components/RequestState'
@@ -34,14 +34,12 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
         traffic_limit_gb: limitGB,
         traffic_reset_mode: limitBytes > 0 && resetDay === 0 ? 'never' : 'monthly',
         traffic_reset_day: resetDay > 0 ? resetDay : 1,
-        traffic_calc_mode: q?.calc_mode || user.traffic_calc_mode || 'both',
       })
     } else {
       form.setFieldsValue({
         forwarding_enabled: 'off',
         traffic_reset_mode: 'monthly',
         traffic_reset_day: 1,
-        traffic_calc_mode: 'both',
       })
     }
   }, [user?.id])
@@ -56,14 +54,13 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       const traffic_reset_day = traffic_limit > 0 && values.traffic_reset_mode === 'monthly'
         ? Math.min(31, Math.max(1, Math.round(Number(values.traffic_reset_day || 1))))
         : 0
-      const traffic_calc_mode = (values.traffic_calc_mode || 'both') as TrafficCalcMode
       const body = pending || {
         email: values.email,
         password: values.password || undefined,
         forwarding_enabled: values.forwarding_enabled === 'on' || values.forwarding_enabled === true,
         traffic_limit,
         traffic_reset_day,
-        traffic_calc_mode,
+        traffic_calc_mode: 'both' as const,
       }
       if (user?.forwarding_enabled && !body.forwarding_enabled && !pending) {
         setPending(body)
@@ -86,16 +83,6 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       </Form.Item>
       <Form.Item name="password" label={user ? '新密码' : '密码'} rules={user ? [{ min: 6, message: '密码至少 6 位' }, { max: 72 }] : [{ required: true, message: '请输入密码' }, { min: 6, message: '密码至少 6 位' }, { max: 72 }]}>
         <Input.Password placeholder={user ? '不修改' : undefined} autoComplete="new-password" />
-      </Form.Item>
-      <Form.Item name="traffic_calc_mode" label="统计方式">
-        <Segmented<TrafficCalcMode>
-          block
-          options={[
-            { value: 'both', label: '双向' },
-            { value: 'download', label: '仅下行' },
-            { value: 'max', label: '取大值' },
-          ]}
-        />
       </Form.Item>
       <div className="um-quota-row">
         <Form.Item name="traffic_reset_mode" label="重置周期" className="um-quota-cycle">

@@ -62,18 +62,17 @@ it.each([false, true])('saves without destructive confirmation when forwarding i
   expect(screen.queryByRole('button', { name: '确认关闭并保存' })).toBeNull()
 })
 
-it('submits traffic quota settings with calc mode and monthly reset day', async () => {
+it('submits traffic quota settings with monthly reset day', async () => {
   render(<UserAccountDialog user={user} onSaved={vi.fn()} onClose={vi.fn()} />)
   const limitInput = screen.getByLabelText('流量限额 (GB)')
   fireEvent.change(limitInput, { target: { value: '500' } })
-  fireEvent.click(await screen.findByText('仅下行'))
   const dayInput = screen.getByLabelText('重置日 (1–31)')
   fireEvent.change(dayInput, { target: { value: '22' } })
   fireEvent.click(screen.getByRole('button', { name: '确定' }))
   await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))
   expect(updateUser).toHaveBeenCalledWith(2, expect.objectContaining({
     traffic_limit: 500 * 1024 ** 3,
-    traffic_calc_mode: 'download',
+    traffic_calc_mode: 'both',
     traffic_reset_day: 22,
   }))
 })

@@ -1,11 +1,5 @@
-import type { TrafficCalcMode, UserTrafficQuota } from '../lib/types'
+import type { UserTrafficQuota } from '../lib/types'
 import { formatBytes } from '../lib/util'
-
-const CALC_MODE_LABEL: Record<TrafficCalcMode, string> = {
-  both: '双向',
-  download: '仅下行',
-  max: '取大值',
-}
 
 function formatResetDate(iso?: string | null): string {
   if (!iso) return ''
@@ -18,7 +12,6 @@ function formatResetDate(iso?: string | null): string {
 
 export function TrafficQuotaBar({ quota }: { quota: UserTrafficQuota }) {
   const pct = quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0
-  const modeLabel = CALC_MODE_LABEL[quota.calc_mode] ?? '双向'
   const resetLabel = quota.reset_day > 0
     ? `每月 ${quota.reset_day} 日重置${quota.next_reset ? ` · 下次 ${formatResetDate(quota.next_reset)}` : ''}`
     : '不重置'
@@ -31,7 +24,6 @@ export function TrafficQuotaBar({ quota }: { quota: UserTrafficQuota }) {
           <span className="faint"> / {formatBytes(quota.limit)}</span>
         </span>
         <span className="quota-bar-meta">
-          <span>{modeLabel}</span>
           <span>{resetLabel}</span>
           {quota.exceeded && <span className="quota-bar-status">已超额</span>}
         </span>

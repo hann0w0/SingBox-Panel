@@ -8,7 +8,7 @@
 <p align="center">面向官方 sing-box 的多节点管理面板，统一管理配置、用户、订阅与流量。</p>
 
 <p align="center">
-  <a href="https://github.com/hann0w0/SingBox-Panel/releases"><img src="https://img.shields.io/github/v/release/hann0w0/SingBox-Panel?label=Release&logo=github&color=22c55e" alt="Release"></a>
+  <a href="https://github.com/hann0w0/SingBox-Panel/releases"><img src="https://img.shields.io/badge/Release-v1.0.21-22c55e?logo=github" alt="Release: v1.0.21"></a>
   <img src="https://img.shields.io/badge/Backend-Go-00ADD8?logo=go&logoColor=white" alt="Backend: Go">
   <img src="https://img.shields.io/badge/Frontend-React%2018-61DAFB?logo=react&logoColor=61DAFB" alt="Frontend: React 18">
   <img src="https://img.shields.io/badge/Database-SQLite%20%2F%20MySQL%20%2F%20PG-0F80CC?logo=sqlite&logoColor=white" alt="Database: SQLite / MySQL / PostgreSQL">

@@ -387,7 +387,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 			var users []singbox.ProxyUser
 			if st.UseMultiUser(string(ib.Type)) {
 				st.SingleUser = false
-				loadedUsers, loadErr := resolveProxyUsersForInbound(db, &ib, st, enabledUsers, forwardsByIn[ib.ID], true, persistIdentities)
+				loadedUsers, loadErr := resolveProxyUsersForInbound(db, &ib, st, enabledUsers, forwardsByIn[ib.ID], true, persistIdentities, o.appOrFallback().location())
 				if loadErr != nil {
 					return nil, fmt.Errorf("load users for inbound %q: %w", ib.Tag, loadErr)
 				}

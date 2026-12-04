@@ -69,7 +69,7 @@ func proxyUsersForInbound(db *gorm.DB, inbound *model.Inbound, settings singbox.
 	if err := db.Where("enabled = ?", true).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
-	return resolveProxyUsersForInbound(db, inbound, settings, users, nil, false, true)
+	return resolveProxyUsersForInbound(db, inbound, settings, users, nil, false, true, time.UTC)
 }
 
 func resolveProxyUsersForInbound(
@@ -80,18 +80,23 @@ func resolveProxyUsersForInbound(
 	preloadedForwards []model.UserForward,
 	hasPreloadedForwards bool,
 	persistIdentities bool,
+	loc *time.Location,
 ) ([]singbox.ProxyUser, error) {
 	if !settings.UseMultiUser(string(inbound.Type)) {
 		return nil, nil
 	}
 	now := time.Now()
+	exceeded, err := exceededQuotaUsers(db, users, now, loc)
+	if err != nil {
+		return nil, err
+	}
 	identities := make([]singbox.ProxyUser, 0, len(users))
 	trafficIdentities := make([]model.UserTrafficIdentity, 0, len(users))
 	usersByID := make(map[uint]model.User, len(users))
 	for i := range users {
 		user := &users[i]
 		usersByID[user.ID] = *user
-		if user.Expired(now) || !user.HasInbound(inbound.ServerID, inbound.ID) {
+		if user.Expired(now) || exceeded[user.ID] || !user.HasInbound(inbound.ServerID, inbound.ID) {
 			continue
 		}
 		identity := proxyIdentity(user, inbound.ID)
@@ -105,12 +110,11 @@ func resolveProxyUsersForInbound(
 	var (
 		forwards        []singbox.ProxyUser
 		forwardBindings []model.UserTrafficIdentity
-		err             error
 	)
 	if hasPreloadedForwards {
-		forwards, forwardBindings = forwardIdentitiesFromPreloaded(inbound, preloadedForwards, usersByID, now)
+		forwards, forwardBindings = forwardIdentitiesFromPreloaded(inbound, preloadedForwards, usersByID, exceeded, now)
 	} else {
-		forwards, forwardBindings, err = forwardIdentitiesForInbound(db, inbound)
+		forwards, forwardBindings, err = forwardIdentitiesForInbound(db, inbound, loc)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +148,7 @@ func resolveProxyUsersForInbound(
 	return identities, nil
 }
 
-func forwardIdentitiesFromPreloaded(inbound *model.Inbound, forwards []model.UserForward, usersByID map[uint]model.User, now time.Time) ([]singbox.ProxyUser, []model.UserTrafficIdentity) {
+func forwardIdentitiesFromPreloaded(inbound *model.Inbound, forwards []model.UserForward, usersByID map[uint]model.User, exceeded map[uint]bool, now time.Time) ([]singbox.ProxyUser, []model.UserTrafficIdentity) {
 	if len(forwards) == 0 {
 		return nil, nil
 	}
@@ -152,7 +156,7 @@ func forwardIdentitiesFromPreloaded(inbound *model.Inbound, forwards []model.Use
 	bindings := make([]model.UserTrafficIdentity, 0, len(forwards))
 	for _, forward := range forwards {
 		user, ok := usersByID[forward.UserID]
-		if !ok || !user.ForwardingEnabled || !user.Enabled || user.Expired(now) || !user.HasInbound(inbound.ServerID, inbound.ID) {
+		if !ok || !user.ForwardingEnabled || !user.Enabled || user.Expired(now) || exceeded[user.ID] || !user.HasInbound(inbound.ServerID, inbound.ID) {
 			continue
 		}
 		identity := forwardProxyIdentity(&user, forward.ID, inbound.ID)
@@ -169,7 +173,7 @@ func forwardIdentitiesFromPreloaded(inbound *model.Inbound, forwards []model.Use
 // that has derived nodes. Each identity belongs to the same account as the
 // underlying node but has a distinct name and credential, so a client can
 // select the original node or an inbound→outbound node independently.
-func forwardIdentitiesForInbound(db *gorm.DB, inbound *model.Inbound) ([]singbox.ProxyUser, []model.UserTrafficIdentity, error) {
+func forwardIdentitiesForInbound(db *gorm.DB, inbound *model.Inbound, loc *time.Location) ([]singbox.ProxyUser, []model.UserTrafficIdentity, error) {
 	var forwards []model.UserForward
 	if err := db.Where("inbound_id = ? AND server_id = ? AND user_id IN (?)",
 		inbound.ID, inbound.ServerID,
@@ -193,11 +197,15 @@ func forwardIdentitiesForInbound(db *gorm.DB, inbound *model.Inbound) ([]singbox
 		byID[user.ID] = user
 	}
 	now := time.Now()
+	exceeded, err := exceededQuotaUsers(db, users, now, loc)
+	if err != nil {
+		return nil, nil, err
+	}
 	out := make([]singbox.ProxyUser, 0, len(forwards))
 	bindings := make([]model.UserTrafficIdentity, 0, len(forwards))
 	for _, forward := range forwards {
 		user, ok := byID[forward.UserID]
-		if !ok || user.Expired(now) || !user.HasInbound(inbound.ServerID, inbound.ID) {
+		if !ok || user.Expired(now) || exceeded[user.ID] || !user.HasInbound(inbound.ServerID, inbound.ID) {
 			continue
 		}
 		identity := forwardProxyIdentity(&user, forward.ID, inbound.ID)

@@ -31,13 +31,16 @@ const (
 )
 
 type userReq struct {
-	Email             string `json:"email"`
-	Password          string `json:"password"`
-	ServerIDs         []uint `json:"server_ids"`
-	InboundIDs        []uint `json:"inbound_ids"` // empty = every inbound on those servers
-	ExpireAt          *int64 `json:"expire_at"`   // unix seconds; 0/null = never
-	Enabled           *bool  `json:"enabled"`
-	ForwardingEnabled *bool  `json:"forwarding_enabled"`
+	Email             string  `json:"email"`
+	Password          string  `json:"password"`
+	ServerIDs         []uint  `json:"server_ids"`
+	InboundIDs        []uint  `json:"inbound_ids"` // empty = every inbound on those servers
+	ExpireAt          *int64  `json:"expire_at"`   // unix seconds; 0/null = never
+	Enabled           *bool   `json:"enabled"`
+	ForwardingEnabled *bool   `json:"forwarding_enabled"`
+	TrafficLimit      *uint64 `json:"traffic_limit"`
+	TrafficResetDay   *int    `json:"traffic_reset_day"`
+	TrafficCalcMode   *string `json:"traffic_calc_mode"`
 }
 
 type userAccessReq struct {
@@ -71,8 +74,9 @@ type userListItem struct {
 	// Attributed traffic of the last 30 days (multi-user inbounds only).
 	// Admin list only: it is never part of the User model, so normal users
 	// cannot see it through /api/user/me.
-	TrafficUpload30d   uint64 `json:"traffic_upload_30d"`
-	TrafficDownload30d uint64 `json:"traffic_download_30d"`
+	TrafficUpload30d   uint64            `json:"traffic_upload_30d"`
+	TrafficDownload30d uint64            `json:"traffic_download_30d"`
+	TrafficQuota       *UserTrafficQuota `json:"traffic_quota,omitempty"`
 }
 
 // authUserRef is the non-secret identity a route rule matches. It is stable for
@@ -396,13 +400,23 @@ func (a *App) getUser(c *gin.Context) {
 	}
 	detail := struct {
 		model.User
-		SubFetches24h int64 `json:"sub_fetches_24h"`
+		SubFetches24h int64             `json:"sub_fetches_24h"`
+		TrafficQuota  *UserTrafficQuota `json:"traffic_quota,omitempty"`
 	}{User: user}
 	if err := a.db.Model(&model.SubscriptionFetch{}).
 		Where("user_id = ? AND created_at >= ?", id, time.Now().Add(-24*time.Hour)).
 		Count(&detail.SubFetches24h).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "暂时无法读取订阅记录，请稍后重试"})
 		return
+	}
+	if user.TrafficLimit > 0 {
+		a.flushTraffic()
+		quota, err := loadUserTrafficQuota(a.db, &user, time.Now(), a.location())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "暂时无法读取流量限额，请稍后重试"})
+			return
+		}
+		detail.TrafficQuota = quota
 	}
 	c.JSON(http.StatusOK, gin.H{"user": detail, "subscription_url": a.subURL(user.SubToken)})
 }
@@ -624,7 +638,13 @@ func (a *App) listUsers(c *gin.Context) {
 		return
 	}
 	a.flushTraffic()
-	traffic30d, err := userTrafficTotalsSince(a.db, time.Now().Add(-30*24*time.Hour))
+	now := time.Now()
+	traffic30d, err := userTrafficTotalsSince(a.db, now.Add(-30*24*time.Hour))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	quotas, err := loadUserTrafficQuotas(a.db, users, now, a.location())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -663,9 +683,14 @@ func (a *App) listUsers(c *gin.Context) {
 		}
 		recent := activity[users[i].ID]
 		usage := traffic30d[users[i].ID]
+		var quota *UserTrafficQuota
+		if q, ok := quotas[users[i].ID]; ok {
+			qCopy := q
+			quota = &qCopy
+		}
 		items = append(items, userListItem{
 			User: users[i], NodeCount: count, SubFetches24h: recent.Fetches, SubIPs24h: recent.IPs,
-			TrafficUpload30d: usage.Upload, TrafficDownload30d: usage.Download,
+			TrafficUpload30d: usage.Upload, TrafficDownload30d: usage.Download, TrafficQuota: quota,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"users": items})
@@ -710,6 +735,27 @@ func (a *App) createUser(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "email already exists"})
 		return
 	}
+	trafficResetDay := 0
+	if req.TrafficResetDay != nil {
+		if !validUserTrafficResetDay(*req.TrafficResetDay) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "重置日必须在 0 到 31 之间"})
+			return
+		}
+		trafficResetDay = *req.TrafficResetDay
+	}
+	trafficCalcMode := model.TrafficCalcBoth
+	if req.TrafficCalcMode != nil {
+		mode, ok := normalizeTrafficCalcMode(*req.TrafficCalcMode)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的流量统计方式"})
+			return
+		}
+		trafficCalcMode = mode
+	}
+	var trafficLimit uint64
+	if req.TrafficLimit != nil {
+		trafficLimit = *req.TrafficLimit
+	}
 	u := &model.User{
 		Email:             email,
 		EmailNormalized:   &normalizedEmail,
@@ -718,8 +764,15 @@ func (a *App) createUser(c *gin.Context) {
 		InboundIDs:        normalizedIDs(req.InboundIDs),
 		ExpireAt:          unixToTime(req.ExpireAt),
 		ForwardingEnabled: req.ForwardingEnabled != nil && *req.ForwardingEnabled,
+		TrafficLimit:      trafficLimit,
+		TrafficResetDay:   trafficResetDay,
+		TrafficCalcMode:   trafficCalcMode,
 		SubToken:          randHex(16),
 		ProxyToken:        randHex(32),
+	}
+	if trafficLimit > 0 && trafficResetDay == 0 {
+		nowBucket := time.Now().UTC().Truncate(time.Hour)
+		u.TrafficResetAt = &nowBucket
 	}
 	// Validate before writing so a stale node assignment cannot
 	// create a user with access data that does not exist.
@@ -742,7 +795,16 @@ func (a *App) createUser(c *gin.Context) {
 		return
 	}
 	a.refreshUserProxyAccess(u.ServerIDs)
-	c.JSON(http.StatusOK, gin.H{"user": u})
+	createdResp := struct {
+		model.User
+		TrafficQuota *UserTrafficQuota `json:"traffic_quota,omitempty"`
+	}{User: *u}
+	if u.TrafficLimit > 0 {
+		if q, qErr := loadUserTrafficQuota(a.db, u, time.Now(), a.location()); qErr == nil {
+			createdResp.TrafficQuota = q
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"user": createdResp})
 }
 
 func (a *App) updateUser(c *gin.Context) {
@@ -858,6 +920,50 @@ func (a *App) updateUser(c *gin.Context) {
 		u.ForwardingEnabled = *req.ForwardingEnabled
 		columns = append(columns, "ForwardingEnabled")
 	}
+	oldTrafficLimit := u.TrafficLimit
+	oldTrafficResetDay := u.TrafficResetDay
+	if req.TrafficLimit != nil {
+		u.TrafficLimit = *req.TrafficLimit
+		columns = append(columns, "TrafficLimit")
+	}
+	if req.TrafficResetDay != nil {
+		if !validUserTrafficResetDay(*req.TrafficResetDay) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "重置日必须在 0 到 31 之间"})
+			return
+		}
+		u.TrafficResetDay = *req.TrafficResetDay
+		columns = append(columns, "TrafficResetDay")
+	}
+	if req.TrafficCalcMode != nil {
+		mode, ok := normalizeTrafficCalcMode(*req.TrafficCalcMode)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的流量统计方式"})
+			return
+		}
+		u.TrafficCalcMode = mode
+		columns = append(columns, "TrafficCalcMode")
+	}
+	// When enabling a non-resetting total quota for the first time (or switching
+	// from monthly to non-resetting), anchor the baseline at now so older traffic
+	// does not immediately exhaust the newly granted quota.
+	if u.TrafficLimit > 0 && u.TrafficResetDay == 0 && (oldTrafficLimit == 0 || oldTrafficResetDay != 0) && u.TrafficResetAt == nil {
+		a.flushTraffic()
+		resetAt, offUp, offDown, err := captureCurrentHourOffset(a.db, u.ID, time.Now())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		u.TrafficResetAt = &resetAt
+		u.TrafficOffsetUpload = offUp
+		u.TrafficOffsetDownload = offDown
+		columns = append(columns, "TrafficResetAt", "TrafficOffsetUpload", "TrafficOffsetDownload")
+	}
+	if u.TrafficLimit == 0 && oldTrafficLimit > 0 {
+		u.TrafficResetAt = nil
+		u.TrafficOffsetUpload = 0
+		u.TrafficOffsetDownload = 0
+		columns = append(columns, "TrafficResetAt", "TrafficOffsetUpload", "TrafficOffsetDownload")
+	}
 	if accessChanged {
 		// validateUserNodeIDs may merge the owning server of a selected inbound.
 		columns = append(columns, "ServerIDs", "InboundIDs")
@@ -919,13 +1025,70 @@ func (a *App) updateUser(c *gin.Context) {
 		}
 	}
 	a.refreshUserProxyAccess(oldServerIDs, u.ServerIDs)
-	resp := gin.H{"user": u}
+	updatedUser := struct {
+		model.User
+		TrafficQuota *UserTrafficQuota `json:"traffic_quota,omitempty"`
+	}{User: u}
+	if u.TrafficLimit > 0 {
+		a.flushTraffic()
+		if q, qErr := loadUserTrafficQuota(a.db, &u, time.Now(), a.location()); qErr == nil {
+			updatedUser.TrafficQuota = q
+		}
+	}
+	resp := gin.H{"user": updatedUser}
 	if revokeSessions && u.ID == currentUID(c) && userActive(&u) {
 		if tok, tokErr := a.auth.Issue(&u, sessionTTL); tokErr == nil {
 			resp["token"] = tok
 		}
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+func (a *App) resetUserTraffic(c *gin.Context) {
+	id, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	a.userAccessMu.Lock()
+	defer a.userAccessMu.Unlock()
+	var u model.User
+	if err := a.db.First(&u, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	a.flushTraffic()
+	resetAt, offUp, offDown, err := captureCurrentHourOffset(a.db, u.ID, time.Now())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", u.ID).Updates(map[string]any{
+			"traffic_reset_at":        resetAt,
+			"traffic_offset_upload":   offUp,
+			"traffic_offset_download": offDown,
+		}).Error; err != nil {
+			return err
+		}
+		return queueProxyAccessSync(tx, u.ServerIDs)
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	u.TrafficResetAt = &resetAt
+	u.TrafficOffsetUpload = offUp
+	u.TrafficOffsetDownload = offDown
+	a.refreshUserProxyAccess(u.ServerIDs)
+	quota, err := loadUserTrafficQuota(a.db, &u, time.Now(), a.location())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	out := struct {
+		model.User
+		TrafficQuota *UserTrafficQuota `json:"traffic_quota,omitempty"`
+	}{User: u, TrafficQuota: quota}
+	c.JSON(http.StatusOK, gin.H{"user": out})
 }
 
 func duplicateDatabaseError(err error) bool {

@@ -15,6 +15,7 @@ import { formatHostPort } from '../../lib/nodeAddress'
 import { formatBytes, SHADOWSOCKS_METHODS } from '../../lib/util'
 import { SubscriptionLinks } from './SubscriptionLinks'
 import { SubscriptionSyncStatus } from './SubscriptionSyncStatus'
+import { TrafficQuotaBar } from '../../components/TrafficQuotaBar'
 import { useAuth } from '../../lib/store'
 import regionData from '../../assets/regions.json'
 import { VirtualList } from '../../components/VirtualList'
@@ -296,7 +297,12 @@ export default function Dashboard() {
     <RequestState loading={me.loading} error={me.error} hasData onRetry={me.reload}>
       <div className="sub-page">
         <Section title="用量" actions={<Segmented<UserTrafficRange> options={[{ value: '24h', label: '24 小时' }, { value: '7d', label: '7 天' }, { value: '30d', label: '30 天' }]} value={trafficRange} onChange={setTrafficRange} />}>
-          <RequestState loading={trafficRequest.loading} error={trafficRequest.error} hasData={!!traffic} onRetry={trafficRequest.reload}><div className="ui-card sub-usage">{traffic ? <div className="sub-usage-stats"><div><span>下载 ↓</span><strong className="mono">{formatBytes(traffic.download)}</strong></div><div><span>上传 ↑</span><strong className="mono">{formatBytes(traffic.upload)}</strong></div><div><span>合计</span><strong className="mono">{formatBytes(traffic.download + traffic.upload)}</strong></div></div> : <div className="ui-empty">暂无用量</div>}</div></RequestState>
+          <RequestState loading={trafficRequest.loading} error={trafficRequest.error} hasData={!!traffic || !!user.traffic_quota} onRetry={trafficRequest.reload}>
+            <div className="ui-card sub-usage">
+              {user.traffic_quota && <TrafficQuotaBar quota={user.traffic_quota} />}
+              {traffic ? <div className="sub-usage-stats"><div><span>下载 ↓</span><strong className="mono">{formatBytes(traffic.download)}</strong></div><div><span>上传 ↑</span><strong className="mono">{formatBytes(traffic.upload)}</strong></div><div><span>合计</span><strong className="mono">{formatBytes(traffic.download + traffic.upload)}</strong></div></div> : !user.traffic_quota ? <div className="ui-empty">暂无用量</div> : null}
+            </div>
+          </RequestState>
         </Section>
         <Section title="订阅链接" actions={<Button size="small" onClick={doReset}>重置链接</Button>}><SubscriptionLinks url={subUrl} /><SubscriptionSyncStatus key={subUrl} initial={resetSync} /></Section>
         <Pills label="控制台视图" active={user.forwarding_enabled ? tab : 'nodes'} onChange={(key) => setTab(key as UserTab)} actions={

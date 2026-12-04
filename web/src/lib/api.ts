@@ -13,6 +13,7 @@ import type {
   RuleSet,
   Server,
   StatusData,
+  TrafficCalcMode,
   TrafficRange,
   TrafficSeries,
   User,
@@ -430,6 +431,9 @@ interface UserBody {
   expire_at?: number | null
   enabled?: boolean
   forwarding_enabled?: boolean
+  traffic_limit?: number
+  traffic_reset_day?: number
+  traffic_calc_mode?: TrafficCalcMode
 }
 export const listUsers = (signal?: AbortSignal) =>
   http.get<{ users: User[] }>('/api/admin/users', { signal }).then((r) => r.data.users)
@@ -454,6 +458,8 @@ export const changeMyPassword = (old_password: string, new_password: string) =>
     return r.data
   })
 export const deleteUser = (id: number) => http.delete(`/api/admin/users/${id}`).then((r) => r.data)
+export const resetUserTraffic = (id: number) =>
+  http.post<{ user: User }>(`/api/admin/users/${id}/reset-traffic`).then((r) => r.data.user)
 
 export interface SubscriptionFetch {
   id: number

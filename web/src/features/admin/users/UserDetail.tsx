@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useBeforeUnload, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, History, Pencil, Trash2 } from 'lucide-react'
-import { deleteUser, errMsg, getUser, resetSub } from '../../../lib/api'
+import { deleteUser, errMsg, getUser, resetSub, resetUserTraffic } from '../../../lib/api'
 import type { SubscriptionSyncResult } from '../../../lib/api'
 import { RequestState } from '../../../components/RequestState'
 import { useAuth } from '../../../lib/store'
@@ -13,6 +13,7 @@ import { UserAccessEditor } from '../access/Access'
 import { SubscriptionLinks } from '../../user/SubscriptionLinks'
 import { SubscriptionSyncStatus } from '../../user/SubscriptionSyncStatus'
 import { SubscriptionHistory, UserAccountDialog } from './UserDialogs'
+import { TrafficQuotaBar } from '../../../components/TrafficQuotaBar'
 import '../../../styles/users.css'
 
 function Detail({ id }: { id: number }) {
@@ -67,10 +68,20 @@ function Detail({ id }: { id: number }) {
     },
   })
   const savedAccount = (user: User) => {
-    setData((current) => current ? { ...current, user: { ...current.user, ...user } } : current)
+    setData((current) => current ? { ...current, user: { ...current.user, ...user, traffic_quota: user.traffic_quota ?? null } } : current)
     // Editing another user must never replace the administrator's session.
     if (currentUser?.id === user.id) useAuth.getState().setUser(user)
   }
+  const resetQuotaUsage = () => Modal.confirm({
+    title: '重置当期流量？',
+    content: '将把此用户当前周期的已用流量清零，若此前因超额停用节点凭证，将立即恢复。',
+    okText: '重置',
+    onOk: async () => {
+      const updated = await resetUserTraffic(id)
+      savedAccount(updated)
+      message.success('已重置当期流量')
+    },
+  })
 
   return <div className="um-page sub-page um-user-detail">
     <Link to="/admin/users" className="um-back"><ArrowLeft /> 返回用户</Link>
@@ -80,11 +91,19 @@ function Detail({ id }: { id: number }) {
           <span className="ui-tag">{data.user.role === 'admin' ? '管理员' : '用户'}</span>
           {currentUser?.id === id && <span>当前账号</span>}
           {!data.user.enabled ? <span>已停用</span> : data.user.expire_at && new Date(data.user.expire_at).getTime() <= Date.now() ? <span>已到期</span> : null}
+          {data.user.traffic_quota?.exceeded && <span className="um-quota-exceeded">已超额</span>}
         </>} actions={<>
           <Button icon={<History />} onClick={() => setHistoryOpen(true)}>使用记录</Button>
           <Button icon={<Pencil />} disabled={draft.saving} onClick={() => setEditing(true)}>编辑用户</Button>
           {data.user.role !== 'admin' && <Button type="text" icon={<Trash2 />} disabled={draft.dirty || draft.saving} title={draft.dirty ? '请先保存或撤销节点更改' : '删除用户'} aria-label="删除用户" onClick={remove} />}
         </>} />
+        {data.user.traffic_quota && (
+          <Section title="流量限额" actions={<Button size="small" type="text" onClick={resetQuotaUsage}>重置用量</Button>}>
+            <div className="ui-card quota-card">
+              <TrafficQuotaBar quota={data.user.traffic_quota} />
+            </div>
+          </Section>
+        )}
         <Section title="订阅链接" actions={currentUser?.id === id ? <Button size="small" type="text" onClick={resetOwnSubscription}>重置链接</Button> : undefined}>
           <SubscriptionLinks url={data.subscription_url} pending={draft.dirty} />
           {currentUser?.id === id && <SubscriptionSyncStatus key={data.subscription_url} initial={resetSync} />}

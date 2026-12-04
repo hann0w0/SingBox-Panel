@@ -1,6 +1,19 @@
 // Types mirror the Go API responses (internal/domain/model + handlers).
 
 export type Role = 'admin' | 'user'
+export type TrafficCalcMode = 'both' | 'download' | 'max'
+
+export interface UserTrafficQuota {
+  limit: number
+  used: number
+  upload: number
+  download: number
+  reset_day: number
+  calc_mode: TrafficCalcMode
+  cycle_start?: string | null
+  next_reset?: string | null
+  exceeded: boolean
+}
 
 export interface User {
   id: number
@@ -26,6 +39,11 @@ export interface User {
   // Attributed traffic of the last 30 days (multi-user inbounds only).
   traffic_upload_30d?: number
   traffic_download_30d?: number
+  traffic_limit?: number
+  traffic_reset_day?: number
+  traffic_calc_mode?: TrafficCalcMode
+  traffic_reset_at?: string | null
+  traffic_quota?: UserTrafficQuota | null
   // sub_token intentionally absent: the API never returns it (see model.User).
   // Subscription URLs come from the current-user or admin user-detail endpoints.
   created_at: string

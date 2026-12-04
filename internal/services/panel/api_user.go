@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -38,8 +39,18 @@ func (a *App) handleMe(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
+	me := struct {
+		model.User
+		TrafficQuota *UserTrafficQuota `json:"traffic_quota,omitempty"`
+	}{User: u}
+	if u.TrafficLimit > 0 {
+		a.flushTraffic()
+		if q, err := loadUserTrafficQuota(a.db, &u, time.Now(), a.location()); err == nil {
+			me.TrafficQuota = q
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"user":             u,
+		"user":             me,
 		"subscription_url": a.subURL(u.SubToken),
 	})
 }

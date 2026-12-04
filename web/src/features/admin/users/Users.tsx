@@ -168,16 +168,27 @@ export default function Users() {
       },
     },
     {
-      title: '近 30 天',
+      title: '流量',
       key: 'traffic',
-      width: 120,
+      width: 144,
       responsive: ['md'],
-      render: (_, u) => (u.traffic_upload_30d ?? 0) + (u.traffic_download_30d ?? 0) > 0 ? (
-        <span className="mono um-stack">
-          <span>↓ {formatBytes(u.traffic_download_30d ?? 0)}</span>
-          <small>↑ {formatBytes(u.traffic_upload_30d ?? 0)}</small>
-        </span>
-      ) : <span className="faint">—</span>,
+      render: (_, u) => {
+        if (u.traffic_quota && u.traffic_quota.limit > 0) {
+          const q = u.traffic_quota
+          return (
+            <span className={`mono um-stack${q.exceeded ? ' um-quota-exceeded' : ''}`}>
+              <span>{formatBytes(q.used)} / {formatBytes(q.limit)}</span>
+              <small>{q.exceeded ? '已超额' : q.reset_day > 0 ? `每月 ${q.reset_day} 日` : '总量'}</small>
+            </span>
+          )
+        }
+        return (u.traffic_upload_30d ?? 0) + (u.traffic_download_30d ?? 0) > 0 ? (
+          <span className="mono um-stack">
+            <span>↓ {formatBytes(u.traffic_download_30d ?? 0)}</span>
+            <small>↑ {formatBytes(u.traffic_upload_30d ?? 0)}</small>
+          </span>
+        ) : <span className="faint">—</span>
+      },
     },
     {
       title: '最近活动',

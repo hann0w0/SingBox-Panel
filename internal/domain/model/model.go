@@ -75,6 +75,10 @@ type Role string
 const (
 	RoleAdmin Role = "admin"
 	RoleUser  Role = "user"
+
+	TrafficCalcBoth     = "both"
+	TrafficCalcDownload = "download"
+	TrafficCalcMax      = "max"
 )
 
 // User is a panel account. On a multi-user-capable inbound its ProxyToken also
@@ -96,6 +100,21 @@ type User struct {
 	InboundIDs []uint `gorm:"serializer:json" json:"inbound_ids"`
 
 	ExpireAt *time.Time `json:"expire_at"` // nil = never
+
+	// TrafficLimit caps attributed multi-user panel traffic in bytes for the
+	// active cycle (0 = unlimited). External/custom nodes are never gated.
+	TrafficLimit uint64 `gorm:"not null;default:0" json:"-"`
+	// TrafficResetDay is the monthly reset day (1-31) at 00:00 in the panel
+	// timezone (clamped to month end). 0 means a one-time total quota.
+	TrafficResetDay int `gorm:"not null;default:0" json:"-"`
+	// TrafficCalcMode selects how upload/download count toward TrafficLimit:
+	// "both" (upload + download), "download" (downlink only), or "max".
+	TrafficCalcMode string `gorm:"size:16;not null;default:both" json:"-"`
+	// TrafficResetAt and TrafficOffset* support mid-hour manual resets (and
+	// one-time quota baselines) without deleting historical TrafficUserHourly rows.
+	TrafficResetAt        *time.Time `json:"-"`
+	TrafficOffsetUpload   uint64     `gorm:"not null;default:0" json:"-"`
+	TrafficOffsetDownload uint64     `gorm:"not null;default:0" json:"-"`
 
 	// ForwardingEnabled lets this account create derived forward nodes from its
 	// own private exits. Inbound → outbound routing is an operator capability,

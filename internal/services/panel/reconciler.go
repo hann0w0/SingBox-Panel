@@ -20,6 +20,8 @@ type Reconciler struct {
 	interval       time.Duration
 	active         map[uint]bool
 	onAccessChange func([]uint)
+	location       func() *time.Location
+	flushTraffic   func()
 	lastPrune      time.Time
 }
 
@@ -63,17 +65,35 @@ func (r *Reconciler) tick() {
 			log.Printf("reconciler: prune subscription fetches: %v", err)
 		}
 	}
+	if r.flushTraffic != nil {
+		r.flushTraffic()
+	}
 	var users []model.User
-	if err := r.db.Select("id", "email", "enabled", "expire_at", "server_ids").Find(&users).Error; err != nil {
+	if err := r.db.Select(
+		"id", "email", "enabled", "expire_at", "server_ids",
+		"traffic_limit", "traffic_reset_day", "traffic_calc_mode",
+		"traffic_reset_at", "traffic_offset_upload", "traffic_offset_download",
+	).Find(&users).Error; err != nil {
+		return
+	}
+	loc := time.UTC
+	if r.location != nil {
+		if l := r.location(); l != nil {
+			loc = l
+		}
+	}
+	exceeded, err := exceededQuotaUsers(r.db, users, now, loc)
+	if err != nil {
+		log.Printf("reconciler: load user traffic quotas: %v", err)
 		return
 	}
 
 	seen := make(map[uint]bool, len(users))
 	for i := range users {
 		u := &users[i]
-		active := u.Enabled && !u.Expired(now)
+		active := u.Enabled && !u.Expired(now) && !exceeded[u.ID]
 		previous, known := r.active[u.ID]
-		if r.onAccessChange != nil && ((known && previous != active) || (!known && u.Enabled && u.Expired(now) && len(u.ServerIDs) > 0)) {
+		if r.onAccessChange != nil && ((known && previous != active) || (!known && u.Enabled && !active && len(u.ServerIDs) > 0)) {
 			r.onAccessChange(u.ServerIDs)
 			log.Printf("reconciler: user %d (%s) proxy access changed to active=%t", u.ID, u.Email, active)
 		}

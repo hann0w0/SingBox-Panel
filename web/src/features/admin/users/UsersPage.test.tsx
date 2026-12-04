@@ -434,7 +434,14 @@ describe('editing a selected user subscription', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /用户名/ }), { target: { value: 'alice-renamed' } })
     fireEvent.click(screen.getByRole('button', { name: '确定' }))
     await screen.findByRole('heading', { name: 'alice-renamed', level: 1 })
-    expect(updateUser).toHaveBeenCalledWith(2, { email: 'alice-renamed', password: undefined, forwarding_enabled: false })
+    expect(updateUser).toHaveBeenCalledWith(2, {
+      email: 'alice-renamed',
+      password: undefined,
+      forwarding_enabled: false,
+      traffic_limit: 0,
+      traffic_reset_day: 0,
+      traffic_calc_mode: 'both',
+    })
     expect(useAuth.getState().user).toEqual(admin)
     expect(updateUserAccess).not.toHaveBeenCalled()
   })

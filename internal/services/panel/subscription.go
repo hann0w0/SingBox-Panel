@@ -74,7 +74,7 @@ func (a *App) handleSubscription(c *gin.Context) {
 	// A disabled or expired account must stop receiving nodes. Report the expiry
 	// so the client can show why, but hand out nothing.
 	if !userActive(&user) {
-		setSubscriptionUserinfo(c, &user)
+		a.setSubscriptionUserinfo(c, &user)
 		c.String(http.StatusForbidden, "account disabled or expired")
 		return
 	}
@@ -87,7 +87,7 @@ func (a *App) handleSubscription(c *gin.Context) {
 	}
 
 	// Usage header consumed by many clients to display quota.
-	setSubscriptionUserinfo(c, &user)
+	a.setSubscriptionUserinfo(c, &user)
 
 	switch subFormat(c) {
 	case "sing-box", "singbox":
@@ -125,12 +125,24 @@ func subFormat(c *gin.Context) string {
 	}
 }
 
-func setSubscriptionUserinfo(c *gin.Context, u *model.User) {
-	// Only expiry is reported until sing-box exposes exact authenticated-user
-	// byte counters. Emitting upload/download/total=0 would make clients display
-	// a bogus quota, so unknown traffic fields are deliberately omitted.
+func (a *App) setSubscriptionUserinfo(c *gin.Context, u *model.User) {
+	parts := make([]string, 0, 4)
+	if u.TrafficLimit > 0 {
+		a.flushTraffic()
+		if quota, err := loadUserTrafficQuota(a.db, u, time.Now(), a.location()); err == nil && quota != nil {
+			up, down := subscriptionUserinfoTraffic(*quota)
+			parts = append(parts,
+				fmt.Sprintf("upload=%d", up),
+				fmt.Sprintf("download=%d", down),
+				fmt.Sprintf("total=%d", quota.Limit),
+			)
+		}
+	}
 	if u.ExpireAt != nil {
-		c.Header("Subscription-Userinfo", fmt.Sprintf("expire=%d", u.ExpireAt.Unix()))
+		parts = append(parts, fmt.Sprintf("expire=%d", u.ExpireAt.Unix()))
+	}
+	if len(parts) > 0 {
+		c.Header("Subscription-Userinfo", strings.Join(parts, "; "))
 	}
 	c.Header("Profile-Update-Interval", "12")
 }

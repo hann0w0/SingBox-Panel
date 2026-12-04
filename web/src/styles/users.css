@@ -195,3 +195,7 @@
 .nodes-ruleset-meta { margin: -4px 0 12px; color: var(--console-faint); font-size: 12.5px; }
 .nodes-ruleset-servers { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .nodes-ruleset-servers .ui-tag { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.um-quota-row { display: flex; gap: 12px; align-items: flex-start; }
+.um-quota-cycle { flex: 1 1 auto; min-width: 0; }
+.um-quota-day { flex: 0 0 96px; }
+.um-quota-exceeded, .um-quota-exceeded small { color: var(--console-danger); }

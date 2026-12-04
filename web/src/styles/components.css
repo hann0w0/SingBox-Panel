@@ -166,3 +166,17 @@ input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
  .ui-alert { flex-wrap: wrap; }
  .ui-alert > .ui-btn { margin-left: auto; }
 }
+
+/* User traffic quota bar */
+.quota-card { padding: 14px 16px; }
+.quota-bar { display: flex; flex-direction: column; gap: 8px; }
+.sub-usage .quota-bar { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--console-border); }
+.quota-bar-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 12px; }
+.quota-bar-value { font-size: 14px; color: var(--console-ink); font-variant-numeric: tabular-nums; }
+.quota-bar-value strong { font-weight: 600; }
+.quota-bar-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12.5px; color: var(--console-muted); }
+.quota-bar-status { color: var(--console-danger); font-weight: 500; }
+.quota-bar-track { height: 6px; border-radius: 999px; background: var(--console-hover); overflow: hidden; }
+.quota-bar-fill { height: 100%; border-radius: 999px; background: var(--console-ink); transition: width 0.2s ease; }
+.quota-bar.is-exceeded .quota-bar-fill { background: var(--console-danger); }
+.quota-bar.is-exceeded .quota-bar-value strong { color: var(--console-danger); }

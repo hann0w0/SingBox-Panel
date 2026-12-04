@@ -525,6 +525,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "add inbound sort order",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.Inbound{}) },
 	},
+	{
+		version: 49,
+		name:    "add user traffic quota settings",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.User{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -592,6 +597,7 @@ var migrationReplaySafe = map[uint]bool{
 	46: true,  // widening custom_nodes.link to TEXT is idempotent across MySQL/Postgres and a no-op on SQLite
 	47: true,  // AutoMigrate of staged_routing_retentions is idempotent across SQLite/MySQL/Postgres
 	48: true,  // AutoMigrate adds inbound sort column with default zero
+	49: true,  // AutoMigrate adds user traffic quota columns with zero/default values
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Form, Input, Modal, Segmented, Switch, Table, message } from '../../../components/kit'
+import { Alert, Form, Input, InputNumber, Modal, Segmented, Switch, Table, message } from '../../../components/kit'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
-import type { User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
+import type { TrafficCalcMode, User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { ProtocolTag } from '../servers/ServerTraffic'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { SubscriptionFetchHistory } from './SubscriptionFetchHistory'
+
+const GIB = 1024 ** 3
 
 export function UserAccountDialog({ user, onClose, onSaved }: {
   user?: User
@@ -17,11 +19,33 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
   const [saving, setSaving] = useState(false)
   const [pending, setPending] = useState<Parameters<typeof updateUser>[1] | null>(null)
   const lock = useRef(false)
+  const watchedLimitGB = Form.useWatch('traffic_limit_gb', form)
+  const watchedResetMode = Form.useWatch('traffic_reset_mode', form)
+  const hasLimit = typeof watchedLimitGB === 'number' && watchedLimitGB > 0
   useEffect(() => {
     form.resetFields()
     setPending(null)
-    if (user) form.setFieldsValue({ email: user.email, forwarding_enabled: !!user.forwarding_enabled })
-    else form.setFieldsValue({ forwarding_enabled: false })
+    if (user) {
+      const q = user.traffic_quota
+      const limitBytes = q?.limit ?? user.traffic_limit ?? 0
+      const limitGB = limitBytes > 0 ? Number((limitBytes / GIB).toFixed(2)) : undefined
+      const resetDay = q?.reset_day ?? user.traffic_reset_day ?? 0
+      form.setFieldsValue({
+        email: user.email,
+        forwarding_enabled: !!user.forwarding_enabled,
+        traffic_limit_gb: limitGB,
+        traffic_reset_mode: limitBytes > 0 && resetDay === 0 ? 'never' : 'monthly',
+        traffic_reset_day: resetDay > 0 ? resetDay : 1,
+        traffic_calc_mode: q?.calc_mode || user.traffic_calc_mode || 'both',
+      })
+    } else {
+      form.setFieldsValue({
+        forwarding_enabled: false,
+        traffic_reset_mode: 'monthly',
+        traffic_reset_day: 1,
+        traffic_calc_mode: 'both',
+      })
+    }
   }, [user?.id])
   const submit = async () => {
     if (lock.current) return
@@ -29,7 +53,20 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
     setSaving(true)
     try {
       const values = pending || await form.validateFields()
-      const body = { email: values.email, password: values.password || undefined, forwarding_enabled: !!values.forwarding_enabled }
+      const limitGB = Number(values.traffic_limit_gb || 0)
+      const traffic_limit = limitGB > 0 ? Math.round(limitGB * GIB) : 0
+      const traffic_reset_day = traffic_limit > 0 && values.traffic_reset_mode === 'monthly'
+        ? Math.min(31, Math.max(1, Math.round(Number(values.traffic_reset_day || 1))))
+        : 0
+      const traffic_calc_mode = (values.traffic_calc_mode || 'both') as TrafficCalcMode
+      const body = pending || {
+        email: values.email,
+        password: values.password || undefined,
+        forwarding_enabled: !!values.forwarding_enabled,
+        traffic_limit,
+        traffic_reset_day,
+        traffic_calc_mode,
+      }
       if (user?.forwarding_enabled && !body.forwarding_enabled && !pending) {
         setPending(body)
         return
@@ -55,6 +92,39 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       <Form.Item name="forwarding_enabled" label="允许创建转发" valuePropName="checked">
         <Switch />
       </Form.Item>
+      <Form.Item name="traffic_limit_gb" label="流量限额 (GB)">
+        <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
+      </Form.Item>
+      {hasLimit && (
+        <>
+          <Form.Item name="traffic_calc_mode" label="统计方式">
+            <Segmented<TrafficCalcMode>
+              block
+              options={[
+                { value: 'both', label: '双向' },
+                { value: 'download', label: '仅下行' },
+                { value: 'max', label: '取大值' },
+              ]}
+            />
+          </Form.Item>
+          <div className="um-quota-row">
+            <Form.Item name="traffic_reset_mode" label="重置周期" className="um-quota-cycle">
+              <Segmented<'monthly' | 'never'>
+                block
+                options={[
+                  { value: 'monthly', label: '每月重置' },
+                  { value: 'never', label: '不重置' },
+                ]}
+              />
+            </Form.Item>
+            {watchedResetMode !== 'never' && (
+              <Form.Item name="traffic_reset_day" label="重置日" className="um-quota-day">
+                <InputNumber min={1} max={31} precision={0} style={{ width: '100%' }} />
+              </Form.Item>
+            )}
+          </div>
+        </>
+      )}
     </Form>
   </Modal>
 }

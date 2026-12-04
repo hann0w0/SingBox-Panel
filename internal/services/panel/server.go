@@ -305,6 +305,7 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/users/:id/sub-fetches", a.listUserSubscriptionFetches)
 		admin.GET("/users/:id/sub-fetch-location", a.userSubscriptionIPLocation)
 		admin.GET("/users/:id/traffic", a.userTraffic)
+		admin.POST("/users/:id/reset-traffic", a.resetUserTraffic)
 		admin.GET("/users/:id/outbounds", a.listAdminUserOutbounds)
 		admin.POST("/users/:id/outbounds", a.createAdminUserOutbound)
 		admin.DELETE("/users/:id/outbounds/:outboundID", a.deleteAdminUserOutbound)
@@ -579,6 +580,8 @@ func (a *App) runWithListener(ctx context.Context, ln net.Listener) error {
 		startBG(func() { a.hub.traffic.run(runCtx) })
 	}
 	rec := NewReconciler(a.db, func(serverIDs []uint) { a.refreshUserProxyAccess(serverIDs) })
+	rec.location = a.location
+	rec.flushTraffic = a.flushTraffic
 	startBG(func() { rec.Run(runCtx) })
 	if a.customSubscriptions != nil {
 		startBG(func() { a.customSubscriptions.run(runCtx) })

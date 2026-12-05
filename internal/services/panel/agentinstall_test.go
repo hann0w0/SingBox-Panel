@@ -50,7 +50,7 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		`DEFAULT_URL=""`,
 		`sync_time_utc`,
 		`apk add --no-cache chrony tzdata`,
-		`apt-get install -y -qq chrony`,
+		`apt-get install -y -qq chrony tzdata`,
 		`timedatectl set-timezone UTC`,
 		`systemctl is-active --quiet "$chrony_unit"`,
 		`chronyc -a burst 4/4`,

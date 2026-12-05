@@ -232,16 +232,16 @@ sync_time_utc() {
       pkg_err="apk 安装 chrony/tzdata 失败"
     fi
   elif command -v apt-get >/dev/null 2>&1; then
-    if ! (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony) >"$STEP_LOG" 2>&1; then
-      pkg_err="apt-get 安装 chrony 失败"
+    if ! (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony tzdata) >"$STEP_LOG" 2>&1; then
+      pkg_err="apt-get 安装 chrony/tzdata 失败"
     fi
   elif command -v dnf >/dev/null 2>&1; then
-    if ! (dnf makecache -q -y && dnf install -y -q chrony) >"$STEP_LOG" 2>&1; then
-      pkg_err="dnf 安装 chrony 失败"
+    if ! (dnf makecache -q -y && dnf install -y -q chrony tzdata) >"$STEP_LOG" 2>&1; then
+      pkg_err="dnf 安装 chrony/tzdata 失败"
     fi
   elif command -v yum >/dev/null 2>&1; then
-    if ! (yum makecache -q -y && yum install -y -q chrony) >"$STEP_LOG" 2>&1; then
-      pkg_err="yum 安装 chrony 失败"
+    if ! (yum makecache -q -y && yum install -y -q chrony tzdata) >"$STEP_LOG" 2>&1; then
+      pkg_err="yum 安装 chrony/tzdata 失败"
     fi
   else
     pkg_err="未找到受支持的包管理器"

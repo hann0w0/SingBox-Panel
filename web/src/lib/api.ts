@@ -226,6 +226,14 @@ export const rotateAgentToken = (id: number) =>
 export const updateServerOrder = (ids: number[]) =>
   http.put('/api/admin/servers/order', { ids }).then((r) => r.data)
 export const deleteServer = (id: number) => http.delete(`/api/admin/servers/${id}`).then((r) => r.data)
+export interface SingboxReleases {
+  stable: string
+  beta: string
+  stable_versions?: string[]
+  beta_versions?: string[]
+}
+export const getSingboxReleases = (signal?: AbortSignal) =>
+  http.get<SingboxReleases>('/api/admin/singbox/releases', { signal }).then((r) => r.data)
 export const installSingbox = (id: number, body: { channel?: string; version?: string; method?: string }, signal?: AbortSignal) =>
   http.post<{ ok: boolean; output: string }>(`/api/admin/servers/${id}/install-singbox`, body, { signal }).then((r) => r.data)
 export const uninstallSingbox = (id: number) =>

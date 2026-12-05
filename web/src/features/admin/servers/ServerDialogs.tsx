@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { JsonCodeEditor } from '../../../components/JsonCodeEditor'
-import { Button, Form, Input, Modal, Select, Table, type FormInstance } from '../../../components/kit'
-import type { ImportSummary } from '../../../lib/api'
+import { Button, Form, Modal, Segmented, Select, Table, type FormInstance } from '../../../components/kit'
+import { getSingboxReleases, type ImportSummary, type SingboxReleases } from '../../../lib/api'
 import '../../../styles/forms.css'
 import { MODAL_LG, MODAL_SM } from '../../../components/kit/modal'
 
@@ -135,30 +135,56 @@ export function ConfigEditorModal({
 }
 
 export function InstallSingboxModal({
-  open, form, onCancel, onConfirm,
+  open, form, onCancel, onConfirm, title = '安装 / 升级 sing-box', okText = '开始安装',
 }: {
   open: boolean
   form: FormInstance
   onCancel: () => void
   onConfirm: () => void
+  title?: string
+  okText?: string
 }) {
-  const method = Form.useWatch('method', form) ?? 'script'
+  const channel = Form.useWatch('channel', form) ?? 'stable'
+  const [releases, setReleases] = useState<SingboxReleases | null>(null)
+  const [loadingReleases, setLoadingReleases] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    setLoadingReleases(true)
+    getSingboxReleases(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setReleases(data)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingReleases(false)
+      })
+    return () => controller.abort()
+  }, [open])
+
+  const trackLatest = channel === 'beta' ? releases?.beta : releases?.stable
+  const trackVersions = channel === 'beta' ? (releases?.beta_versions ?? []) : (releases?.stable_versions ?? [])
+  const versionOptions = [
+    { value: '', label: trackLatest ? `最新 (${trackLatest})` : '最新' },
+    ...trackVersions.map((v) => ({ value: v, label: v })),
+  ]
+
   return (
-    <Modal className="fm-modal" title="安装 / 升级 sing-box" open={open} onOk={onConfirm} onCancel={onCancel} okText="开始安装" width={MODAL_SM}>
-      <Form form={form} layout="vertical" className="fm-form" initialValues={{ channel: 'stable', method: 'script' }} onFinish={onConfirm}>
+    <Modal className="fm-modal" title={title} open={open} onOk={onConfirm} onCancel={onCancel} okText={okText} width={MODAL_SM}>
+      <Form form={form} layout="vertical" className="fm-form" initialValues={{ channel: 'stable', version: '' }} onFinish={onConfirm}>
         <div className="fm-grid" style={{ paddingTop: 6 }}>
-          <Form.Item name="channel" label="版本渠道"><Select options={[{ value: 'stable', label: '稳定版' }, { value: 'beta', label: '测试版' }]} /></Form.Item>
-          <Form.Item name="method" label="安装方式">
-            <Select onChange={(value) => {
-              if (value !== 'script') form.setFieldsValue({ version: undefined })
-            }} options={[
-              { value: 'script', label: '官方安装脚本' },
-              { value: 'apt', label: '官方 APT 源' },
-              { value: 'dnf', label: '官方 DNF 源' },
-            ]} />
+          <Form.Item name="channel" label="版本渠道" className="fm-full">
+            <Segmented
+              onChange={() => form.setFieldsValue({ version: '' })}
+              options={[
+                { value: 'stable', label: '正式版' },
+                { value: 'beta', label: '测试版' },
+              ]}
+            />
           </Form.Item>
-          <Form.Item name="version" label="版本" className="fm-full" extra={method !== 'script' ? '指定版本请使用官方安装脚本' : undefined}>
-            <Input disabled={method !== 'script'} placeholder={method === 'script' ? '最新' : '使用软件源最新版本'} className="mono" />
+          <Form.Item name="version" label="版本" className="fm-full">
+            <Select loading={loadingReleases} options={versionOptions} />
           </Form.Item>
         </div>
       </Form>

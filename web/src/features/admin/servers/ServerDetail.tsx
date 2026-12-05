@@ -747,7 +747,11 @@ export default function ServerDetail() {
     const v = await installForm.validateFields()
     setInstallOpen(false)
     run('install', async () => {
-      const r = await installSingbox(sid, v)
+      const r = await installSingbox(sid, {
+        channel: v.channel || 'stable',
+        version: v.version || '',
+        method: 'script',
+      })
       Modal.info({ title: '安装输出', width: MODAL_MD, content: <pre style={{ whiteSpace: 'pre-wrap' }}>{r.output || 'ok'}</pre> })
     }, '安装完成')
   }

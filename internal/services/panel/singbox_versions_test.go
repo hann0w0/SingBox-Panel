@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestSingboxReleaseCacheRefresh(t *testing.T) {
 	if hasUpdate, latest := checkSingboxUpdate("1.14.0", releases); !hasUpdate || latest != "1.14.1" {
 		t.Fatalf("missing stable update: hasUpdate=%v, latest=%q", hasUpdate, latest)
 	}
-	if got := getLatestSingboxReleases(); got != releases || requests != 1 {
+	if got := getLatestSingboxReleases(); !reflect.DeepEqual(got, releases) || requests != 1 {
 		t.Fatalf("refreshed cache should be reused: releases=%+v, requests=%d", got, requests)
 	}
 
@@ -61,7 +62,7 @@ func TestSingboxReleaseCacheRefresh(t *testing.T) {
 	sbReleaseCacheTime = time.Now().Add(-2 * time.Hour)
 	expiredAt := sbReleaseCacheTime
 	sbReleaseMutex.Unlock()
-	if got := getLatestSingboxReleases(); got != releases || requests != 2 {
+	if got := getLatestSingboxReleases(); !reflect.DeepEqual(got, releases) || requests != 2 {
 		t.Fatalf("failed refresh should preserve cached releases: releases=%+v, requests=%d", got, requests)
 	}
 	if !sbReleaseCacheTime.Equal(expiredAt) {
@@ -108,6 +109,12 @@ func TestSingboxReleaseLargePayload(t *testing.T) {
 	got := getLatestSingboxReleases()
 	if got.Stable != "1.14.7" || got.Beta != "1.15.0-alpha.16" {
 		t.Fatalf("large payload releases = %+v, want stable=1.14.7 beta=1.15.0-alpha.16", got)
+	}
+	if len(got.StableVersions) < 2 || got.StableVersions[0] != "1.14.7" || got.StableVersions[1] != "1.14.6" {
+		t.Fatalf("stable versions = %v, want [1.14.7 1.14.6 ...]", got.StableVersions)
+	}
+	if len(got.BetaVersions) != 1 || got.BetaVersions[0] != "1.15.0-alpha.16" {
+		t.Fatalf("beta versions = %v, want [1.15.0-alpha.16]", got.BetaVersions)
 	}
 	if hasUpdate, latest := checkSingboxUpdate("1.14.4", got); !hasUpdate || latest != "1.14.7" {
 		t.Fatalf("checkSingboxUpdate(1.14.4) = (%v, %q), want (true, 1.14.7)", hasUpdate, latest)

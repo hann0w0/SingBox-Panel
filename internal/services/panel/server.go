@@ -240,6 +240,7 @@ func (a *App) routes() *gin.Engine {
 	{
 		admin.GET("/overview", a.adminOverview)
 		admin.GET("/schemas", a.getSchemas)
+		admin.GET("/singbox/releases", a.listSingboxReleases)
 
 		admin.GET("/servers", a.listServers)
 		admin.GET("/servers/live", a.handleServersLiveSSE)

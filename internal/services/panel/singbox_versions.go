@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 type githubRelease struct {
@@ -16,23 +18,30 @@ type githubRelease struct {
 }
 
 type SingboxLatestReleases struct {
-	Stable string `json:"stable"`
-	Beta   string `json:"beta"`
+	Stable         string   `json:"stable"`
+	Beta           string   `json:"beta"`
+	StableVersions []string `json:"stable_versions,omitempty"`
+	BetaVersions   []string `json:"beta_versions,omitempty"`
 }
 
 const (
 	singboxReleaseCacheTTL    = time.Hour
 	singboxReleaseNegativeTTL = time.Minute
 	maxSingboxReleaseRespSize = 16 << 20
+	maxSingboxTrackVersions   = 10
 )
 
 var (
-	sbReleaseURL       = "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=15"
+	sbReleaseURL       = "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=20"
 	sbReleaseCache     SingboxLatestReleases
 	sbReleaseCacheTime time.Time
 	sbReleaseFailTime  time.Time
 	sbReleaseMutex     sync.RWMutex
 )
+
+func (a *App) listSingboxReleases(c *gin.Context) {
+	c.JSON(http.StatusOK, getLatestSingboxReleases())
+}
 
 // invalidateSingboxReleaseCache clears the cached latest versions so the next
 // read re-fetches from GitHub. Called after a sing-box install/upgrade to avoid
@@ -87,28 +96,43 @@ func getLatestSingboxReleases() SingboxLatestReleases {
 	}
 
 	var stable, beta string
+	var stableVersions, betaVersions []string
 	for dec.More() {
 		var rel githubRelease
 		if err := dec.Decode(&rel); err != nil {
 			break
 		}
-		tag := strings.TrimPrefix(rel.TagName, "v")
+		tag := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+		if tag == "" {
+			continue
+		}
 		if rel.Prerelease {
 			if beta == "" {
 				beta = tag
+			}
+			if len(betaVersions) < maxSingboxTrackVersions {
+				betaVersions = append(betaVersions, tag)
 			}
 		} else {
 			if stable == "" {
 				stable = tag
 			}
+			if len(stableVersions) < maxSingboxTrackVersions {
+				stableVersions = append(stableVersions, tag)
+			}
 		}
-		if stable != "" && beta != "" {
+		if len(stableVersions) >= maxSingboxTrackVersions && len(betaVersions) >= maxSingboxTrackVersions {
 			break
 		}
 	}
 
 	if stable != "" || beta != "" {
-		sbReleaseCache = SingboxLatestReleases{Stable: stable, Beta: beta}
+		sbReleaseCache = SingboxLatestReleases{
+			Stable:         stable,
+			Beta:           beta,
+			StableVersions: stableVersions,
+			BetaVersions:   betaVersions,
+		}
 		sbReleaseCacheTime = time.Now()
 		sbReleaseFailTime = time.Time{}
 	} else {

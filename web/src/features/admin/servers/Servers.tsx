@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Button, Dropdown, Form, Grid, Input, Modal, Segmented, Select, Typography, message } from '../../../components/kit'
+import { Button, Dropdown, Form, Grid, Input, Modal, Select, Typography, message } from '../../../components/kit'
 import { Check, ChevronDown, Copy, Network, Pencil, ChevronsUpDown, Plus, Trash2 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { createServer, deleteServer, errMsg, getOverview, getServersMeta, installSingbox, isCanceledRequest, updateAllAgents, updateServer, updateServerOrder } from '../../../lib/api'
@@ -12,6 +12,7 @@ import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
 import { applyServerLiveStatuses, parseServerLiveStatuses } from './liveServerStatus'
 import '../../../styles/servers.css'
 import { MODAL_MD, MODAL_SM } from '../../../components/kit/modal'
+import { InstallSingboxModal } from './ServerDialogs'
 
 const rate = (n: number) => `${formatBytes(n)}/s`
 type AddressRow = { label: string; value: string; copy: string }
@@ -123,8 +124,6 @@ export default function Servers() {
   const submitLock = useRef(false)
   const [singboxForm] = Form.useForm()
 
-  const singboxMethod = Form.useWatch('method', singboxForm) ?? 'script'
-
   // PWA shortcuts land here with ?view=traffic|logs. There is no single server
   // selected yet, so remember the view and forward it when the user opens one.
   const pendingView = searchParams.get('view')
@@ -200,7 +199,11 @@ export default function Servers() {
       while (cursor < onlineServers.length && !controller.signal.aborted) {
         const srv = onlineServers[cursor++]
         try {
-          await installSingbox(srv.id, values, controller.signal)
+          await installSingbox(srv.id, {
+            channel: values.channel || 'stable',
+            version: values.version || '',
+            method: 'script',
+          }, controller.signal)
           succeeded += 1
         } catch (err) {
           if (isCanceledRequest(err)) return
@@ -623,35 +626,14 @@ export default function Servers() {
         </Form>
       </Modal>
 
-      <Modal
+      <InstallSingboxModal
         title="批量更新 sing-box"
-        width={MODAL_SM}
-        open={singboxModalOpen}
-        onOk={doUpdateSingbox}
-        onCancel={() => setSingboxModalOpen(false)}
         okText="开始更新"
-      >
-        <Form form={singboxForm} layout="vertical" initialValues={{ channel: 'stable', method: 'script' }} onFinish={doUpdateSingbox}>
-          <Form.Item name="channel" label="版本渠道">
-            <Segmented options={[{ value: 'stable', label: '稳定版' }, { value: 'beta', label: '测试版' }]} />
-          </Form.Item>
-          <Form.Item name="method" label="安装方式">
-            <Select
-              onChange={(value) => {
-                if (value !== 'script') singboxForm.setFieldsValue({ version: undefined })
-              }}
-              options={[
-                { value: 'script', label: '官方安装脚本' },
-                { value: 'apt', label: '官方 APT 源' },
-                { value: 'dnf', label: '官方 DNF 源' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="version" label="版本" extra={singboxMethod !== 'script' ? '指定版本请使用官方安装脚本' : undefined}>
-            <Input disabled={singboxMethod !== 'script'} placeholder={singboxMethod === 'script' ? '最新' : '使用软件源最新版本'} />
-          </Form.Item>
-        </Form>
-      </Modal>
+        open={singboxModalOpen}
+        form={singboxForm}
+        onCancel={() => setSingboxModalOpen(false)}
+        onConfirm={doUpdateSingbox}
+      />
     </div>
   )
 }

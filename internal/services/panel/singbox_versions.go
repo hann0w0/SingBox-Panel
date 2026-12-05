@@ -23,7 +23,7 @@ type SingboxLatestReleases struct {
 const (
 	singboxReleaseCacheTTL    = time.Hour
 	singboxReleaseNegativeTTL = time.Minute
-	maxSingboxReleaseRespSize = 2 << 20
+	maxSingboxReleaseRespSize = 16 << 20
 )
 
 var (
@@ -61,7 +61,7 @@ func getLatestSingboxReleases() SingboxLatestReleases {
 		return sbReleaseCache
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second}
 	req, err := http.NewRequest("GET", sbReleaseURL, nil)
 	if err != nil {
 		sbReleaseFailTime = time.Now()
@@ -79,14 +79,19 @@ func getLatestSingboxReleases() SingboxLatestReleases {
 	}
 	defer resp.Body.Close()
 
-	var releases []githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxSingboxReleaseRespSize)).Decode(&releases); err != nil {
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxSingboxReleaseRespSize))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('[') {
 		sbReleaseFailTime = time.Now()
 		return sbReleaseCache
 	}
 
 	var stable, beta string
-	for _, rel := range releases {
+	for dec.More() {
+		var rel githubRelease
+		if err := dec.Decode(&rel); err != nil {
+			break
+		}
 		tag := strings.TrimPrefix(rel.TagName, "v")
 		if rel.Prerelease {
 			if beta == "" {

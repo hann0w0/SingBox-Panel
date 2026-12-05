@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,6 +66,51 @@ func TestSingboxReleaseCacheRefresh(t *testing.T) {
 	}
 	if !sbReleaseCacheTime.Equal(expiredAt) {
 		t.Fatal("failed refresh must not renew cache expiry")
+	}
+}
+
+func TestSingboxReleaseLargePayload(t *testing.T) {
+	// GitHub's SagerNet/sing-box releases?per_page=15 exceeds 4 MiB because each
+	// release embeds dozens of platform assets. Streaming decode must find both
+	// stable and beta releases without truncating on the old 2 MiB cap.
+	type paddedRelease struct {
+		TagName    string `json:"tag_name"`
+		Prerelease bool   `json:"prerelease"`
+		Body       string `json:"body"`
+	}
+	padding := strings.Repeat("a", 300*1024)
+	payload := make([]paddedRelease, 0, 15)
+	payload = append(payload,
+		paddedRelease{TagName: "v1.15.0-alpha.16", Prerelease: true, Body: padding},
+		paddedRelease{TagName: "v1.14.7", Prerelease: false, Body: padding},
+	)
+	for range 13 {
+		payload = append(payload, paddedRelease{TagName: "v1.14.6", Prerelease: false, Body: padding})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer server.Close()
+
+	sbReleaseMutex.Lock()
+	previousURL, previousCache, previousTime, previousFail := sbReleaseURL, sbReleaseCache, sbReleaseCacheTime, sbReleaseFailTime
+	sbReleaseURL = server.URL
+	sbReleaseCache = SingboxLatestReleases{}
+	sbReleaseCacheTime = time.Time{}
+	sbReleaseFailTime = time.Time{}
+	sbReleaseMutex.Unlock()
+	t.Cleanup(func() {
+		sbReleaseMutex.Lock()
+		defer sbReleaseMutex.Unlock()
+		sbReleaseURL, sbReleaseCache, sbReleaseCacheTime, sbReleaseFailTime = previousURL, previousCache, previousTime, previousFail
+	})
+
+	got := getLatestSingboxReleases()
+	if got.Stable != "1.14.7" || got.Beta != "1.15.0-alpha.16" {
+		t.Fatalf("large payload releases = %+v, want stable=1.14.7 beta=1.15.0-alpha.16", got)
+	}
+	if hasUpdate, latest := checkSingboxUpdate("1.14.4", got); !hasUpdate || latest != "1.14.7" {
+		t.Fatalf("checkSingboxUpdate(1.14.4) = (%v, %q), want (true, 1.14.7)", hasUpdate, latest)
 	}
 }
 

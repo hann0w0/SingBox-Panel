@@ -31,7 +31,7 @@ const (
 	maxAlpineArchiveEntries           = 1024
 	maxAlpineBackupBytes              = 256 << 20
 	maxAlpineBackupFiles              = 4096
-	maxGitHubReleasePayloadSize       = 4 << 20
+	maxGitHubReleasePayloadSize       = 8 << 20
 	alpineReleaseQueryTimeout         = 30 * time.Second
 	alpineArchiveDownloadTimeout      = 3 * time.Minute
 )
@@ -455,7 +455,7 @@ func (a alpineReleaseInstaller) resolveLatestRelease(ctx context.Context, channe
 	base := strings.TrimRight(a.apiBaseURL, "/")
 	endpoint := base + "/repos/SagerNet/sing-box/releases/latest"
 	if channel == protocol.ChannelBeta {
-		endpoint = base + "/repos/SagerNet/sing-box/releases?per_page=15"
+		endpoint = base + "/repos/SagerNet/sing-box/releases?per_page=5"
 	}
 	req, err := a.newRequest(ctx, endpoint)
 	if err != nil {

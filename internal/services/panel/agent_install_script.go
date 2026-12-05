@@ -106,6 +106,86 @@ service_disable() {
   fi
 }
 
+sync_time_utc() {
+  echo "configuring UTC timezone and chrony time sync ..."
+  # 1. Update package index and install chrony (+ tzdata on Alpine).
+  if command -v apk >/dev/null 2>&1; then
+    apk update >/dev/null 2>&1 || true
+    apk add --no-cache chrony tzdata >/dev/null 2>&1 || echo "warning: failed to install chrony/tzdata via apk" >&2
+  elif command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony >/dev/null 2>&1 || echo "warning: failed to install chrony via apt-get" >&2
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf makecache -q -y >/dev/null 2>&1 || true
+    dnf install -y -q chrony >/dev/null 2>&1 || echo "warning: failed to install chrony via dnf" >&2
+  elif command -v yum >/dev/null 2>&1; then
+    yum makecache -q -y >/dev/null 2>&1 || true
+    yum install -y -q chrony >/dev/null 2>&1 || echo "warning: failed to install chrony via yum" >&2
+  else
+    echo "warning: no supported package manager found for chrony" >&2
+  fi
+
+  # 2. Set system timezone to UTC.
+  tz_set=0
+  if command -v timedatectl >/dev/null 2>&1 && timedatectl set-timezone UTC >/dev/null 2>&1; then
+    tz_set=1
+  elif command -v setup-timezone >/dev/null 2>&1 && setup-timezone -z UTC >/dev/null 2>&1; then
+    tz_set=1
+  fi
+  if [ "$tz_set" != "1" ] && [ -f /usr/share/zoneinfo/UTC ]; then
+    ln -snf /usr/share/zoneinfo/UTC /etc/localtime && printf 'UTC\n' > /etc/timezone
+  fi
+
+  # 3. Enable and start chrony (disabling systemd-timesyncd to avoid conflicts).
+  if [ "$SERVICE_MANAGER" = systemd ]; then
+    systemctl disable --now systemd-timesyncd >/dev/null 2>&1 || true
+    chrony_unit=""
+    if systemctl list-unit-files chrony.service >/dev/null 2>&1 && systemctl list-unit-files chrony.service | grep -q 'chrony\.service'; then
+      chrony_unit=chrony
+    elif systemctl list-unit-files chronyd.service >/dev/null 2>&1 && systemctl list-unit-files chronyd.service | grep -q 'chronyd\.service'; then
+      chrony_unit=chronyd
+    fi
+    if [ -n "$chrony_unit" ]; then
+      systemctl enable "$chrony_unit" >/dev/null 2>&1 || true
+      systemctl restart "$chrony_unit" >/dev/null 2>&1 || true
+    fi
+  else
+    rc-update add chronyd default >/dev/null 2>&1 || true
+    rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
+  fi
+
+  # 4. Trigger step sync and verify UTC timezone & chrony synchronization.
+  tz_now="$(date +%Z 2>/dev/null || true)"
+  if [ "$tz_now" = "UTC" ] || [ "$tz_now" = "GMT" ]; then
+    echo "timezone verified: $tz_now ($(date -u '+%Y-%m-%d %H:%M:%S UTC'))"
+  else
+    echo "warning: timezone is '$tz_now' instead of UTC" >&2
+  fi
+
+  if command -v chronyc >/dev/null 2>&1; then
+    chronyc -a makestep >/dev/null 2>&1 || true
+    sync_ok=0
+    sync_try=0
+    while [ "$sync_try" -lt 5 ]; do
+      tracking="$(chronyc tracking 2>/dev/null || true)"
+      if [ -n "$tracking" ] && printf '%s\n' "$tracking" | grep -Eq 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
+        sync_ok=1
+        break
+      fi
+      sync_try=$((sync_try + 1))
+      sleep 1
+    done
+    if [ "$sync_ok" = "1" ]; then
+      ref_line="$(printf '%s\n' "$tracking" | grep -E '^(Reference ID|System time|Leap status)' | tr '\n' '; ')"
+      echo "chrony time sync verified: $ref_line"
+    else
+      echo "warning: chrony is installed but not yet synchronized (container/firewall may block NTP)" >&2
+    fi
+  else
+    echo "warning: chronyc not found; skipping time sync verification" >&2
+  fi
+}
+
 restore_target() {
   target="$1"; backup="$2"; existed="$3"
   if [ "$existed" = "1" ]; then
@@ -203,6 +283,8 @@ elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>
 else
   echo "systemd or OpenRC is required"; exit 1
 fi
+
+sync_time_utc
 
 if [ -z "$TOKEN" ]; then
   [ -n "$CODE" ] || { echo "missing one-time registration code"; exit 1; }

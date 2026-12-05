@@ -47,6 +47,12 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		`for elevate in sudo doas; do`,
 		`exec "$elevate" sh -c`,
 		`wget -qO- "$0/api/agent/install.sh"`,
+		`sync_time_utc`,
+		`apk add --no-cache chrony tzdata`,
+		`apt-get install -y -qq chrony`,
+		`timedatectl set-timezone UTC`,
+		`chronyc -a makestep`,
+		`chronyc tracking`,
 	} {
 		if !strings.Contains(agentInstallScript, required) {
 			t.Fatalf("install script is missing transactional step %q", required)

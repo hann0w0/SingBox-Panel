@@ -219,36 +219,24 @@ func compareDotted(a, b string) int {
 	return 0
 }
 
-// checkSingboxUpdate reports whether a newer sing-box should be offered.
-// Stable installs are only ever offered a newer stable release. Pre-release
-// installs are offered a newer stable release first (e.g. 1.14.0-beta.17 →
-// 1.14.2), otherwise a newer pre-release of the SAME minor line only — never a
-// jump to the next minor's alpha, whose config schema the panel may not yet
-// support (sing-box 1.15 alphas reject options 1.14 merely deprecated).
+// checkSingboxUpdate reports whether a newer sing-box should be offered on the
+// same release track: stable installs only compare against releases.Stable, and
+// pre-release installs (alpha/beta/rc) only compare against releases.Beta.
 func checkSingboxUpdate(installedVersion string, releases SingboxLatestReleases) (hasUpdate bool, latestVersion string) {
 	if installedVersion == "" {
 		return false, ""
 	}
 	cleanInstalled := strings.TrimPrefix(installedVersion, "v")
-	core, pre := splitSemver(cleanInstalled)
+	_, pre := splitSemver(cleanInstalled)
 
-	if releases.Stable != "" && compareSemver(cleanInstalled, releases.Stable) < 0 {
-		return true, releases.Stable
-	}
-	if pre != "" && releases.Beta != "" {
-		betaCore, _ := splitSemver(releases.Beta)
-		if minorLine(betaCore) == minorLine(core) && compareSemver(cleanInstalled, releases.Beta) < 0 {
-			return true, releases.Beta
+	if pre == "" {
+		if releases.Stable != "" && compareSemver(cleanInstalled, releases.Stable) < 0 {
+			return true, releases.Stable
 		}
+		return false, ""
+	}
+	if releases.Beta != "" && compareSemver(cleanInstalled, releases.Beta) < 0 {
+		return true, releases.Beta
 	}
 	return false, ""
-}
-
-// minorLine returns the "major.minor" prefix of a dotted version core.
-func minorLine(core string) string {
-	parts := strings.SplitN(core, ".", 3)
-	if len(parts) < 2 {
-		return core
-	}
-	return parts[0] + "." + parts[1]
 }

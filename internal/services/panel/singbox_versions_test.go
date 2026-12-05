@@ -191,20 +191,20 @@ func TestCheckSingboxUpdate_BetaIsNewer(t *testing.T) {
 	}
 }
 
-func TestCheckSingboxUpdate_StaysOnSafeLine(t *testing.T) {
-	releases := SingboxLatestReleases{Stable: "1.14.2", Beta: "1.15.0-alpha.10"}
+func TestCheckSingboxUpdate_MatchesInstalledTrack(t *testing.T) {
+	releases := SingboxLatestReleases{Stable: "1.14.7", Beta: "1.15.0-alpha.16"}
 	tests := []struct {
 		installed  string
 		wantUpdate bool
 		wantLatest string
 	}{
-		{"1.14.2", false, ""},              // stable never offered an alpha
-		{"1.14.0", true, "1.14.2"},         // newer stable
-		{"1.14.0-beta.17", true, "1.14.2"}, // pre-release → its stable release
-		{"1.14.0-rc.5", true, "1.14.2"},
-		{"1.15.0-alpha.3", true, "1.15.0-alpha.10"}, // same minor line pre-release
-		{"1.15.0-alpha.10", false, ""},
-		{"v1.15.0-alpha.9", true, "1.15.0-alpha.10"}, // tolerate a v prefix
+		{"1.14.7", false, ""},                       // stable never offered an alpha
+		{"1.14.4", true, "1.14.7"},                  // stable tracks stable
+		{"1.14.0-alpha.5", true, "1.15.0-alpha.16"}, // pre-release tracks latest pre-release
+		{"1.14.0-beta.17", true, "1.15.0-alpha.16"},
+		{"1.15.0-alpha.14", true, "1.15.0-alpha.16"},
+		{"1.15.0-alpha.16", false, ""},
+		{"v1.15.0-alpha.15", true, "1.15.0-alpha.16"}, // tolerate a v prefix
 	}
 	for _, tt := range tests {
 		hasUp, latest := checkSingboxUpdate(tt.installed, releases)
@@ -212,8 +212,8 @@ func TestCheckSingboxUpdate_StaysOnSafeLine(t *testing.T) {
 			t.Errorf("checkSingboxUpdate(%q) = %v, %q; want %v, %q", tt.installed, hasUp, latest, tt.wantUpdate, tt.wantLatest)
 		}
 	}
-	// A pre-release of the current line is not pushed to the next minor's alpha.
-	if hasUp, latest := checkSingboxUpdate("1.14.0-beta.3", SingboxLatestReleases{Beta: "1.15.0-alpha.10"}); hasUp {
-		t.Errorf("1.14 beta was offered next-minor alpha %q", latest)
+	// Pre-release installs do not fall back to stable when no newer pre-release exists.
+	if hasUp, latest := checkSingboxUpdate("1.14.0-beta.3", SingboxLatestReleases{Stable: "1.14.7"}); hasUp {
+		t.Errorf("pre-release should only track pre-release channel, got %q", latest)
 	}
 }

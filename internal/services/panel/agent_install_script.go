@@ -38,11 +38,127 @@ CONFIG=/etc/singbox-panel-agent/agent.conf
 SYSTEMD_UNIT=/etc/systemd/system/singbox-panel-agent.service
 OPENRC_INIT=/etc/init.d/singbox-panel-agent
 SERVICE_FILE=""; SERVICE_MANAGER=""
-BACKUP_DIR=""; CONFIG_TMP=""; UNIT_TMP=""; RESTORE_TMP=""
+BACKUP_DIR=""; CONFIG_TMP=""; UNIT_TMP=""; RESTORE_TMP=""; STEP_LOG=""
 READY=/run/singbox-panel-agent.ready
 EXPECTED_READY=/run/singbox-panel-agent.expected-sha256
 TRANSACTION_STARTED=0; COMMITTED=0
 HAD_BIN=0; HAD_CONFIG=0; HAD_UNIT=0; WAS_ACTIVE=0; WAS_ENABLED=0
+
+TUI=0
+if [ -t 1 ] && [ -r /dev/tty ] && [ "${NO_TUI:-0}" != "1" ]; then
+  TUI=1
+fi
+TOTAL_STEPS=7
+CURRENT_STEP=0
+CURRENT_LABEL=""
+STEP_HISTORY=""
+FAIL_REASON=""
+TIME_SYNC_WARNING=""
+
+ui_bar() {
+  pct="$1"
+  width=28
+  filled=$((pct * width / 100))
+  empty=$((width - filled))
+  bar=""
+  k=0
+  while [ "$k" -lt "$filled" ]; do
+    bar="${bar}#"
+    k=$((k + 1))
+  done
+  while [ "$empty" -gt 0 ]; do
+    bar="${bar}-"
+    empty=$((empty - 1))
+  done
+  printf '[%s] %3d%%' "$bar" "$pct"
+}
+
+ui_draw() {
+  pct="$1"
+  state="${2:-running}"
+  [ "$TUI" = "1" ] || return 0
+  printf '\033[2J\033[H'
+  printf 'SingBox Panel Agent 安装程序\n'
+  printf '================================================\n\n'
+  printf '进度: %s\n\n' "$(ui_bar "$pct")"
+  if [ -n "$STEP_HISTORY" ]; then
+    printf '%s' "$STEP_HISTORY"
+  fi
+  if [ "$state" = "running" ] && [ -n "$CURRENT_LABEL" ]; then
+    printf '  [>] (%d/%d) %s ...\n' "$CURRENT_STEP" "$TOTAL_STEPS" "$CURRENT_LABEL"
+  fi
+}
+
+ui_step() {
+  CURRENT_STEP="$1"
+  CURRENT_LABEL="$2"
+  pct=$(((CURRENT_STEP - 1) * 100 / TOTAL_STEPS))
+  if [ "$TUI" = "1" ]; then
+    ui_draw "$pct" running
+  else
+    echo "[$CURRENT_STEP/$TOTAL_STEPS] $CURRENT_LABEL ..."
+  fi
+}
+
+ui_ok() {
+  label="$1"
+  detail="${2:-}"
+  if [ -n "$detail" ]; then
+    STEP_HISTORY="${STEP_HISTORY}  [✓] ${label} (${detail})
+"
+  else
+    STEP_HISTORY="${STEP_HISTORY}  [✓] ${label}
+"
+  fi
+  pct=$((CURRENT_STEP * 100 / TOTAL_STEPS))
+  if [ "$TUI" = "1" ]; then
+    ui_draw "$pct" done
+  elif [ -n "$detail" ]; then
+    echo "  OK: $label ($detail)"
+  else
+    echo "  OK: $label"
+  fi
+}
+
+ui_warn() {
+  label="$1"
+  reason="$2"
+  STEP_HISTORY="${STEP_HISTORY}  [!] ${label} — ${reason}
+"
+  if [ -n "$TIME_SYNC_WARNING" ]; then
+    TIME_SYNC_WARNING="${TIME_SYNC_WARNING}; ${reason}"
+  else
+    TIME_SYNC_WARNING="$reason"
+  fi
+  pct=$((CURRENT_STEP * 100 / TOTAL_STEPS))
+  if [ "$TUI" = "1" ]; then
+    ui_draw "$pct" done
+  else
+    echo "warning: $label: $reason" >&2
+  fi
+}
+
+fail() {
+  FAIL_REASON="$1"
+  exit 1
+}
+
+wait_any_key() {
+  [ "$TUI" = "1" ] || return 0
+  printf '\n按任意键退出...'
+  if command -v stty >/dev/null 2>&1; then
+    old_stty="$(stty -g </dev/tty 2>/dev/null || true)"
+    if [ -n "$old_stty" ]; then
+      stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
+      dd bs=1 count=1 </dev/tty >/dev/null 2>&1 || true
+      stty "$old_stty" </dev/tty 2>/dev/null || true
+      printf '\n'
+      return 0
+    fi
+  fi
+  read -r _ </dev/tty 2>/dev/null || true
+  printf '\n'
+}
 
 curl_agent() {
   curl --fail --silent --show-error --location \
@@ -107,25 +223,34 @@ service_disable() {
 }
 
 sync_time_utc() {
-  echo "configuring UTC timezone and chrony time sync ..."
-  # 1. Update package index and install chrony (+ tzdata on Alpine).
+  ui_step 2 "更新软件包并安装 chrony"
+  pkg_err=""
   if command -v apk >/dev/null 2>&1; then
-    apk update >/dev/null 2>&1 || true
-    apk add --no-cache chrony tzdata >/dev/null 2>&1 || echo "warning: failed to install chrony/tzdata via apk" >&2
+    if ! (apk update && apk add --no-cache chrony tzdata) >"$STEP_LOG" 2>&1; then
+      pkg_err="apk 安装 chrony/tzdata 失败"
+    fi
   elif command -v apt-get >/dev/null 2>&1; then
-    apt-get update -qq >/dev/null 2>&1 || true
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony >/dev/null 2>&1 || echo "warning: failed to install chrony via apt-get" >&2
+    if ! (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony) >"$STEP_LOG" 2>&1; then
+      pkg_err="apt-get 安装 chrony 失败"
+    fi
   elif command -v dnf >/dev/null 2>&1; then
-    dnf makecache -q -y >/dev/null 2>&1 || true
-    dnf install -y -q chrony >/dev/null 2>&1 || echo "warning: failed to install chrony via dnf" >&2
+    if ! (dnf makecache -q -y && dnf install -y -q chrony) >"$STEP_LOG" 2>&1; then
+      pkg_err="dnf 安装 chrony 失败"
+    fi
   elif command -v yum >/dev/null 2>&1; then
-    yum makecache -q -y >/dev/null 2>&1 || true
-    yum install -y -q chrony >/dev/null 2>&1 || echo "warning: failed to install chrony via yum" >&2
+    if ! (yum makecache -q -y && yum install -y -q chrony) >"$STEP_LOG" 2>&1; then
+      pkg_err="yum 安装 chrony 失败"
+    fi
   else
-    echo "warning: no supported package manager found for chrony" >&2
+    pkg_err="未找到受支持的包管理器"
+  fi
+  if [ -n "$pkg_err" ]; then
+    ui_warn "更新软件包并安装 chrony" "$pkg_err"
+  else
+    ui_ok "更新软件包并安装 chrony"
   fi
 
-  # 2. Set system timezone to UTC.
+  ui_step 3 "配置 UTC 时区并验证 chrony 时间同步"
   tz_set=0
   if command -v timedatectl >/dev/null 2>&1 && timedatectl set-timezone UTC >/dev/null 2>&1; then
     tz_set=1
@@ -133,10 +258,11 @@ sync_time_utc() {
     tz_set=1
   fi
   if [ "$tz_set" != "1" ] && [ -f /usr/share/zoneinfo/UTC ]; then
-    ln -snf /usr/share/zoneinfo/UTC /etc/localtime && printf 'UTC\n' > /etc/timezone
+    if ln -snf /usr/share/zoneinfo/UTC /etc/localtime && printf 'UTC\n' > /etc/timezone; then
+      tz_set=1
+    fi
   fi
 
-  # 3. Enable and start chrony (disabling systemd-timesyncd to avoid conflicts).
   if [ "$SERVICE_MANAGER" = systemd ]; then
     systemctl disable --now systemd-timesyncd >/dev/null 2>&1 || true
     chrony_unit=""
@@ -154,17 +280,16 @@ sync_time_utc() {
     rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
   fi
 
-  # 4. Trigger step sync and verify UTC timezone & chrony synchronization.
   tz_now="$(date +%Z 2>/dev/null || true)"
+  tz_ok=0
   if [ "$tz_now" = "UTC" ] || [ "$tz_now" = "GMT" ]; then
-    echo "timezone verified: $tz_now ($(date -u '+%Y-%m-%d %H:%M:%S UTC'))"
-  else
-    echo "warning: timezone is '$tz_now' instead of UTC" >&2
+    tz_ok=1
   fi
 
+  sync_ok=0
+  sync_err=""
   if command -v chronyc >/dev/null 2>&1; then
     chronyc -a makestep >/dev/null 2>&1 || true
-    sync_ok=0
     sync_try=0
     while [ "$sync_try" -lt 5 ]; do
       tracking="$(chronyc tracking 2>/dev/null || true)"
@@ -175,14 +300,28 @@ sync_time_utc() {
       sync_try=$((sync_try + 1))
       sleep 1
     done
-    if [ "$sync_ok" = "1" ]; then
-      ref_line="$(printf '%s\n' "$tracking" | grep -E '^(Reference ID|System time|Leap status)' | tr '\n' '; ')"
-      echo "chrony time sync verified: $ref_line"
-    else
-      echo "warning: chrony is installed but not yet synchronized (container/firewall may block NTP)" >&2
+    if [ "$sync_ok" != "1" ]; then
+      sync_err="chrony 未完成 NTP 同步（容器权限受限或防火墙拦截 UDP 123）"
     fi
   else
-    echo "warning: chronyc not found; skipping time sync verification" >&2
+    sync_err="未检测到 chronyc，无法验证时间同步"
+  fi
+
+  if [ "$tz_ok" = "1" ] && [ "$sync_ok" = "1" ]; then
+    ui_ok "UTC 时区与时间同步已验证" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+  else
+    err_detail=""
+    if [ "$tz_ok" != "1" ]; then
+      err_detail="时区未切换为 UTC（当前: ${tz_now:-未知}）"
+    fi
+    if [ -n "$sync_err" ]; then
+      if [ -n "$err_detail" ]; then
+        err_detail="${err_detail}；${sync_err}"
+      else
+        err_detail="$sync_err"
+      fi
+    fi
+    ui_warn "UTC 时区与时间同步" "$err_detail"
   fi
 }
 
@@ -202,8 +341,8 @@ cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
   set +e
+  rollback_note=""
   if [ "$TRANSACTION_STARTED" = "1" ] && [ "$COMMITTED" != "1" ]; then
-    echo "Agent installation failed; restoring the previous binary, configuration and service" >&2
     service_stop
     rollback_failed=0
     restore_target "$BIN" "$BACKUP_DIR/bin" "$HAD_BIN" || rollback_failed=1
@@ -219,26 +358,69 @@ cleanup() {
       service_restart >/dev/null 2>&1 || rollback_failed=1
     fi
     if [ "$rollback_failed" = "1" ]; then
-      echo "automatic Agent rollback was incomplete; inspect $BACKUP_DIR" >&2
+      rollback_note="自动回滚未完全成功，请检查备份目录：$BACKUP_DIR"
       BACKUP_DIR=""
+    else
+      rollback_note="已自动回滚到安装前的 Agent 与配置"
     fi
   fi
+
+  if [ "$status" = "0" ]; then
+    if [ "$TUI" = "1" ]; then
+      ui_draw 100 done
+      printf '\n结果: 安装成功，singbox-panel-agent 已启动并连接主控。\n'
+      if [ -n "$TIME_SYNC_WARNING" ]; then
+        printf '提示: 时区或时间同步存在异常 — %s\n' "$TIME_SYNC_WARNING"
+      fi
+    else
+      echo "singbox-panel-agent installed and connected."
+    fi
+  else
+    if [ -n "$CURRENT_LABEL" ]; then
+      STEP_HISTORY="${STEP_HISTORY}  [✗] ${CURRENT_LABEL}
+"
+    fi
+    pct=$((CURRENT_STEP * 100 / TOTAL_STEPS))
+    if [ "$TUI" = "1" ]; then
+      ui_draw "$pct" failed
+      printf '\n结果: 安装失败（退出码 %d）\n' "$status"
+    else
+      echo "Agent installation failed (exit $status)" >&2
+    fi
+    if [ -n "$FAIL_REASON" ]; then
+      printf '原因: %s\n' "$FAIL_REASON" >&2
+    fi
+    if [ -n "$TIME_SYNC_WARNING" ]; then
+      printf '时区同步告警: %s\n' "$TIME_SYNC_WARNING" >&2
+    fi
+    if [ -n "$STEP_LOG" ] && [ -s "$STEP_LOG" ]; then
+      printf '详细报错:\n' >&2
+      tail -n 10 "$STEP_LOG" >&2
+    fi
+    if [ -n "$rollback_note" ]; then
+      printf '回滚状态: %s\n' "$rollback_note" >&2
+    fi
+  fi
+
   [ -z "$TMP" ] || rm -f "$TMP"
   [ -z "$CONFIG_TMP" ] || rm -f "$CONFIG_TMP"
   [ -z "$UNIT_TMP" ] || rm -f "$UNIT_TMP"
   [ -z "$RESTORE_TMP" ] || rm -f "$RESTORE_TMP"
   [ -z "$AUTH_CONFIG" ] || rm -f "$AUTH_CONFIG"
+  [ -z "$STEP_LOG" ] || rm -f "$STEP_LOG"
   [ "$COMMITTED" = "1" ] || rm -f "$EXPECTED_READY"
   [ -z "$BACKUP_DIR" ] || rm -rf "$BACKUP_DIR"
+
+  wait_any_key
   exit "$status"
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
+trap 'FAIL_REASON="用户中断安装"; exit 1' HUP INT TERM
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --url|--token|--code)
-      [ $# -ge 2 ] && [ -n "$2" ] || { echo "$1 requires a value"; exit 1; }
+      [ $# -ge 2 ] && [ -n "$2" ] || fail "$1 requires a value"
       case "$1" in
         --url) URL="$2" ;;
         --token) TOKEN="$2" ;;
@@ -246,31 +428,33 @@ while [ $# -gt 0 ]; do
       esac
       shift 2
       ;;
-    --insecure) echo "--insecure is disabled in production"; exit 1 ;;
-    *) echo "unknown option: $1"; exit 1 ;;
+    --insecure) fail "--insecure is disabled in production" ;;
+    *) fail "unknown option: $1" ;;
   esac
 done
-[ "$(id -u)" = "0" ] || { echo "must run as root"; exit 1; }
+[ "$(id -u)" = "0" ] || fail "must run as root"
 case "$URL" in
   https://*) ;;
-  *) echo "--url must be a non-empty HTTPS URL"; exit 1 ;;
+  *) fail "--url must be a non-empty HTTPS URL" ;;
 esac
 case "$URL" in
-  *[[:space:]]*) echo "--url must not contain whitespace"; exit 1 ;;
+  *[[:space:]]*) fail "--url must not contain whitespace" ;;
 esac
 
+STEP_LOG="$(mktemp /tmp/.singbox-panel-agent-step.XXXXXX)"
+
+ui_step 1 "检查运行环境与依赖"
 if ! command -v curl >/dev/null 2>&1; then
   if command -v apk >/dev/null 2>&1; then
-    apk add --no-cache curl ca-certificates
+    apk add --no-cache curl ca-certificates >"$STEP_LOG" 2>&1 || fail "安装 curl 失败"
   elif command -v apt-get >/dev/null 2>&1; then
-    apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates
+    (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates) >"$STEP_LOG" 2>&1 || fail "安装 curl 失败"
   elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y curl ca-certificates
+    dnf install -y curl ca-certificates >"$STEP_LOG" 2>&1 || fail "安装 curl 失败"
   elif command -v yum >/dev/null 2>&1; then
-    yum install -y curl ca-certificates
+    yum install -y curl ca-certificates >"$STEP_LOG" 2>&1 || fail "安装 curl 失败"
   else
-    echo "curl is required and no supported package manager was found"; exit 1
+    fail "curl is required and no supported package manager was found"
   fi
 fi
 
@@ -281,44 +465,43 @@ elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>
   SERVICE_MANAGER=openrc
   SERVICE_FILE=$OPENRC_INIT
 else
-  echo "systemd or OpenRC is required"; exit 1
+  fail "systemd or OpenRC is required"
 fi
-
-sync_time_utc
-
-if [ -z "$TOKEN" ]; then
-  [ -n "$CODE" ] || { echo "missing one-time registration code"; exit 1; }
-  TOKEN="$(curl_agent -X POST --data-urlencode "code=$CODE" "$URL/api/agent/register")" || {
-    echo "registration code exchange failed"; exit 1;
-  }
-fi
-case "$TOKEN" in
-  *[!0-9a-fA-F]*|'') echo "panel returned an invalid Agent token"; exit 1 ;;
-esac
-[ "${#TOKEN}" -ge 32 ] && [ "${#TOKEN}" -le 128 ] || {
-  echo "panel returned an invalid Agent token length"; exit 1;
-}
-
-# Keep the long-lived token out of curl's argv (and therefore /proc/*/cmdline).
-AUTH_CONFIG="$(mktemp /tmp/.singbox-panel-agent-auth.XXXXXX)"
-chmod 600 "$AUTH_CONFIG"
-printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$AUTH_CONFIG"
 
 ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64|amd64) GOARCH=amd64 ;;
   aarch64|arm64) GOARCH=arm64 ;;
-  *) echo "unsupported arch: $ARCH"; exit 1 ;;
+  *) fail "unsupported arch: $ARCH" ;;
 esac
+ui_ok "检查运行环境与依赖" "$SERVICE_MANAGER / $GOARCH"
 
-echo "downloading singbox-panel-agent ($GOARCH) ..."
-TMP="$(mktemp /usr/local/bin/.singbox-panel-agent.XXXXXX)"
-curl_agent --config "$AUTH_CONFIG" "$URL/api/agent/download?arch=$GOARCH" -o "$TMP"
-EXPECTED="$(curl_agent --config "$AUTH_CONFIG" "$URL/api/agent/checksum?arch=$GOARCH" | tr -d '[:space:]')"
-case "$EXPECTED" in
-  *[!0-9a-fA-F]*|'') echo "invalid Agent checksum"; exit 1 ;;
+sync_time_utc
+
+ui_step 4 "换取节点长期凭证"
+if [ -z "$TOKEN" ]; then
+  [ -n "$CODE" ] || fail "missing one-time registration code"
+  TOKEN="$(curl_agent -X POST --data-urlencode "code=$CODE" "$URL/api/agent/register" 2>"$STEP_LOG")" || fail "一次性安装码换取凭证失败（可能已过期或已被使用）"
+fi
+case "$TOKEN" in
+  *[!0-9a-fA-F]*|'') fail "panel returned an invalid Agent token" ;;
 esac
-[ "${#EXPECTED}" = "64" ] || { echo "invalid Agent checksum length"; exit 1; }
+[ "${#TOKEN}" -ge 32 ] && [ "${#TOKEN}" -le 128 ] || fail "panel returned an invalid Agent token length"
+
+# Keep the long-lived token out of curl's argv (and therefore /proc/*/cmdline).
+AUTH_CONFIG="$(mktemp /tmp/.singbox-panel-agent-auth.XXXXXX)"
+chmod 600 "$AUTH_CONFIG"
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$AUTH_CONFIG"
+ui_ok "换取节点长期凭证"
+
+ui_step 5 "下载并校验 Agent ($GOARCH)"
+TMP="$(mktemp /usr/local/bin/.singbox-panel-agent.XXXXXX)"
+curl_agent --config "$AUTH_CONFIG" "$URL/api/agent/download?arch=$GOARCH" -o "$TMP" 2>"$STEP_LOG" || fail "下载 Agent 二进制失败"
+EXPECTED="$(curl_agent --config "$AUTH_CONFIG" "$URL/api/agent/checksum?arch=$GOARCH" 2>"$STEP_LOG" | tr -d '[:space:]')" || fail "获取 Agent 校验和失败"
+case "$EXPECTED" in
+  *[!0-9a-fA-F]*|'') fail "invalid Agent checksum" ;;
+esac
+[ "${#EXPECTED}" = "64" ] || fail "invalid Agent checksum length"
 if command -v sha256sum >/dev/null 2>&1; then
   ACTUAL="$(sha256sum "$TMP" | awk '{print $1}')"
 elif command -v shasum >/dev/null 2>&1; then
@@ -326,14 +509,14 @@ elif command -v shasum >/dev/null 2>&1; then
 elif command -v openssl >/dev/null 2>&1; then
   ACTUAL="$(openssl dgst -sha256 "$TMP" | awk '{print $NF}')"
 else
-  echo "sha256sum, shasum or openssl is required"; exit 1
+  fail "sha256sum, shasum or openssl is required"
 fi
-[ "$(printf '%s' "$ACTUAL" | tr 'A-F' 'a-f')" = "$(printf '%s' "$EXPECTED" | tr 'A-F' 'a-f')" ] || {
-  echo "Agent SHA256 mismatch"; exit 1;
-}
+[ "$(printf '%s' "$ACTUAL" | tr 'A-F' 'a-f')" = "$(printf '%s' "$EXPECTED" | tr 'A-F' 'a-f')" ] || fail "Agent SHA256 mismatch"
 chmod 755 "$TMP"
-"$TMP" --version | grep -q '^singbox-panel-agent ' || { echo "invalid Agent binary"; exit 1; }
+"$TMP" --version | grep -q '^singbox-panel-agent ' || fail "invalid Agent binary"
+ui_ok "下载并校验 Agent ($GOARCH)"
 
+ui_step 6 "写入配置并注册系统服务"
 mkdir -p /etc/singbox-panel-agent /var/lib/singbox-panel-agent "$(dirname "$SERVICE_FILE")"
 BACKUP_DIR="$(mktemp -d /var/lib/singbox-panel-agent/.install-rollback.XXXXXX)"
 chmod 700 "$BACKUP_DIR"
@@ -423,10 +606,13 @@ fi
 mv -f "$UNIT_TMP" "$SERVICE_FILE"
 UNIT_TMP=""
 
-service_prepare
-service_enable
+service_prepare >"$STEP_LOG" 2>&1 || fail "重载服务管理器配置失败"
+service_enable >"$STEP_LOG" 2>&1 || fail "启用 Agent 开机自启失败"
+ui_ok "写入配置并注册系统服务"
+
+ui_step 7 "启动 Agent 并等待上线连接主控"
 rm -f "$READY"
-service_restart
+service_restart >"$STEP_LOG" 2>&1 || fail "启动 Agent 服务失败"
 i=0
 while [ "$i" -lt 30 ]; do
   READY_SHA="$(sed -n '2p' "$READY" 2>/dev/null || true)"
@@ -435,12 +621,11 @@ while [ "$i" -lt 30 ]; do
     rm -f "$PREV" "$EXPECTED_READY"
     rm -rf "$BACKUP_DIR"
     BACKUP_DIR=""
-    echo "singbox-panel-agent installed and connected."
+    ui_ok "启动 Agent 并等待上线连接主控"
     exit 0
   fi
   i=$((i + 1))
   sleep 2
 done
-echo "new Agent failed to connect" >&2
-exit 1
+fail "新 Agent 启动后未能在 60 秒内连接主控，请检查网络或面板地址"
 `

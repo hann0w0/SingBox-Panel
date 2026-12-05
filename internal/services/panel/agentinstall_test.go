@@ -53,6 +53,9 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		`timedatectl set-timezone UTC`,
 		`chronyc -a makestep`,
 		`chronyc tracking`,
+		`ui_bar`,
+		`wait_any_key`,
+		`按任意键退出...`,
 	} {
 		if !strings.Contains(agentInstallScript, required) {
 			t.Fatalf("install script is missing transactional step %q", required)

@@ -275,11 +275,15 @@ sync_time_utc() {
     fi
     if [ -n "$chrony_unit" ]; then
       systemctl enable "$chrony_unit" >/dev/null 2>&1 || true
-      systemctl restart "$chrony_unit" >/dev/null 2>&1 || true
+      if ! systemctl is-active --quiet "$chrony_unit" >/dev/null 2>&1; then
+        systemctl start "$chrony_unit" >/dev/null 2>&1 || true
+      fi
     fi
   else
     rc-update add chronyd default >/dev/null 2>&1 || true
-    rc-service chronyd restart >/dev/null 2>&1 || rc-service chronyd start >/dev/null 2>&1 || true
+    if ! rc-service chronyd status >/dev/null 2>&1; then
+      rc-service chronyd start >/dev/null 2>&1 || true
+    fi
   fi
 
   tz_now="$(date +%Z 2>/dev/null || true)"
@@ -291,19 +295,26 @@ sync_time_utc() {
   sync_ok=0
   sync_err=""
   if command -v chronyc >/dev/null 2>&1; then
-    chronyc -a makestep >/dev/null 2>&1 || true
-    sync_try=0
-    while [ "$sync_try" -lt 5 ]; do
-      tracking="$(chronyc tracking 2>/dev/null || true)"
-      if [ -n "$tracking" ] && printf '%s\n' "$tracking" | grep -Eq 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
-        sync_ok=1
-        break
-      fi
-      sync_try=$((sync_try + 1))
-      sleep 1
-    done
-    if [ "$sync_ok" != "1" ]; then
-      sync_err="chrony 未完成 NTP 同步（容器权限受限或防火墙拦截 UDP 123）"
+    tracking="$(chronyc tracking 2>/dev/null || true)"
+    if [ -n "$tracking" ] && printf '%s\n' "$tracking" | grep -Eq 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
+      sync_ok=1
+    else
+      chronyc -a burst 4/4 >/dev/null 2>&1 || true
+      sync_try=0
+      while [ "$sync_try" -lt 15 ]; do
+        sleep 1
+        tracking="$(chronyc tracking 2>/dev/null || true)"
+        if [ -n "$tracking" ] && printf '%s\n' "$tracking" | grep -Eq 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
+          sync_ok=1
+          break
+        fi
+        sync_try=$((sync_try + 1))
+      done
+    fi
+    if [ "$sync_ok" = "1" ]; then
+      chronyc -a makestep >/dev/null 2>&1 || true
+    else
+      sync_err="chrony 暂未完成 NTP 同步（可能仍在初次校时、UDP 123 被拦截或容器权限受限）"
     fi
   else
     sync_err="未检测到 chronyc，无法验证时间同步"

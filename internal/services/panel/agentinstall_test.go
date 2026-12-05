@@ -52,6 +52,8 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		`apk add --no-cache chrony tzdata`,
 		`apt-get install -y -qq chrony`,
 		`timedatectl set-timezone UTC`,
+		`systemctl is-active --quiet "$chrony_unit"`,
+		`chronyc -a burst 4/4`,
 		`chronyc -a makestep`,
 		`chronyc tracking`,
 		`ui_bar`,

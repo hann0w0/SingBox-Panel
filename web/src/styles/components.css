@@ -45,8 +45,9 @@ input.ui-input { height: 36px; }
 .ui-input::placeholder, .ui-input-number-input::placeholder { color: var(--console-placeholder); }
 .ui-input:focus, .ui-input-affix-wrapper:focus-within, .ui-input-number:focus-within, .ui-select-selector:focus-visible { border-color: var(--console-border-hover); box-shadow: 0 0 0 2px var(--console-selected); }
 .ui-input:disabled, .ui-input-affix-wrapper-disabled, .ui-select-disabled .ui-select-selector { background: var(--console-surface); color: var(--console-faint); opacity: .7; }
-.ui-input-affix-wrapper { display: flex; align-items: center; gap: 8px; padding: 0 10px; }
-.ui-input-affix-wrapper .ui-input { min-height: 34px; padding-inline: 0; border: 0; box-shadow: none; background: transparent; }
+.ui-input-affix-wrapper { display: flex; align-items: center; gap: 8px; padding: 0 11px; }
+.ui-input-affix-wrapper .ui-input { min-height: 34px; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.ui-input-affix-wrapper .ui-input:is(:focus, :focus-visible) { border-color: transparent; box-shadow: none; outline: none; }
 .ui-input-affix-wrapper input.ui-input { height: 34px; }
 input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
 .ui-input-affix-wrapper-lg input.ui-input { height: 38px; }

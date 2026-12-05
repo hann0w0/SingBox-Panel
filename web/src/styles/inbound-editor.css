@@ -187,11 +187,16 @@
 }
 
 .inbound-compact .ui-input-affix-wrapper {
-  padding: 0 10px;
+  padding: 0 11px;
 }
 
-.inbound-compact .ui-input-affix-wrapper .ui-input {
+.inbound-compact .ui-input-affix-wrapper .ui-input,
+.inbound-compact .ui-input-affix-wrapper input.ui-input {
+  height: 34px;
   min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
@@ -199,6 +204,12 @@
 .inbound-compact :is(.ui-input, .ui-input-affix-wrapper, .ui-input-number, .ui-select-selector):is(:focus, :focus-within, :focus-visible) {
   border-color: var(--inbound-focus);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--inbound-focus) 16%, transparent);
+}
+
+.inbound-compact .ui-input-affix-wrapper .ui-input:is(:focus, :focus-within, :focus-visible) {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
 }
 
 .inbound-compact .ui-form-item-has-error :is(.ui-input, .ui-input-affix-wrapper, .ui-input-number, .ui-select-selector) {

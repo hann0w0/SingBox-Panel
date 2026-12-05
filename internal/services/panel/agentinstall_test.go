@@ -47,6 +47,7 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		`for elevate in sudo doas; do`,
 		`exec "$elevate" sh -c`,
 		`wget -qO- "$0/api/agent/install.sh"`,
+		`DEFAULT_URL=""`,
 		`sync_time_utc`,
 		`apk add --no-cache chrony tzdata`,
 		`apt-get install -y -qq chrony`,
@@ -60,6 +61,32 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		if !strings.Contains(agentInstallScript, required) {
 			t.Fatalf("install script is missing transactional step %q", required)
 		}
+	}
+}
+
+func TestHandleAgentInstallScriptEmbedsDefaultURL(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	a := &App{cfg: config.PanelConfig{BaseURL: "https://panel.example.com/"}}
+	router := gin.New()
+	router.GET("/api/agent/install.sh", a.handleAgentInstallScript)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agent/install.sh", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	script := w.Body.String()
+	if !strings.Contains(script, "DEFAULT_URL='https://panel.example.com'") {
+		t.Fatalf("rendered script did not embed DEFAULT_URL")
+	}
+	path := filepath.Join(t.TempDir(), "rendered-install.sh")
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("sh", "-n", path).CombinedOutput(); err != nil {
+		t.Fatalf("rendered install script syntax: %v\n%s", err, output)
 	}
 }
 

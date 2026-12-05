@@ -6,15 +6,17 @@ package panel
 const agentInstallScript = `#!/bin/sh
 set -eu
 
+DEFAULT_URL=""
+
 # The panel hands out one short command:
-#   curl -fsSL <panel>/api/agent/install.sh | sh -s -- --url <panel> --code <code>
+#   curl -fsSL <panel>/api/agent/install.sh | sh -s -- --code <code>
 # When that runs as an ordinary account, re-download this same script and feed
 # it to root through sudo or doas. Re-fetching instead of re-reading stdin is
 # deliberate: the invoking shell may already have buffered the rest of a piped
 # script, so a child process could otherwise see a truncated installer. Keeping
 # the escalation here is what allows the pasted command to stay on one line.
 if [ "$(id -u)" != "0" ]; then
-  panel_url=""; previous=""
+  panel_url="$DEFAULT_URL"; previous=""
   for arg in "$@"; do
     [ "$previous" = "--url" ] && panel_url="$arg"
     previous="$arg"
@@ -31,7 +33,7 @@ if [ "$(id -u)" != "0" ]; then
   exit 1
 fi
 
-URL=""; TOKEN=""; CODE=""; TMP=""; AUTH_CONFIG=""
+URL="$DEFAULT_URL"; TOKEN=""; CODE=""; TMP=""; AUTH_CONFIG=""
 BIN=/usr/local/bin/singbox-panel-agent
 PREV=/usr/local/bin/singbox-panel-agent.prev
 CONFIG=/etc/singbox-panel-agent/agent.conf

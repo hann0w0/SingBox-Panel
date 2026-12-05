@@ -554,7 +554,7 @@ func TestInstallCommandQuotesEveryArgument(t *testing.T) {
 	baseURL := "https://panel.example.com/it's"
 	code := "code'one-time"
 	command := installCommand(baseURL, code)
-	for _, value := range []string{baseURL + "/api/agent/install.sh", baseURL, code} {
+	for _, value := range []string{baseURL + "/api/agent/install.sh", code} {
 		if !strings.Contains(command, shellQuote(value)) {
 			t.Fatalf("command does not quote %q: %s", value, command)
 		}
@@ -562,15 +562,17 @@ func TestInstallCommandQuotesEveryArgument(t *testing.T) {
 	if got := shellQuote("a'b"); got != `'a'"'"'b'` {
 		t.Fatalf("shellQuote = %q", got)
 	}
-	// The pasted command stays one short line: privilege escalation and the
-	// curl/wget choice live in the served script, not here.
 	if strings.Count(command, "\n") != 0 || strings.Count(command, shellQuote(code)) != 1 {
 		t.Fatalf("install command is not a single short line: %s", command)
 	}
-	for _, required := range []string{"curl -fsSL", "wget -qO-", "| sh -s --"} {
+	for _, required := range []string{"curl -fsSL", "| sh -s -- --code"} {
 		if !strings.Contains(command, required) {
 			t.Fatalf("install command missing bootstrap step %q: %s", required, command)
 		}
+	}
+	clean := installCommand("https://node.example.com", "abc123")
+	if want := "curl -fsSL https://node.example.com/api/agent/install.sh | sh -s -- --code abc123"; clean != want {
+		t.Fatalf("clean install command = %q, want %q", clean, want)
 	}
 	cmd := exec.Command("sh", "-n")
 	cmd.Stdin = strings.NewReader(command)

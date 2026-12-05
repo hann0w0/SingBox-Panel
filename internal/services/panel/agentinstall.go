@@ -23,9 +23,17 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
 
+func (a *App) renderAgentInstallScript() string {
+	baseURL := strings.TrimRight(a.baseURL(), "/")
+	if baseURL == "" {
+		return agentInstallScript
+	}
+	return strings.Replace(agentInstallScript, `DEFAULT_URL=""`, "DEFAULT_URL="+shellQuote(baseURL), 1)
+}
+
 func (a *App) handleAgentInstallScript(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	c.Data(http.StatusOK, "text/x-shellscript; charset=utf-8", []byte(agentInstallScript))
+	c.Data(http.StatusOK, "text/x-shellscript; charset=utf-8", []byte(a.renderAgentInstallScript()))
 }
 
 const agentInstallCodeTTL = 10 * time.Minute
@@ -364,14 +372,25 @@ func fileChecksum(path string) (string, error) {
 // therefore never lands in shell history or the process argument list.
 func installCommand(baseURL, code string) string {
 	baseURL = strings.TrimRight(baseURL, "/")
-	scriptURL := shellQuote(baseURL + "/api/agent/install.sh")
-	args := fmt.Sprintf("--url %s --code %s", shellQuote(baseURL), shellQuote(code))
-	// One short line, as before OpenRC support. Fetching with wget and
-	// re-executing under sudo/doas both happen inside the script, so neither
-	// has to be repeated here three times just to cover Alpine and non-root
-	// shells.
-	return fmt.Sprintf(`{ curl -fsSL %s || wget -qO- %s; } | sh -s -- %s`,
-		scriptURL, scriptURL, args)
+	scriptURL := shellArg(baseURL + "/api/agent/install.sh")
+	return fmt.Sprintf("curl -fsSL %s | sh -s -- --code %s", scriptURL, shellArg(code))
+}
+
+// shellArg omits single quotes for safe URL/code tokens so the copied one-liner
+// stays compact, while quoting anything containing shell metacharacters.
+func shellArg(value string) string {
+	if value == "" {
+		return "''"
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		safe := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '/' || c == ':'
+		if !safe {
+			return shellQuote(value)
+		}
+	}
+	return value
 }
 
 // shellQuote returns one POSIX-shell argument. The generated command is copied

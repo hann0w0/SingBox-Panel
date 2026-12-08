@@ -1,46 +1,39 @@
-/* Server detail host & monitor view — shadcn/ui monochrome style */
+/* Server host overview & whole-host traffic tab (design A) */
 .sh-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
-/* Top 4 resource cards (matches shadcn dashboard metric cards) */
 .sh-meters {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius);
+  background: var(--console-container);
+  overflow: hidden;
 }
 .sh-meter {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 16px 20px;
   min-width: 0;
 }
+.sh-meter + .sh-meter { border-left: 1px solid var(--console-border); }
 .sh-meter-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12px;
   color: var(--console-muted);
 }
-.sh-meter-head-meta {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--console-faint);
-  font-variant-numeric: tabular-nums;
-}
 .sh-meter-val {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.025em;
+  line-height: 1.2;
   color: var(--console-ink);
   font-variant-numeric: tabular-nums;
-}
-.sh-meter-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sh-meter-sub {
   font-size: 12px;
@@ -50,12 +43,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* Shared shadcn Progress bar */
 .sh-bar {
   height: 4px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--console-ink) 9%, transparent);
+  background: var(--console-surface);
   overflow: hidden;
 }
 .sh-bar-fill {
@@ -74,11 +65,13 @@
   align-items: stretch;
 }
 
-/* Base shadcn card container (extends .ui-card) */
 .sh-card {
   display: flex;
   flex-direction: column;
-  padding: 18px 20px;
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius);
+  background: var(--console-container);
+  padding: 16px 20px;
   min-width: 0;
 }
 .sh-card-head {
@@ -86,7 +79,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   min-height: 28px;
 }
 .sh-card-head h3 {
@@ -96,7 +89,6 @@
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.01em;
   color: var(--console-ink);
   min-width: 0;
 }
@@ -106,107 +98,112 @@
   gap: 8px;
   flex: none;
 }
-.sh-inline-range { min-width: 74px; }
+.sh-inline-range { min-width: 78px; }
 
-/* Clean description list — zero nested gray boxes */
-.sh-kv-list {
+.sh-tile-stack {
   display: flex;
   flex-direction: column;
+  gap: 10px;
   flex: 1;
 }
-.sh-kv-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--console-border);
-  font-size: 13px;
-  min-width: 0;
+.sh-tile-row {
+  display: grid;
+  gap: 10px;
 }
-.sh-kv-row:first-child { padding-top: 2px; }
-.sh-kv-row:last-child { border-bottom: 0; padding-bottom: 2px; }
-.sh-kv-k {
-  color: var(--console-muted);
-  white-space: nowrap;
-  flex: none;
-}
-.sh-kv-v {
-  color: var(--console-ink);
-  font-weight: 500;
-  text-align: right;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.sh-kv-v.is-mono { font-family: var(--app-mono); font-size: 12.5px; }
+.sh-tile-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sh-tile-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
-/* Network info quota block — flat shadcn metric + hairline dividers */
-.sh-net-quota {
+.sh-tile {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--console-border);
-}
-.sh-net-quota-top {
-  display: flex;
-  align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.sh-net-quota-val {
-  display: inline-flex;
-  align-items: baseline;
   gap: 6px;
-  font-variant-numeric: tabular-nums;
+  padding: 10px 12px;
+  border-radius: calc(var(--app-radius) - 2px);
+  background: var(--console-surface);
+  min-width: 0;
+  overflow: hidden;
 }
-.sh-net-quota-val strong {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--console-ink);
+.sh-tile-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--console-ink) 7%, transparent);
+  pointer-events: none;
+  transition: width 200ms ease;
 }
-.sh-net-quota-val strong.is-exceeded { color: var(--console-danger); }
-.sh-net-quota-val span {
-  font-size: 13px;
-  color: var(--console-faint);
+.sh-tile-fill.is-warn { background: color-mix(in srgb, var(--console-warning) 14%, transparent); }
+.sh-tile-fill.is-danger { background: color-mix(in srgb, var(--console-danger) 14%, transparent); }
+
+.sh-tile-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
-.sh-net-quota-io {
+.sh-tile-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
-  font-family: var(--app-mono);
   color: var(--console-muted);
+  white-space: nowrap;
+}
+.sh-tile-k svg { color: var(--console-faint); flex: none; }
+.sh-tile-extra {
+  font-size: 11px;
+  color: var(--console-faint);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-tile-v {
+  position: relative;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--console-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-tile-v.is-mono { font-family: var(--app-mono); }
+.sh-tile-v.is-lg { font-size: 15px; font-weight: 600; }
+.sh-tile-v.is-exceeded { color: var(--console-danger); }
+.sh-tile-v-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--console-faint);
+  margin-left: 6px;
 }
 
 .sh-rate-pair {
+  position: relative;
   display: inline-flex;
   align-items: baseline;
   gap: 10px;
-  font-family: var(--app-mono);
-  font-size: 12.5px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.sh-rate-up { color: var(--console-muted); }
-.sh-rate-down { color: var(--console-ink); font-weight: 500; }
+.sh-rate-up { color: var(--console-upload); }
+.sh-rate-down { color: var(--console-download); }
 
 .sh-quota-badge {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
+  padding: 1px 7px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--console-danger) 28%, transparent);
   font-size: 11px;
   font-weight: 500;
-  background: color-mix(in srgb, var(--console-danger) 8%, transparent);
+  background: color-mix(in srgb, var(--console-danger) 12%, transparent);
   color: var(--console-danger);
 }
 
-/* Modal form layouts */
 .sh-form-row {
   display: grid;
   grid-template-columns: 1fr 104px;
@@ -226,8 +223,8 @@
   font-size: 12px;
   color: var(--console-muted);
 }
+.sh-range-select { min-width: 86px; }
 
-/* Port traffic compact table */
 .sh-port-scroll {
   max-height: 266px;
   overflow-y: auto;
@@ -245,7 +242,7 @@
   top: 0;
   z-index: 1;
   background: var(--console-container);
-  color: var(--console-muted);
+  color: var(--console-faint);
   font-size: 12px;
   font-weight: 500;
   text-align: left;
@@ -268,7 +265,6 @@
 .sh-port-table .is-num {
   text-align: right;
   font-family: var(--app-mono);
-  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 .sh-port-table .is-muted { color: var(--console-muted); }
@@ -280,16 +276,15 @@
 .sh-port-empty {
   display: grid;
   place-items: center;
-  min-height: 160px;
+  min-height: 120px;
   color: var(--console-faint);
   font-size: 13px;
 }
 
-/* Latency monitor ghost legend chips (shadcn toggle style) */
 .sh-lat-chips {
   display: flex;
   flex-wrap: nowrap;
-  gap: 4px;
+  gap: 6px;
   margin-bottom: 4px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -302,19 +297,19 @@
   flex: none;
   height: 26px;
   padding: 0 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--console-border);
   border-radius: 6px;
-  background: transparent;
+  background: var(--console-surface);
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
-.sh-lat-chip:hover { background: var(--console-hover); }
+.sh-lat-chip:hover { border-color: var(--console-border-hover); }
 .sh-lat-chip.is-active {
-  border-color: var(--console-border-strong);
-  background: var(--console-surface);
+  border-color: var(--console-ink);
+  background: var(--console-container);
 }
 .sh-lat-dot {
   display: inline-block;
@@ -338,17 +333,18 @@
 
 .sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }
 .sh-lat-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--console-ink); cursor: pointer; }
-.sh-lat-task-list { display: flex; flex-direction: column; }
+.sh-lat-task-list { display: flex; flex-direction: column; gap: 8px; }
 .sh-lat-task-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--console-border);
+  padding: 10px 12px;
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius);
+  background: var(--console-surface);
 }
-.sh-lat-task-row:last-child { border-bottom: 0; }
-.sh-lat-task-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sh-lat-task-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sh-lat-task-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
 .sh-lat-task-meta { font-size: 12px; color: var(--console-faint); }
 .sh-lat-task-target { font-size: 12px; font-family: var(--app-mono); color: var(--console-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -359,7 +355,11 @@
 }
 @media (max-width: 900px) {
   .sh-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sh-meter:nth-child(3) { border-left: 0; border-top: 1px solid var(--console-border); }
+  .sh-meter:nth-child(4) { border-top: 1px solid var(--console-border); }
 }
 @media (max-width: 560px) {
   .sh-meters { grid-template-columns: 1fr; }
+  .sh-meter + .sh-meter { border-left: 0; border-top: 1px solid var(--console-border); }
+  .sh-tile-row-2, .sh-tile-row-3 { grid-template-columns: 1fr; }
 }

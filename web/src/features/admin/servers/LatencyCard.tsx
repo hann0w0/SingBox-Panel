@@ -34,6 +34,14 @@ const TYPE_OPTIONS: { value: LatencyProbeType; label: string }[] = [
   { value: 'http', label: 'HTTP' },
 ]
 
+const LATENCY_RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
+  { value: '1h', label: '1小时' },
+  { value: '6h', label: '6小时' },
+  { value: '24h', label: '1天' },
+  { value: '7d', label: '7天' },
+  { value: '30d', label: '30天' },
+]
+
 function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '超时'
   return `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`
@@ -261,11 +269,10 @@ function LatencyChart({
 
 export default function LatencyCard({
   serverId,
-  range,
 }: {
   serverId: number
-  range: TrafficRange
 }) {
+  const [range, setRange] = useState<TrafficRange>('24h')
   const [series, setSeries] = useState<LatencySeries[]>([])
   const [loading, setLoading] = useState(true)
   const [focusedTaskId, setFocusedTaskId] = useState<number | null>(null)
@@ -427,9 +434,20 @@ export default function LatencyCard({
     <section className="sh-card" aria-label="延迟监测">
       <div className="sh-card-head">
         <h3>延迟监测</h3>
-        <Button size="small" icon={<Settings2 size={13} />} onClick={openManage}>
-          任务管理
-        </Button>
+        <div className="sh-card-head-ops">
+          <Select
+            size="small"
+            className="sh-inline-range"
+            aria-label="延迟监测时间范围"
+            popupMatchSelectWidth={false}
+            value={range}
+            onChange={(v) => setRange(v as TrafficRange)}
+            options={LATENCY_RANGE_OPTIONS}
+          />
+          <Button size="small" icon={<Settings2 size={13} />} onClick={openManage}>
+            任务管理
+          </Button>
+        </div>
       </div>
 
       {loading && series.length === 0 ? (

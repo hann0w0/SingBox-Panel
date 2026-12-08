@@ -78,15 +78,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 12px;
+  min-height: 28px;
 }
 .sh-card-head h3 {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
   margin: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--console-ink);
+  min-width: 0;
 }
+.sh-card-head-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.sh-inline-range { min-width: 78px; }
 
 .sh-tile-stack {
   display: flex;
@@ -213,6 +225,28 @@
 }
 .sh-range-select { min-width: 86px; }
 
+.sh-port-scroll {
+  max-height: 266px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+.sh-port-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: calc(var(--app-radius) - 2px);
+  background: var(--console-surface);
+  flex: none;
+}
+.sh-port-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
 .sh-port-head {
   display: inline-flex;
   align-items: center;
@@ -232,13 +266,45 @@
   font-family: var(--app-mono);
   color: var(--console-faint);
 }
-.sh-port-scroll {
-  max-height: 296px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
+.sh-port-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--app-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
 }
-.sh-port-scroll .sh-tile { flex: none; }
+.sh-port-total strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--console-ink);
+}
+.sh-port-total span {
+  font-size: 11px;
+  color: var(--console-faint);
+}
+.sh-port-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--console-ink) 8%, transparent);
+  overflow: hidden;
+}
+.sh-port-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--console-ink) 58%, transparent);
+  transition: width 200ms ease;
+}
+.sh-port-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  font-family: var(--app-mono);
+  color: var(--console-muted);
+  font-variant-numeric: tabular-nums;
+}
 .sh-port-empty {
   display: grid;
   place-items: center;

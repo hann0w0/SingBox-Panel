@@ -117,9 +117,11 @@ export default function ServerHost({
   toolbar?: HTMLElement | null
   onServerPatch?: (patch: Partial<Server>) => void
 }) {
-  const [range, setRange] = useState<TrafficRange>('24h')
+  const [usageRange, setUsageRange] = useState<TrafficRange>('24h')
+  const [portRange, setPortRange] = useState<TrafficRange>('24h')
   const [hostData, setHostData] = useState<HostTrafficSeries | null>(null)
-  const [sbData, setSbData] = useState<TrafficSeries | null>(null)
+  const [usageData, setUsageData] = useState<TrafficSeries | null>(null)
+  const [portData, setPortData] = useState<TrafficSeries | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -134,37 +136,70 @@ export default function ServerHost({
   const [adjustUpGB, setAdjustUpGB] = useState('')
   const [adjustDownGB, setAdjustDownGB] = useState('')
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const loadHost = useCallback(async (signal?: AbortSignal) => {
     setError(null)
     try {
-      const [nextHost, nextSb] = await Promise.all([
-        getServerHostTraffic(server.id, range, signal),
-        getServerTraffic(server.id, range, signal).catch((err) => {
-          if (isCanceledRequest(err)) throw err
-          return null
-        }),
-      ])
+      const nextHost = await getServerHostTraffic(server.id, '24h', signal)
       if (signal?.aborted) return
       setHostData(nextHost)
-      if (nextSb) setSbData(nextSb)
     } catch (err) {
       if (isCanceledRequest(err)) return
       setError(errMsg(err))
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
-  }, [server.id, range])
+  }, [server.id])
+
+  const loadUsage = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const next = await getServerTraffic(server.id, usageRange, signal)
+      if (signal?.aborted) return
+      setUsageData(next)
+    } catch (err) {
+      if (isCanceledRequest(err)) return
+    }
+  }, [server.id, usageRange])
+
+  const loadPorts = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const next = await getServerTraffic(server.id, portRange, signal)
+      if (signal?.aborted) return
+      setPortData(next)
+    } catch (err) {
+      if (isCanceledRequest(err)) return
+    }
+  }, [server.id, portRange])
 
   useEffect(() => {
     setLoading(true)
     const controller = new AbortController()
-    void load(controller.signal)
-    const timer = window.setInterval(() => void load(), 15000)
+    void loadHost(controller.signal)
+    const timer = window.setInterval(() => void loadHost(), 15000)
     return () => {
       controller.abort()
       window.clearInterval(timer)
     }
-  }, [load])
+  }, [loadHost])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadUsage(controller.signal)
+    const timer = window.setInterval(() => void loadUsage(), 30000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [loadUsage])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadPorts(controller.signal)
+    const timer = window.setInterval(() => void loadPorts(), 30000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [loadPorts])
 
   const liveHostDown = server.host_traffic_download_rate ?? hostData?.download_rate ?? 0
   const liveHostUp = server.host_traffic_upload_rate ?? hostData?.upload_rate ?? 0
@@ -248,7 +283,7 @@ export default function ServerHost({
           adjust_upload: adjustUpBytes,
           adjust_download: adjustDownBytes,
         },
-        range,
+        '24h',
       )
       setHostData(updated)
       onServerPatch?.({
@@ -273,7 +308,7 @@ export default function ServerHost({
       const updated = await updateServerHostTrafficConfig(
         server.id,
         { adjust_upload: 0, adjust_download: 0 },
-        range,
+        '24h',
       )
       setHostData(updated)
       onServerPatch?.({ host_traffic_adjust_upload: 0, host_traffic_adjust_download: 0 })
@@ -310,28 +345,19 @@ export default function ServerHost({
   }, [server.cpu_model, server.cpu_cores])
 
   const portRows: PortRow[] = useMemo(() => {
-    if (!sbData?.ports) return []
-    return sbData.ports
+    if (!portData?.ports) return []
+    return portData.ports
       .map((p) => ({
         inbound_id: p.inbound_id, tag: p.tag, port: p.port, type: p.type, upload: p.upload, download: p.download,
       }))
       .sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
-  }, [sbData])
-  const unattributedUpload = sbData?.unattributed_upload ?? 0
-  const unattributedDownload = sbData?.unattributed_download ?? 0
-  const sbTotalBytes = (sbData?.upload ?? 0) + (sbData?.download ?? 0)
+  }, [portData])
+  const unattributedUpload = portData?.unattributed_upload ?? 0
+  const unattributedDownload = portData?.unattributed_download ?? 0
+  const portTotalBytes = (portData?.upload ?? 0) + (portData?.download ?? 0)
 
   const controls = (
     <div className="tr-actions">
-      <Select
-        size="small"
-        className="tr-range sh-range-select"
-        aria-label="时间范围"
-        popupMatchSelectWidth={false}
-        value={range}
-        onChange={(v) => setRange(v as TrafficRange)}
-        options={RANGE_OPTIONS}
-      />
       <Button size="small" icon={<Settings2 size={14} />} onClick={openConfigModal}>
         流量设置
       </Button>
@@ -339,7 +365,7 @@ export default function ServerHost({
   )
 
   const quotaPct = hostData && hostData.limit > 0 ? Math.min(100, hostData.usage_percent) : 0
-  const maLegendLabel = range === '7d' || range === '30d' ? '7 日均值' : '均值'
+  const maLegendLabel = usageRange === '7d' || usageRange === '30d' ? '7 日均值' : '均值'
   const hasAdjust = (hostData?.adjust_upload ?? 0) !== 0 || (hostData?.adjust_download ?? 0) !== 0
 
   return (
@@ -520,10 +546,10 @@ export default function ServerHost({
         </section>
       </div>
 
-      <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void load()}>
-        <div className="tr-grid" style={{ marginBottom: 0 }}>
+      <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void loadHost()}>
+        <div className="sh-two-col">
           <section className="sh-card tr-panel" aria-label="实时速度">
-            <div className="tr-panel-head">
+            <div className="sh-card-head">
               <h3>实时速度</h3>
               <div className="tr-legend">
                 <span><i className="tr-legend-download" />下载</span>
@@ -533,77 +559,107 @@ export default function ServerHost({
             <TrafficTrend points={hostLivePoints} range="15m" stepSeconds={3} mode="rate" />
           </section>
 
-          <section className="sh-card tr-panel" aria-label="历史用量">
-            <div className="tr-panel-head">
-              <h3>
-                历史用量
-                <span className="tr-panel-note">
-                  ↓ {formatBytes(sbData?.download ?? 0)} · ↑ {formatBytes(sbData?.upload ?? 0)}
-                </span>
-              </h3>
+          <LatencyCard serverId={server.id} />
+        </div>
+      </RequestState>
+
+      <div className="sh-two-col">
+        <section className="sh-card tr-panel" aria-label="历史用量">
+          <div className="sh-card-head">
+            <h3>
+              历史用量
+              <span className="tr-panel-note">
+                ↓ {formatBytes(usageData?.download ?? 0)} · ↑ {formatBytes(usageData?.upload ?? 0)}
+              </span>
+            </h3>
+            <div className="sh-card-head-ops">
               <div className="tr-legend">
                 <span><i className="tr-legend-download" />下载</span>
                 <span><i className="tr-legend-upload" />上传</span>
                 <span><i className="tr-legend-ma" />{maLegendLabel}</span>
               </div>
-            </div>
-            {sbData && sbData.points.length > 0 ? (
-              <TrafficTrend
-                points={sbData.points}
-                range={range}
-                stepSeconds={sbData.step_seconds}
-                mode="usage"
+              <Select
+                size="small"
+                className="sh-inline-range"
+                aria-label="历史用量时间范围"
+                popupMatchSelectWidth={false}
+                value={usageRange}
+                onChange={(v) => setUsageRange(v as TrafficRange)}
+                options={RANGE_OPTIONS}
               />
-            ) : (
-              <div className="tr-chart-empty">暂无流量数据</div>
-            )}
-          </section>
-        </div>
-      </RequestState>
+            </div>
+          </div>
+          {usageData && usageData.points.length > 0 ? (
+            <TrafficTrend
+              points={usageData.points}
+              range={usageRange}
+              stepSeconds={usageData.step_seconds}
+              mode="usage"
+            />
+          ) : (
+            <div className="tr-chart-empty">暂无流量数据</div>
+          )}
+        </section>
 
-      <div className="sh-two-col">
         <section className="sh-card" aria-label="端口流量">
           <div className="sh-card-head">
-            <h3>端口流量</h3>
-            {sbTotalBytes > 0 && <span className="sh-tile-extra">合计 {formatBytes(sbTotalBytes)}</span>}
+            <h3>
+              端口流量
+              {portTotalBytes > 0 && <span className="tr-panel-note">合计 {formatBytes(portTotalBytes)}</span>}
+            </h3>
+            <div className="sh-card-head-ops">
+              <Select
+                size="small"
+                className="sh-inline-range"
+                aria-label="端口流量时间范围"
+                popupMatchSelectWidth={false}
+                value={portRange}
+                onChange={(v) => setPortRange(v as TrafficRange)}
+                options={RANGE_OPTIONS}
+              />
+            </div>
           </div>
           {portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
             <div className="sh-tile-stack sh-port-scroll">
               {portRows.map((row) => {
                 const sum = row.upload + row.download
-                const share = sbTotalBytes > 0 ? Math.min(100, (sum / sbTotalBytes) * 100) : 0
+                const share = portTotalBytes > 0 ? Math.min(100, (sum / portTotalBytes) * 100) : 0
                 return (
-                  <div className="sh-tile" key={row.inbound_id}>
-                    {share > 0 && <div className="sh-tile-fill" style={{ width: `${share}%` }} />}
-                    <div className="sh-tile-top">
+                  <div className="sh-port-item" key={row.inbound_id}>
+                    <div className="sh-port-row">
                       <span className="sh-port-head">
                         <span className="sh-port-name">{row.tag}</span>
                         <ProtocolTag type={row.type} />
                         <span className="sh-port-num">:{row.port}</span>
                       </span>
-                      <span className="sh-tile-extra">
-                        ↑ {formatBytes(row.upload)} · ↓ {formatBytes(row.download)}
+                      <span className="sh-port-total">
+                        <strong>{formatBytes(sum)}</strong>
+                        {portTotalBytes > 0 && <span>{share.toFixed(1)}%</span>}
                       </span>
                     </div>
-                    <div className="sh-tile-v is-mono">
-                      {formatBytes(sum)}
-                      {sbTotalBytes > 0 && <span className="sh-tile-v-sub">({share.toFixed(1)}%)</span>}
+                    <div className="sh-port-bar">
+                      <div className="sh-port-bar-fill" style={{ width: `${share}%` }} />
+                    </div>
+                    <div className="sh-port-meta">
+                      <span>↓ {formatBytes(row.download)}</span>
+                      <span>↑ {formatBytes(row.upload)}</span>
                     </div>
                   </div>
                 )
               })}
               {unattributedUpload + unattributedDownload > 0 && (
-                <div className="sh-tile">
-                  <div className="sh-tile-top">
+                <div className="sh-port-item">
+                  <div className="sh-port-row">
                     <span className="sh-port-head">
                       <span className="sh-port-name">未归属</span>
                     </span>
-                    <span className="sh-tile-extra">
-                      ↑ {formatBytes(unattributedUpload)} · ↓ {formatBytes(unattributedDownload)}
+                    <span className="sh-port-total">
+                      <strong>{formatBytes(unattributedUpload + unattributedDownload)}</strong>
                     </span>
                   </div>
-                  <div className="sh-tile-v is-mono">
-                    {formatBytes(unattributedUpload + unattributedDownload)}
+                  <div className="sh-port-meta">
+                    <span>↓ {formatBytes(unattributedDownload)}</span>
+                    <span>↑ {formatBytes(unattributedUpload)}</span>
                   </div>
                 </div>
               )}
@@ -612,8 +668,6 @@ export default function ServerHost({
             <div className="sh-port-empty">暂无端口流量</div>
           )}
         </section>
-
-        <LatencyCard serverId={server.id} range={range} />
       </div>
 
       <Modal

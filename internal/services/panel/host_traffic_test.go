@@ -91,6 +91,14 @@ func TestRecordTimestampedHostTrafficAndCycleQuota(t *testing.T) {
 	if resp.CycleUsed != 1000 || !resp.Exceeded || resp.CalcMode != model.TrafficCalcBoth {
 		t.Fatalf("unexpected resp: %+v", resp)
 	}
+	var pointUp, pointDown uint64
+	for _, p := range resp.Points {
+		pointUp += p.Upload
+		pointDown += p.Download
+	}
+	if pointUp != 400 || pointDown != 600 {
+		t.Fatalf("expected trend points to include bucket traffic (400/600), got up=%d down=%d", pointUp, pointDown)
+	}
 
 	// 2. Switch to upload-only + set_used calibration (1500 => adjust=+1100) + limit 2000
 	body := `{"limit":2000,"reset_day":15,"calc_mode":"upload","set_used":1500}`

@@ -249,7 +249,7 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 		src = &model.HostTrafficHourly{}
 	}
 	type aggRow struct {
-		BucketUnix   int64
+		BucketIndex  int64 `gorm:"column:bucket_index"`
 		Upload       uint64
 		Download     uint64
 		UploadRate   uint64
@@ -257,10 +257,10 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 	}
 	var rows []aggRow
 	if err := db.Model(src).
-		Select(bucketExpr+" AS bucket_unix, SUM(upload) AS upload, SUM(download) AS download, MAX(upload_rate) AS upload_rate, MAX(download_rate) AS download_rate").
+		Select(bucketExpr+" AS bucket_index, SUM(upload) AS upload, SUM(download) AS download, MAX(upload_rate) AS upload_rate, MAX(download_rate) AS download_rate").
 		Where("server_id = ? AND bucket >= ? AND bucket <= ?", serverID, start.UTC(), end.UTC()).
 		Group(bucketExpr).
-		Order("bucket_unix ASC").
+		Order("bucket_index ASC").
 		Limit(maxTrafficQueryRows).
 		Scan(&rows).Error; err != nil {
 		return nil, 0, 0, 0, 0, err
@@ -268,7 +268,7 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 	byBucket := make(map[int64]aggRow, len(rows))
 	var totalUp, totalDown, peakUp, peakDown uint64
 	for _, r := range rows {
-		byBucket[r.BucketUnix] = r
+		byBucket[r.BucketIndex] = r
 		totalUp += r.Upload
 		totalDown += r.Download
 		peakUp = maxUint64(peakUp, r.UploadRate)
@@ -276,7 +276,7 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 	}
 	points := make([]trafficPoint, 0)
 	for cur := start.UTC(); !cur.After(end.UTC()); cur = cur.Add(cfg.step) {
-		r := byBucket[cur.Unix()]
+		r := byBucket[cur.Unix()/stepSeconds]
 		points = append(points, trafficPoint{
 			Time:         cur,
 			Upload:       r.Upload,

@@ -515,6 +515,53 @@ type HostTrafficHourly struct {
 // TableName keeps the host hourly table name stable.
 func (HostTrafficHourly) TableName() string { return "host_traffic_hourly" }
 
+const (
+	LatencyTypeTCP  = "tcp"
+	LatencyTypeICMP = "icmp"
+	LatencyTypeHTTP = "http"
+)
+
+// LatencyTask configures one global latency probe target applied to all or
+// selected servers (TCP, ICMP, or HTTP).
+type LatencyTask struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	Name        string    `gorm:"size:64;not null" json:"name"`
+	Type        string    `gorm:"size:16;not null;default:tcp" json:"type"`
+	Target      string    `gorm:"size:255;not null" json:"target"`
+	IntervalSec int       `gorm:"not null;default:60" json:"interval_sec"`
+	AllServers  bool      `gorm:"not null;default:true" json:"all_servers"`
+	ServerIDs   []uint    `gorm:"serializer:json" json:"server_ids"`
+	Enabled     bool      `gorm:"index;not null;default:true" json:"enabled"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// AppliesToServer reports whether this latency task runs on serverID.
+func (t *LatencyTask) AppliesToServer(serverID uint) bool {
+	if !t.Enabled {
+		return false
+	}
+	if t.AllServers {
+		return true
+	}
+	for _, id := range t.ServerIDs {
+		if id == serverID {
+			return true
+		}
+	}
+	return false
+}
+
+// LatencyRecord stores one probe measurement for (server, task).
+type LatencyRecord struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	ServerID  uint      `gorm:"not null;index:idx_latency_server_task_time,priority:1;index" json:"server_id"`
+	TaskID    uint      `gorm:"not null;index:idx_latency_server_task_time,priority:2;index" json:"task_id"`
+	LatencyMs float64   `gorm:"not null;default:-1" json:"latency_ms"`
+	Loss      bool      `gorm:"not null;default:false" json:"loss"`
+	SampledAt time.Time `gorm:"not null;index:idx_latency_server_task_time,priority:3;index" json:"sampled_at"`
+}
+
 // TrafficUserHourly is one hour of one panel user's traffic on one multi-user
 // inbound, attributed from the sing-box API service connection stream. It is
 // visible to administrators only; nothing here is exposed on the User model.
@@ -655,7 +702,7 @@ type StagedRoutingRetention struct {
 func AllModels() []any {
 	return []any{
 		&User{}, &UserNodeOrder{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
-		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{},
+		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &LatencyTask{}, &LatencyRecord{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{},
 	}
 }
 

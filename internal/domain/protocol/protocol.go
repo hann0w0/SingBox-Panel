@@ -37,6 +37,7 @@ const (
 	CmdStreamLogs       MessageType = "stream_logs"
 	CmdUninstallSingbox MessageType = "uninstall_singbox"
 	CmdUninstallAgent   MessageType = "uninstall_agent"
+	CmdSyncLatencyTasks MessageType = "sync_latency_tasks"
 	EvtTrafficAck       MessageType = "traffic_ack"
 
 	// Agent -> Panel events.
@@ -47,6 +48,7 @@ const (
 	EvtTraffic       MessageType = "traffic"
 	EvtMetrics       MessageType = "metrics"
 	EvtProgress      MessageType = "progress"
+	EvtLatencyReport MessageType = "latency_report"
 )
 
 // Envelope is the wire format for every message.
@@ -386,4 +388,30 @@ type StreamLogsCmd struct {
 	Enable    bool   `json:"enable"`               // true = start streaming, false = stop
 	Lines     int    `json:"lines,omitempty"`      // initial tail lines when enabling
 	SessionID string `json:"session_id,omitempty"` // panel-side browser session reference
+}
+
+// LatencyTaskSpec defines one active latency probe task pushed to an Agent.
+type LatencyTaskSpec struct {
+	ID          uint   `json:"id"`
+	Type        string `json:"type"` // "tcp" | "icmp" | "http"
+	Target      string `json:"target"`
+	IntervalSec int    `json:"interval_sec"`
+}
+
+// SyncLatencyTasksCmd replaces the Agent's active latency monitoring schedule.
+type SyncLatencyTasksCmd struct {
+	Tasks []LatencyTaskSpec `json:"tasks"`
+}
+
+// LatencySample is one probe measurement reported by an Agent.
+type LatencySample struct {
+	TaskID    uint    `json:"task_id"`
+	LatencyMs float64 `json:"latency_ms"`
+	Loss      bool    `json:"loss"`
+	SampledAt int64   `json:"sampled_at"`
+}
+
+// LatencyReportEvt carries one or more latency probe results from Agent to Panel.
+type LatencyReportEvt struct {
+	Samples []LatencySample `json:"samples"`
 }

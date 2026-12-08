@@ -65,7 +65,7 @@ import ServerHost from './ServerHost'
 import Logs from '../logs/Logs'
 import { copyToClipboard } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
-import { Status, StatusDetail } from '../../../components/kit/Page'
+import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
 import '../../../styles/server-detail.css'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_MD } from '../../../components/kit/modal'
@@ -1121,70 +1121,56 @@ export default function ServerDetail() {
     ),
   }
 
-  const navItems: { key: DetailSection; label: string; count?: number }[] = [
-    { key: 'host', label: '概览' },
-    { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
-    { key: 'outbounds', label: '出站', count: outbounds.length },
-    { key: 'rules', label: '路由', count: rules.length },
-    { key: 'logs', label: '日志' },
-  ]
-
   return (
     <RequestState loading={pageLoading} error={loadError || sectionError} hasData onRetry={loadCurrentServer}>
     <div className="sd-page">
-      <div className="sd-layout">
-        <nav className="sd-sidenav" aria-label="服务器">
-          {navItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`sd-sidenav-item${section === item.key ? ' is-active' : ''}`}
-              aria-current={section === item.key ? 'page' : undefined}
-              onClick={() => goSection(item.key)}
-            >
-              <span>{item.label}</span>
-              {item.count !== undefined && <span className="sd-sidenav-count">{item.count}</span>}
-            </button>
-          ))}
-        </nav>
-
-        <div className="sd-main">
-          <div className="sd-toolbar">
-            <div className="sd-tab-actions" ref={setTabToolbar} />
-            <div className="sd-toolbar-actions">
-              {section !== 'host' && section !== 'logs' && <>
-                {server.config_dirty && (
-                  <Button
-                    className="sd-apply-btn"
-                    type="primary"
-                    size="small"
-                    loading={busy === 'apply-config'}
-                    disabled={pageLoading || (!!busy && busy !== 'apply-config')}
-                    onClick={() => void onApplyConfig()}
-                  >
-                    应用配置
-                  </Button>
-                )}
-                {addButton[section]}
-                <ServerOverviewCard
-                  server={server}
-                  busy={busy}
-                  onInstallSingbox={() => setInstallOpen(true)}
-                  onUninstallSingbox={confirmUninstallSingbox}
-                  onInstallAgent={installOrUpgradeAgent}
-                  onUninstallAgent={confirmUninstallAgent}
-                  onImport={openImport}
-                  onEditConfig={openConfigEditor}
-                  onRestart={confirmRestartSingbox}
-                  onExport={() => setFmtOpen(true)}
-                />
-              </>}
-            </div>
-          </div>
-
-          {views[section]}
+      <div className="sd-toolbar">
+        <Pills
+          label="服务器"
+          active={section}
+          onChange={goSection}
+          actions={undefined}
+          items={[
+            { key: 'host', label: '概览' },
+            { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
+            { key: 'outbounds', label: '出站', count: outbounds.length },
+            { key: 'rules', label: '路由', count: rules.length },
+            { key: 'logs', label: '日志' },
+          ]}
+        />
+        <div className="sd-tab-actions" ref={setTabToolbar} />
+        <div className="sd-toolbar-actions">
+          {section !== 'host' && section !== 'logs' && <>
+            {server.config_dirty && (
+              <Button
+                className="sd-apply-btn"
+                type="primary"
+                size="small"
+                loading={busy === 'apply-config'}
+                disabled={pageLoading || (!!busy && busy !== 'apply-config')}
+                onClick={() => void onApplyConfig()}
+              >
+                应用配置
+              </Button>
+            )}
+            {addButton[section]}
+            <ServerOverviewCard
+              server={server}
+              busy={busy}
+              onInstallSingbox={() => setInstallOpen(true)}
+              onUninstallSingbox={confirmUninstallSingbox}
+              onInstallAgent={installOrUpgradeAgent}
+              onUninstallAgent={confirmUninstallAgent}
+              onImport={openImport}
+              onEditConfig={openConfigEditor}
+              onRestart={confirmRestartSingbox}
+              onExport={() => setFmtOpen(true)}
+            />
+          </>}
         </div>
       </div>
+
+      {views[section]}
 
       <InboundForm
         key={`inbound-${sid}`}

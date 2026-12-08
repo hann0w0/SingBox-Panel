@@ -59,10 +59,11 @@ export function ProtocolTag({ type }: { type: string }) {
   return <span className="ui-tag">{formatProtocolLabel(type) || type}</span>
 }
 
-function TrafficLegend() {
+function TrafficLegend({ showAverage = false, averageLabel = '均值' }: { showAverage?: boolean; averageLabel?: string }) {
   return (
     <div className="tr-legend">
       {TRAFFIC_SERIES.map((item) => <span key={item.key}><i className={item.legendClass} />{item.label}</span>)}
+      {showAverage && <span><i className="tr-legend-ma" />{averageLabel}</span>}
     </div>
   )
 }
@@ -130,17 +131,37 @@ export const TrafficTrend = memo(function TrafficTrend({
   const chartWidth = Math.max(1, width - left - right)
   const chartHeight = height - top - bottom
 
+  const isUsage = mode === 'usage'
+  const maLabel = isDailyRange(range) ? '7 日均值' : '滑动均值'
+
   const chart = useMemo(() => {
     const valueFor = (point: TrafficPoint, key: 'upload' | 'download') => {
-      if (mode === 'usage') return point[key]
+      if (isUsage) return point[key]
       const sampledRate = key === 'upload' ? point.upload_rate : point.download_rate
       return sampledRate > 0 ? sampledRate : point[key] / Math.max(1, stepSeconds)
     }
-    const max = Math.max(1, ...points.flatMap((p) => [valueFor(p, 'upload'), valueFor(p, 'download')]))
-    const x = (index: number) => left + (points.length <= 1 ? chartWidth / 2 : (index / (points.length - 1)) * chartWidth)
+    const totals = points.map((p) => p.upload + p.download)
+    const movingAvg = totals.map((_, idx) => {
+      const startIdx = Math.max(0, idx - 6)
+      let sum = 0
+      for (let i = startIdx; i <= idx; i += 1) sum += totals[i]
+      return sum / (idx - startIdx + 1)
+    })
+    const max = isUsage
+      ? Math.max(1, ...totals)
+      : Math.max(1, ...points.flatMap((p) => [valueFor(p, 'upload'), valueFor(p, 'download')]))
+    const slotWidth = points.length > 0 ? chartWidth / points.length : chartWidth
+    const barWidth = Math.max(3, Math.min(26, slotWidth * 0.68))
+    const x = (index: number) => {
+      if (isUsage) {
+        return points.length <= 1 ? left + chartWidth / 2 : left + slotWidth * (index + 0.5)
+      }
+      return left + (points.length <= 1 ? chartWidth / 2 : (index / (points.length - 1)) * chartWidth)
+    }
     const y = (value: number) => top + chartHeight - (value / max) * chartHeight
     const line = (key: 'upload' | 'download') =>
       points.map((point, index) => `${x(index)},${y(valueFor(point, key))}`).join(' ')
+    const maLine = points.map((_, index) => `${x(index)},${y(movingAvg[index])}`).join(' ')
     const labelCount = Math.min(points.length, chartLabelCount(range, width))
     const labelIndices = points.length > 1
       ? Array.from({ length: labelCount }, (_, i) => Math.round((i / Math.max(1, labelCount - 1)) * (points.length - 1)))
@@ -154,8 +175,8 @@ export const TrafficTrend = memo(function TrafficTrend({
       const gridY = top + chartHeight * ratio
       return { key: ratio, y: gridY, value: max * (1 - ratio) }
     })
-    return { valueFor, max, x, y, line, labels, gridLines }
-  }, [points, range, stepSeconds, mode, width, left, top, chartWidth, chartHeight])
+    return { valueFor, movingAvg, barWidth, max, x, y, line, maLine, labels, gridLines }
+  }, [points, range, stepSeconds, isUsage, width, left, top, chartWidth, chartHeight])
 
   const activeIndex = hoveredIndex === null || points.length === 0 ? null : Math.min(hoveredIndex, points.length - 1)
   const activePoint = activeIndex === null ? null : points[activeIndex]
@@ -164,18 +185,24 @@ export const TrafficTrend = memo(function TrafficTrend({
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0 || points.length === 0) return
     const plotX = ((clientX - rect.left) / rect.width) * width
+    if (isUsage) {
+      const raw = Math.floor(((plotX - left) / chartWidth) * points.length)
+      setHoveredIndex(Math.max(0, Math.min(points.length - 1, raw)))
+      return
+    }
     const raw = ((plotX - left) / chartWidth) * (points.length - 1)
     setHoveredIndex(Math.max(0, Math.min(points.length - 1, Math.round(raw))))
-  }, [points.length, width, left, chartWidth])
+  }, [points.length, width, left, chartWidth, isUsage])
 
-  const tooltipWidth = Math.min(174, Math.max(96, width - 8))
-  const tooltipHeight = 80
+  const tooltipWidth = Math.min(188, Math.max(112, width - 8))
+  const tooltipHeight = isUsage ? 102 : 80
   const tooltipX = activeIndex === null
     ? 0
-    : Math.max(4, Math.min(Math.max(4, width - tooltipWidth - 4), chart.x(activeIndex) - tooltipWidth / 2))
+    : Math.max(4, Math.min(Math.max(4, width - tooltipWidth - 4), chart.x(activeIndex) + (isUsage ? 12 : -tooltipWidth / 2)))
   const tooltipY = top + 8
   const valueLabel = (point: TrafficPoint, key: 'upload' | 'download') =>
     `${formatBytes(chart.valueFor(point, key))}${mode === 'rate' ? '/s' : ''}`
+  const baseline = top + chartHeight
 
   return (
     <div className="tr-chart" ref={containerRef}>
@@ -183,7 +210,7 @@ export const TrafficTrend = memo(function TrafficTrend({
         ref={svgRef}
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={mode === 'rate' ? '上传下载实时速度趋势图' : '上传下载历史流量趋势图'}
+        aria-label={mode === 'rate' ? '上传下载实时速度趋势图' : '上传下载历史流量柱状图'}
         onMouseMove={(event) => choosePoint(event.clientX)}
         onMouseLeave={() => setHoveredIndex(null)}
         onTouchMove={(event) => {
@@ -197,27 +224,91 @@ export const TrafficTrend = memo(function TrafficTrend({
             <text x={left - 8} y={gridY + 4} textAnchor="end" className="tr-axis-label">{axisBytes(value)}</text>
           </g>
         ))}
-        {points.length > 1 && (
-          <polygon
-            points={`${chart.x(0)},${top + chartHeight} ${chart.line('download')} ${chart.x(points.length - 1)},${top + chartHeight}`}
-            className="tr-area"
-          />
+
+        {isUsage ? (
+          <>
+            {points.map((point, index) => {
+              const cx = chart.x(index)
+              const bx = cx - chart.barWidth / 2
+              const total = point.download + point.upload
+              const downY = chart.y(point.download)
+              const downH = Math.max(0, baseline - downY)
+              const totalY = chart.y(total)
+              const upH = Math.max(0, downY - totalY)
+              const dimmed = activeIndex !== null && activeIndex !== index
+              const dimClass = dimmed ? ' tr-bar-dim' : ''
+              return (
+                <g key={point.time || index}>
+                  {downH > 0 && (
+                    <rect
+                      x={bx}
+                      y={downY}
+                      width={chart.barWidth}
+                      height={downH}
+                      rx={upH > 0 ? 0 : 2}
+                      className={`tr-bar-download${dimClass}`}
+                    />
+                  )}
+                  {upH > 0 && (
+                    <rect
+                      x={bx}
+                      y={totalY}
+                      width={chart.barWidth}
+                      height={upH}
+                      rx={2}
+                      className={`tr-bar-upload${dimClass}`}
+                    />
+                  )}
+                </g>
+              )
+            })}
+            {points.length > 1 && (
+              <polyline points={chart.maLine} className="tr-ma-line" />
+            )}
+          </>
+        ) : (
+          <>
+            {points.length > 1 && (
+              <polygon
+                points={`${chart.x(0)},${baseline} ${chart.line('download')} ${chart.x(points.length - 1)},${baseline}`}
+                className="tr-area"
+              />
+            )}
+            {points.length > 0 && TRAFFIC_SERIES.map((item) => (
+              <polyline key={item.key} points={chart.line(item.key)} className={`tr-line ${item.className}`} />
+            ))}
+          </>
         )}
-        {points.length > 0 && TRAFFIC_SERIES.map((item) => (
-          <polyline key={item.key} points={chart.line(item.key)} className={`tr-line ${item.className}`} />
-        ))}
+
         {chart.labels.map(({ index, text }) => (
           <text key={index} x={chart.x(index)} y={height - 10} textAnchor="middle" className="tr-axis-label">{text}</text>
         ))}
+
         {activeIndex !== null && activePoint && (
           <g className="tr-tooltip" pointerEvents="none">
-            <line x1={chart.x(activeIndex)} x2={chart.x(activeIndex)} y1={top} y2={top + chartHeight} className="tr-crosshair" />
-            <circle cx={chart.x(activeIndex)} cy={chart.y(chart.valueFor(activePoint, TRAFFIC_SERIES[0].key))} r="4" className={`tr-point ${TRAFFIC_SERIES[0].className}`} />
-            <circle cx={chart.x(activeIndex)} cy={chart.y(chart.valueFor(activePoint, TRAFFIC_SERIES[1].key))} r="4" className={`tr-point ${TRAFFIC_SERIES[1].className}`} />
+            <line x1={chart.x(activeIndex)} x2={chart.x(activeIndex)} y1={top} y2={baseline} className="tr-crosshair" />
+            {isUsage ? (
+              <circle cx={chart.x(activeIndex)} cy={chart.y(chart.movingAvg[activeIndex])} r="4.5" className="tr-ma-point" />
+            ) : (
+              <>
+                <circle cx={chart.x(activeIndex)} cy={chart.y(chart.valueFor(activePoint, TRAFFIC_SERIES[0].key))} r="4" className={`tr-point ${TRAFFIC_SERIES[0].className}`} />
+                <circle cx={chart.x(activeIndex)} cy={chart.y(chart.valueFor(activePoint, TRAFFIC_SERIES[1].key))} r="4" className={`tr-point ${TRAFFIC_SERIES[1].className}`} />
+              </>
+            )}
             <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height={tooltipHeight} rx="8" className="tr-tooltip-box" />
-            <text x={tooltipX + 12} y={tooltipY + 19} className="tr-tooltip-time">{tooltipTime(activePoint.time, range)}</text>
-            <text x={tooltipX + 12} y={tooltipY + 43} className="tr-tooltip-value">{TRAFFIC_SERIES[0].label}　{valueLabel(activePoint, TRAFFIC_SERIES[0].key)}</text>
-            <text x={tooltipX + 12} y={tooltipY + 64} className="tr-tooltip-value">{TRAFFIC_SERIES[1].label}　{valueLabel(activePoint, TRAFFIC_SERIES[1].key)}</text>
+            <text x={tooltipX + 12} y={tooltipY + 20} className="tr-tooltip-time">{tooltipTime(activePoint.time, range)}</text>
+            {isUsage ? (
+              <>
+                <text x={tooltipX + 12} y={tooltipY + 44} className="tr-tooltip-value">{maLabel}：{formatBytes(chart.movingAvg[activeIndex])}</text>
+                <text x={tooltipX + 12} y={tooltipY + 66} className="tr-tooltip-value">上行：{formatBytes(activePoint.upload)}</text>
+                <text x={tooltipX + 12} y={tooltipY + 88} className="tr-tooltip-value">下行：{formatBytes(activePoint.download)}</text>
+              </>
+            ) : (
+              <>
+                <text x={tooltipX + 12} y={tooltipY + 43} className="tr-tooltip-value">{TRAFFIC_SERIES[0].label}　{valueLabel(activePoint, TRAFFIC_SERIES[0].key)}</text>
+                <text x={tooltipX + 12} y={tooltipY + 64} className="tr-tooltip-value">{TRAFFIC_SERIES[1].label}　{valueLabel(activePoint, TRAFFIC_SERIES[1].key)}</text>
+              </>
+            )}
           </g>
         )}
       </svg>
@@ -437,7 +528,7 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
               历史用量
               <span className="tr-panel-note mono">UTC</span>
             </h3>
-            <TrafficLegend />
+            <TrafficLegend showAverage averageLabel={isDailyRange(range) ? '7 日均值' : '均值'} />
           </header>
           <RequestState
             loading={loading}

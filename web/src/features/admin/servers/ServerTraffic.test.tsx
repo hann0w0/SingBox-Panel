@@ -152,6 +152,6 @@ describe('live traffic freshness', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(getServerTraffic).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByText('加载失败')).toBeNull())
-    expect(screen.getByText('300 B')).toBeTruthy()
+    expect(screen.getAllByText('300 B').length).toBeGreaterThan(0)
   })
 })

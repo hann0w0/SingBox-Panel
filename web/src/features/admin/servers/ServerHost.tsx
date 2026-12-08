@@ -486,6 +486,7 @@ export default function ServerHost({
               <div className="tr-legend">
                 <span><i className="tr-legend-download" />下载</span>
                 <span><i className="tr-legend-upload" />上传</span>
+                {chartMode === 'usage' && <span><i className="tr-legend-ma" />{range === '7d' || range === '30d' ? '7 日均值' : '均值'}</span>}
               </div>
             </div>
             {data.points.length > 0 ? (

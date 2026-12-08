@@ -20,6 +20,7 @@
 .tr-legend i { display: inline-block; width: 12px; height: 2px; border-radius: 2px; }
 .tr-legend-download { background: var(--console-download); }
 .tr-legend-upload { background: var(--console-upload); }
+.tr-legend-ma { border-top: 1.5px dashed var(--console-ink); background: transparent; height: 0 !important; }
 
 .tr-chart { width: 100%; min-width: 0; margin-top: 8px; overflow: hidden; }
 .tr-chart svg { display: block; width: 100%; height: 250px; touch-action: pan-y; }
@@ -29,6 +30,11 @@
 .tr-line { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; }
 .tr-line-download { stroke: var(--console-download); }
 .tr-line-upload { stroke: var(--console-upload); }
+.tr-bar-download { fill: var(--console-download); transition: opacity 120ms ease; }
+.tr-bar-upload { fill: var(--console-upload); transition: opacity 120ms ease; }
+.tr-bar-dim { opacity: .45; }
+.tr-ma-line { fill: none; stroke: var(--console-ink); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: .82; }
+.tr-ma-point { fill: var(--console-ink); stroke: var(--console-container); stroke-width: 2.5; }
 .tr-point { stroke: var(--console-container); stroke-width: 2; }
 .tr-point.tr-line-download { fill: var(--console-download); }
 .tr-point.tr-line-upload { fill: var(--console-upload); }

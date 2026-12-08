@@ -22,6 +22,7 @@ const latencyProbeTimeout = 3 * time.Second
 var pingTimeRegexp = regexp.MustCompile(`time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
 
 type latencyRunner struct {
+	syncMu  sync.Mutex
 	mu      sync.Mutex
 	tasks   []protocol.LatencyTaskSpec
 	cancel  context.CancelFunc
@@ -47,6 +48,8 @@ func (r *latencyRunner) start(ctx context.Context) {
 }
 
 func (r *latencyRunner) stop() {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
 	r.mu.Lock()
 	cancel := r.cancel
 	r.cancel = nil
@@ -58,6 +61,8 @@ func (r *latencyRunner) stop() {
 }
 
 func (r *latencyRunner) sync(tasks []protocol.LatencyTaskSpec) {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
 	r.mu.Lock()
 	r.tasks = append([]protocol.LatencyTaskSpec(nil), tasks...)
 	rootCtx := r.rootCtx
@@ -185,6 +190,23 @@ func probeLatencyHTTP(ctx context.Context, target string) (float64, bool) {
 	return float64(time.Since(start).Microseconds()) / 1000.0, false
 }
 
+func isSafeICMPHost(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasPrefix(host, "-") {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func probeLatencyICMP(ctx context.Context, target string) (float64, bool) {
 	host := strings.TrimSpace(target)
 	if host == "" {
@@ -194,6 +216,9 @@ func probeLatencyICMP(ctx context.Context, target string) (float64, bool) {
 		host = h
 	}
 	host = strings.Trim(host, "[]")
+	if !isSafeICMPHost(host) {
+		return -1, true
+	}
 	args := []string{"-c", "1", "-W", "3", host}
 	if runtime.GOOS == "darwin" {
 		args = []string{"-c", "1", "-t", "3", host}

@@ -309,7 +309,7 @@ export default function LatencyCard({
     setLoading(true)
     const controller = new AbortController()
     void loadSeries(controller.signal)
-    const timer = window.setInterval(() => void loadSeries(), 30000)
+    const timer = window.setInterval(() => void loadSeries(controller.signal), 30000)
     return () => {
       controller.abort()
       window.clearInterval(timer)

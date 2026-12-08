@@ -48,3 +48,19 @@ func TestParsePingTimeMs(t *testing.T) {
 		t.Fatalf("got ms=%v ok=%v, want 12.4 true", ms, ok)
 	}
 }
+
+func TestIsSafeICMPHost(t *testing.T) {
+	for _, valid := range []string{"1.1.1.1", "2606:4700:4700::1111", "example.com", "sub-1.example.co"} {
+		if !isSafeICMPHost(valid) {
+			t.Errorf("expected %q to be safe", valid)
+		}
+	}
+	for _, invalid := range []string{"", "-i", "--flood", "1.1.1.1;id", "1.1.1.1 2.2.2.2", "host\nname"} {
+		if isSafeICMPHost(invalid) {
+			t.Errorf("expected %q to be rejected", invalid)
+		}
+	}
+	if ms, loss := probeLatencyICMP(context.Background(), "-f"); !loss || ms >= 0 {
+		t.Fatalf("expected flag-like target to fail immediately, got ms=%v loss=%v", ms, loss)
+	}
+}

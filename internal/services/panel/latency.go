@@ -132,8 +132,11 @@ func validateLatencyTaskReq(req latencyTaskReq) (name, typ, target string, inter
 		return "", "", "", 0, "协议类型仅支持 tcp、icmp 或 http"
 	}
 	target = strings.TrimSpace(req.Target)
-	if target == "" || len(target) > 255 {
-		return "", "", "", 0, "监测目标不能为空且不超过 255 字符"
+	if target == "" || len(target) > 255 || strings.ContainsAny(target, " \t\r\n") {
+		return "", "", "", 0, "监测目标不能为空且不能包含空白字符"
+	}
+	if typ == model.LatencyTypeICMP && strings.HasPrefix(target, "-") {
+		return "", "", "", 0, "ICMP 监测目标格式无效"
 	}
 	interval = req.IntervalSec
 	if interval == 0 {
@@ -349,11 +352,14 @@ func (a *App) serverLatency(c *gin.Context) {
 	since := time.Now().UTC().Add(-cfg.duration)
 	var records []model.LatencyRecord
 	if err := a.db.Where("server_id = ? AND task_id IN ? AND sampled_at >= ?", id, taskIDs, since).
-		Order("sampled_at ASC").
+		Order("sampled_at DESC").
 		Limit(maxLatencyQueryRows).
 		Find(&records).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
+		records[i], records[j] = records[j], records[i]
 	}
 	byTask := make(map[uint][]model.LatencyRecord, len(applicable))
 	for _, r := range records {

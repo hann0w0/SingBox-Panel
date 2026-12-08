@@ -174,7 +174,7 @@ export default function ServerHost({
     setLoading(true)
     const controller = new AbortController()
     void loadHost(controller.signal)
-    const timer = window.setInterval(() => void loadHost(), 15000)
+    const timer = window.setInterval(() => void loadHost(controller.signal), 15000)
     return () => {
       controller.abort()
       window.clearInterval(timer)
@@ -184,7 +184,7 @@ export default function ServerHost({
   useEffect(() => {
     const controller = new AbortController()
     void loadUsage(controller.signal)
-    const timer = window.setInterval(() => void loadUsage(), 30000)
+    const timer = window.setInterval(() => void loadUsage(controller.signal), 30000)
     return () => {
       controller.abort()
       window.clearInterval(timer)
@@ -194,7 +194,7 @@ export default function ServerHost({
   useEffect(() => {
     const controller = new AbortController()
     void loadPorts(controller.signal)
-    const timer = window.setInterval(() => void loadPorts(), 30000)
+    const timer = window.setInterval(() => void loadPorts(controller.signal), 30000)
     return () => {
       controller.abort()
       window.clearInterval(timer)

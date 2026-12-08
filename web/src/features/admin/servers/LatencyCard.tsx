@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pencil, Plus, Settings2, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button, Form, Input, Modal, Popconfirm, Select, Switch, message } from '../../../components/kit'
 import { MODAL_MD } from '../../../components/kit/modal'
 import {
@@ -269,15 +269,18 @@ function LatencyChart({
 
 export default function LatencyCard({
   serverId,
+  manageOpen,
+  onManageClose,
 }: {
   serverId: number
+  manageOpen: boolean
+  onManageClose: () => void
 }) {
   const [range, setRange] = useState<TrafficRange>('24h')
   const [series, setSeries] = useState<LatencySeries[]>([])
   const [loading, setLoading] = useState(true)
   const [focusedTaskId, setFocusedTaskId] = useState<number | null>(null)
 
-  const [manageOpen, setManageOpen] = useState(false)
   const [tasks, setTasks] = useState<LatencyTask[]>([])
   const [servers, setServers] = useState<Server[]>([])
   const [editing, setEditing] = useState<LatencyTask | null>(null)
@@ -325,12 +328,12 @@ export default function LatencyCard({
     }
   }, [])
 
-  const openManage = () => {
-    setManageOpen(true)
+  useEffect(() => {
+    if (!manageOpen) return
     setFormOpen(false)
     setEditing(null)
     void loadManageData()
-  }
+  }, [manageOpen, loadManageData])
 
   const openCreate = () => {
     setEditing(null)
@@ -444,9 +447,6 @@ export default function LatencyCard({
             onChange={(v) => setRange(v as TrafficRange)}
             options={LATENCY_RANGE_OPTIONS}
           />
-          <Button size="small" icon={<Settings2 size={13} />} onClick={openManage}>
-            任务管理
-          </Button>
         </div>
       </div>
 
@@ -486,14 +486,14 @@ export default function LatencyCard({
 
       <Modal
         open={manageOpen}
-        title={formOpen ? (editing ? '编辑延迟监测任务' : '新增延迟监测任务') : '延迟监测任务'}
+        title={formOpen ? (editing ? '编辑监控任务' : '新增监控任务') : '监控设置'}
         width={MODAL_MD}
         onCancel={() => {
           if (formOpen) {
             setFormOpen(false)
             setEditing(null)
           } else {
-            setManageOpen(false)
+            onManageClose()
           }
         }}
         footer={

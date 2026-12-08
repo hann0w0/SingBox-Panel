@@ -198,7 +198,7 @@ it('updates the host detail metrics live when server_status SSE events arrive', 
     adjust: 0, usage_percent: 30, exceeded: false, points: [],
   })
   mount('/admin/servers/1/host')
-  expect(await screen.findByText('1.00 KB/s')).toBeTruthy()
+  expect(await screen.findByText('↓ 1.00 KB/s')).toBeTruthy()
   expect(screen.getByText('负载 0.10')).toBeTruthy()
   expect(useSSE).toHaveBeenCalledWith('/api/admin/servers/1/traffic/live', true, expect.any(Function))
 
@@ -221,8 +221,8 @@ it('updates the host detail metrics live when server_status SSE events arrive', 
   expect(screen.getByText('负载 0.45')).toBeTruthy()
   expect(screen.getByText('30.0%')).toBeTruthy()
   await waitFor(() => {
-    expect(screen.getByText('16.00 KB/s')).toBeTruthy()
-    expect(screen.getByText('8.00 KB/s')).toBeTruthy()
+    expect(screen.getByText('↓ 16.00 KB/s')).toBeTruthy()
+    expect(screen.getByText('↑ 8.00 KB/s')).toBeTruthy()
   })
 })
 

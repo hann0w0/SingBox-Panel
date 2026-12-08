@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Settings2 } from 'lucide-react'
+import {
+  ArrowUpDown,
+  Box,
+  Calendar,
+  Clock,
+  Cpu,
+  Gauge,
+  Layers,
+  Monitor,
+  Network,
+  Settings2,
+  SlidersHorizontal,
+  Terminal,
+} from 'lucide-react'
 import { Button, Form, Input, Modal, Segmented, Select, message } from '../../../components/kit'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
@@ -29,18 +42,18 @@ const RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
   { value: '30d', label: '30天' },
 ]
 
-const CALC_MODE_LABELS: Record<HostTrafficCalcMode, string> = {
-  both: '双向（上行 + 下行）',
-  upload: '仅上行（出站）',
-  download: '仅下行（入站）',
+const CALC_MODE_SHORT: Record<HostTrafficCalcMode, string> = {
+  both: '双向',
+  upload: '仅上行',
+  download: '仅下行',
   max: '单向较大值',
 }
 
 const CALC_MODE_OPTIONS: { value: HostTrafficCalcMode; label: string }[] = [
-  { value: 'both', label: CALC_MODE_LABELS.both },
-  { value: 'upload', label: CALC_MODE_LABELS.upload },
-  { value: 'download', label: CALC_MODE_LABELS.download },
-  { value: 'max', label: CALC_MODE_LABELS.max },
+  { value: 'both', label: '双向（上行 + 下行）' },
+  { value: 'upload', label: '仅上行（出站）' },
+  { value: 'download', label: '仅下行（入站）' },
+  { value: 'max', label: '单向较大值' },
 ]
 
 const RESET_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
@@ -250,8 +263,8 @@ export default function ServerHost({
 
   const cpuDisplay = useMemo(() => {
     const model = server.cpu_model?.trim()
-    const cores = server.cpu_cores ? `${server.cpu_cores} 核` : ''
-    if (model && cores) return `${model} (${cores})`
+    const cores = server.cpu_cores ? `(${server.cpu_cores} 核)` : ''
+    if (model && cores) return `${model} ${cores}`
     return model || cores || '—'
   }, [server.cpu_model, server.cpu_cores])
 
@@ -341,116 +354,151 @@ export default function ServerHost({
         </div>
       </div>
 
-      <section className="sh-card" aria-label="基础参数">
-        <div className="sh-card-head">
-          <h3>基础参数</h3>
-        </div>
-        <div className="sh-specs">
-          <div className="sh-spec">
-            <span className="sh-spec-k">CPU</span>
-            <span className="sh-spec-v">{cpuDisplay}</span>
+      <div className="sh-two-col">
+        <section className="sh-card" aria-label="基础参数">
+          <div className="sh-card-head">
+            <h3>基础参数</h3>
           </div>
-          <div className="sh-spec">
-            <span className="sh-spec-k">架构</span>
-            <span className="sh-spec-v">{server.arch || '—'}</span>
+          <div className="sh-tile-stack">
+            <div className="sh-tile">
+              <div className="sh-tile-top">
+                <span className="sh-tile-k"><Cpu size={13} />CPU</span>
+              </div>
+              <div className="sh-tile-v is-mono" title={cpuDisplay}>{cpuDisplay}</div>
+            </div>
+
+            <div className="sh-tile-row sh-tile-row-2">
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Monitor size={13} />系统</span>
+                </div>
+                <div className="sh-tile-v" title={server.os || '—'}>{server.os || '—'}</div>
+              </div>
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Terminal size={13} />内核版本</span>
+                </div>
+                <div className="sh-tile-v is-mono" title={server.kernel || '—'}>{server.kernel || '—'}</div>
+              </div>
+            </div>
+
+            <div className="sh-tile-row sh-tile-row-3">
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Layers size={13} />架构</span>
+                </div>
+                <div className="sh-tile-v is-mono">{server.arch || '—'}</div>
+              </div>
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Box size={13} />虚拟化</span>
+                </div>
+                <div className="sh-tile-v">{server.virtualization || '—'}</div>
+              </div>
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Clock size={13} />运行时长</span>
+                </div>
+                <div className="sh-tile-v">{server.uptime ? formatUptime(server.uptime) : '—'}</div>
+              </div>
+            </div>
           </div>
-          <div className="sh-spec">
-            <span className="sh-spec-k">虚拟化</span>
-            <span className="sh-spec-v">{server.virtualization || '—'}</span>
+        </section>
+
+        <section className="sh-card" aria-label="整机流量配额">
+          <div className="sh-card-head">
+            <h3>整机流量</h3>
+            {data?.exceeded && <span className="sh-quota-badge">已超限</span>}
           </div>
-          <div className="sh-spec">
-            <span className="sh-spec-k">系统</span>
-            <span className="sh-spec-v">{server.os || '—'}</span>
+          <div className="sh-tile-stack">
+            <div className="sh-tile">
+              {data && data.limit > 0 && (
+                <div
+                  className={`sh-tile-fill ${barTone(quotaPct, data.exceeded)}`}
+                  style={{ width: `${quotaPct}%` }}
+                />
+              )}
+              <div className="sh-tile-top">
+                <span className="sh-tile-k"><ArrowUpDown size={13} />总流量</span>
+                <span className="sh-tile-extra">
+                  ↑ {formatBytes(data?.cycle_upload ?? 0)} · ↓ {formatBytes(data?.cycle_download ?? 0)}
+                </span>
+              </div>
+              <div className={`sh-tile-v is-lg ${data?.exceeded ? 'is-exceeded' : ''}`}>
+                {formatBytes(data?.cycle_used ?? 0)}
+                <span className="sh-tile-v-sub">
+                  / {data && data.limit > 0 ? `${formatBytes(data.limit)} (${data.usage_percent.toFixed(1)}%)` : '不限'}
+                </span>
+              </div>
+            </div>
+
+            <div className="sh-tile-row sh-tile-row-2">
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Gauge size={13} />网络速率</span>
+                </div>
+                <div className="sh-rate-pair">
+                  <span className="sh-rate-up">↑ {formatRate(liveUpRate)}</span>
+                  <span className="sh-rate-down">↓ {formatRate(liveDownRate)}</span>
+                </div>
+              </div>
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Network size={13} />监听网卡</span>
+                </div>
+                <div className="sh-tile-v is-mono">{interfacesText}</div>
+              </div>
+            </div>
+
+            <div className="sh-tile-row sh-tile-row-2">
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Calendar size={13} />重置周期</span>
+                </div>
+                <div className="sh-tile-v">
+                  每月 {data?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · {formatDateUTC(data?.next_reset)}
+                </div>
+              </div>
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><SlidersHorizontal size={13} />统计方式</span>
+                </div>
+                <div className="sh-tile-v">
+                  {CALC_MODE_SHORT[data?.calc_mode ?? server.host_traffic_calc_mode ?? 'both']}
+                  {data && data.adjust !== 0 ? ` · 补偿 ${formatSignedBytes(data.adjust)}` : ''}
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="sh-spec">
-            <span className="sh-spec-k">内核版本</span>
-            <span className="sh-spec-v">{server.kernel || '—'}</span>
-          </div>
-          <div className="sh-spec">
-            <span className="sh-spec-k">运行时长</span>
-            <span className="sh-spec-v">{server.uptime ? formatUptime(server.uptime) : '—'}</span>
-          </div>
-          <div className="sh-spec">
-            <span className="sh-spec-k">监听网卡</span>
-            <span className="sh-spec-v">{interfacesText}</span>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       <RequestState loading={loading} error={error} hasData={!!data} onRetry={() => void load()}>
         {data && (
-          <>
-            <section className="sh-card" aria-label="整机流量配额">
-              <div className="sh-card-head">
-                <h3>整机流量</h3>
-                <div className="sh-quota-meta">
-                  <span>{CALC_MODE_LABELS[data.calc_mode] || data.calc_mode}</span>
-                  <span>每月 {data.reset_day} 日重置 · 下次 {formatDateUTC(data.next_reset)}</span>
-                  {data.adjust !== 0 && <span>补偿 {formatSignedBytes(data.adjust)}</span>}
-                </div>
+          <section className="sh-card tr-panel" aria-label="整机流量趋势">
+            <div className="tr-panel-head">
+              <h3>
+                {chartMode === 'rate' ? '整机速率趋势' : '整机用量趋势'}
+                <span className="tr-panel-note">
+                  区间下行 {formatBytes(data.total_download)} · 上行 {formatBytes(data.total_upload)}
+                </span>
+              </h3>
+              <div className="tr-legend">
+                <span><i className="tr-legend-download" />下载</span>
+                <span><i className="tr-legend-upload" />上传</span>
               </div>
-
-              <div className="sh-quota-bar-wrap">
-                <div className="sh-quota-row">
-                  <div className="sh-quota-used">
-                    <strong className={data.exceeded ? 'is-exceeded' : ''}>{formatBytes(data.cycle_used)}</strong>
-                    <span>/ {data.limit > 0 ? formatBytes(data.limit) : '不限'}</span>
-                    {data.limit > 0 && <span>({data.usage_percent.toFixed(1)}%)</span>}
-                  </div>
-                  {data.exceeded && <span className="sh-quota-badge">已超限</span>}
-                </div>
-                {data.limit > 0 && (
-                  <div className="sh-bar">
-                    <div className={`sh-bar-fill ${barTone(quotaPct, data.exceeded)}`} style={{ width: `${quotaPct}%` }} />
-                  </div>
-                )}
-              </div>
-
-              <div className="sh-traffic-stats">
-                <div className="sh-traffic-stat">
-                  <span>实时下行</span>
-                  <strong>{formatRate(liveDownRate)}</strong>
-                </div>
-                <div className="sh-traffic-stat">
-                  <span>实时上行</span>
-                  <strong>{formatRate(liveUpRate)}</strong>
-                </div>
-                <div className="sh-traffic-stat">
-                  <span>本周期下行</span>
-                  <strong>{formatBytes(data.cycle_download)}</strong>
-                </div>
-                <div className="sh-traffic-stat">
-                  <span>本周期上行</span>
-                  <strong>{formatBytes(data.cycle_upload)}</strong>
-                </div>
-              </div>
-            </section>
-
-            <section className="sh-card tr-panel" aria-label="整机流量趋势">
-              <div className="tr-panel-head">
-                <h3>
-                  {chartMode === 'rate' ? '整机速率趋势' : '整机用量趋势'}
-                  <span className="tr-panel-note">
-                    区间下行 {formatBytes(data.total_download)} · 上行 {formatBytes(data.total_upload)}
-                  </span>
-                </h3>
-                <div className="tr-legend">
-                  <span><i className="tr-legend-download" />下载</span>
-                  <span><i className="tr-legend-upload" />上传</span>
-                </div>
-              </div>
-              {data.points.length > 0 ? (
-                <TrafficTrend
-                  points={data.points}
-                  range={data.range}
-                  stepSeconds={data.step_seconds}
-                  mode={chartMode}
-                />
-              ) : (
-                <div className="tr-chart-empty">暂无整机流量数据</div>
-              )}
-            </section>
-          </>
+            </div>
+            {data.points.length > 0 ? (
+              <TrafficTrend
+                points={data.points}
+                range={data.range}
+                stepSeconds={data.step_seconds}
+                mode={chartMode}
+              />
+            ) : (
+              <div className="tr-chart-empty">暂无整机流量数据</div>
+            )}
+          </section>
         )}
       </RequestState>
 

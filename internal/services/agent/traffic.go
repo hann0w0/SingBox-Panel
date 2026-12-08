@@ -65,6 +65,17 @@ type trafficSampler struct {
 	configSize      int64
 	configCheckedAt time.Time
 	configValue     localTrafficConfig
+
+	// Whole-host non-virtual NIC sampling state (independent of sing-box).
+	hostNetReader    func() (uploadTotal, downloadTotal uint64, interfaces []string, ok bool)
+	hostAvailable    bool
+	hostHaveSample   bool
+	hostLastUpload   uint64
+	hostLastDownload uint64
+	hostLastSample   time.Time
+	hostUploadRate   uint64
+	hostDownloadRate uint64
+	hostInterfaces   []string
 }
 
 type localTrafficConfig struct {
@@ -125,14 +136,15 @@ func countProcSockets(path string, excludeListen bool) int {
 
 func newTrafficSampler() *trafficSampler {
 	return &trafficSampler{
-		nowFunc:      time.Now,
-		ledger:       make(map[string]*ledgerEntry),
-		tombstones:   make(map[string]*ledgerEntry),
-		startedAt:    time.Now(),
-		portWindow:   make(map[string][2]uint64),
-		pendingPorts: make(map[string]protocol.PortTrafficSnapshot),
-		pendingUsers: make(map[userTrafficKey]protocol.UserTrafficSnapshot),
-		client:       &http.Client{Timeout: 3 * time.Second},
+		nowFunc:       time.Now,
+		hostNetReader: readHostNetDev,
+		ledger:        make(map[string]*ledgerEntry),
+		tombstones:    make(map[string]*ledgerEntry),
+		startedAt:     time.Now(),
+		portWindow:    make(map[string][2]uint64),
+		pendingPorts:  make(map[string]protocol.PortTrafficSnapshot),
+		pendingUsers:  make(map[userTrafficKey]protocol.UserTrafficSnapshot),
+		client:        &http.Client{Timeout: 3 * time.Second},
 	}
 }
 
@@ -250,6 +262,7 @@ func (s *trafficSampler) run(ctx context.Context) {
 }
 
 func (s *trafficSampler) poll(ctx context.Context) {
+	s.pollHostNet(s.sampleNow())
 	cfg, err := s.discoverLocalTrafficConfig()
 	if err != nil {
 		s.mu.Lock()
@@ -294,6 +307,61 @@ func (s *trafficSampler) poll(ctx context.Context) {
 	}
 
 	s.ingestAt(cfg.Endpoint, counters, requestedAt, time.Now())
+}
+
+func (s *trafficSampler) pollHostNet(now time.Time) {
+	reader := s.hostNetReader
+	if reader == nil {
+		return
+	}
+	up, down, ifaces, ok := reader()
+	if !ok {
+		s.mu.Lock()
+		s.hostAvailable = false
+		s.hostUploadRate = 0
+		s.hostDownloadRate = 0
+		s.mu.Unlock()
+		return
+	}
+	s.ingestHostNet(up, down, ifaces, now)
+}
+
+func (s *trafficSampler) ingestHostNet(uploadTotal, downloadTotal uint64, interfaces []string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hostHaveSample && (uploadTotal < s.hostLastUpload || downloadTotal < s.hostLastDownload) {
+		// Counter reset (host reboot or interface reset): treat current counters as new baseline.
+		s.hostLastUpload = 0
+		s.hostLastDownload = 0
+	}
+	var upDelta, downDelta uint64
+	var upRate, downRate uint64
+	if s.hostHaveSample {
+		upDelta = counterDelta(uploadTotal, s.hostLastUpload)
+		downDelta = counterDelta(downloadTotal, s.hostLastDownload)
+		if now.After(s.hostLastSample) {
+			secs := now.Sub(s.hostLastSample).Seconds()
+			if secs > 0 {
+				upRate = uint64(float64(upDelta) / secs)
+				downRate = uint64(float64(downDelta) / secs)
+			}
+		}
+		if upDelta > 0 || downDelta > 0 || upRate > 0 || downRate > 0 {
+			b := s.bucket(now)
+			b.HostUpload += upDelta
+			b.HostDownload += downDelta
+			b.HostUploadRate = max(b.HostUploadRate, upRate)
+			b.HostDownloadRate = max(b.HostDownloadRate, downRate)
+		}
+	}
+	s.hostLastUpload = uploadTotal
+	s.hostLastDownload = downloadTotal
+	s.hostLastSample = now
+	s.hostHaveSample = true
+	s.hostAvailable = true
+	s.hostUploadRate = upRate
+	s.hostDownloadRate = downRate
+	s.hostInterfaces = append([]string(nil), interfaces...)
 }
 
 // ingest folds one /connections response into the sampler state.
@@ -403,11 +471,33 @@ func (s *trafficSampler) ingestAt(endpoint string, counters clashTrafficResponse
 
 }
 
+func (s *trafficSampler) fillHostSnapshotLocked(snapshot *protocol.TrafficSnapshot) {
+	if !s.hostAvailable || !s.hostHaveSample {
+		return
+	}
+	snapshot.HostAvailable = true
+	snapshot.HostUploadTotal = s.hostLastUpload
+	snapshot.HostDownloadTotal = s.hostLastDownload
+	snapshot.HostUploadRate = s.hostUploadRate
+	snapshot.HostDownloadRate = s.hostDownloadRate
+	if len(s.hostInterfaces) > 0 {
+		snapshot.HostInterfaces = append([]string(nil), s.hostInterfaces...)
+	}
+}
+
 func (s *trafficSampler) snapshot() *protocol.TrafficSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.available || !s.haveSample {
-		return nil
+		if !s.hostAvailable || !s.hostHaveSample {
+			return nil
+		}
+		snapshot := &protocol.TrafficSnapshot{
+			Unavailable: true,
+			SampledAt:   s.effectiveNowLocked(s.hostLastSample).Unix(),
+		}
+		s.fillHostSnapshotLocked(snapshot)
+		return snapshot
 	}
 	snapshot := &protocol.TrafficSnapshot{
 		UploadTotal:      s.lastUpload,
@@ -420,6 +510,7 @@ func (s *trafficSampler) snapshot() *protocol.TrafficSnapshot {
 		PeakUploadRate:   s.peakUpload,
 		PeakDownloadRate: s.peakDownload,
 	}
+	s.fillHostSnapshotLocked(snapshot)
 	for _, delta := range s.pendingPorts {
 		snapshot.Ports = append(snapshot.Ports, delta)
 	}
@@ -440,9 +531,18 @@ func (s *trafficSampler) summarySnapshot() *protocol.TrafficSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.available || !s.haveSample {
-		return nil
+		if !s.hostAvailable || !s.hostHaveSample {
+			return nil
+		}
+		snapshot := &protocol.TrafficSnapshot{
+			AccountingVersion: 2,
+			Unavailable:       true,
+			SampledAt:         s.effectiveNowLocked(s.hostLastSample).Unix(),
+		}
+		s.fillHostSnapshotLocked(snapshot)
+		return snapshot
 	}
-	return &protocol.TrafficSnapshot{
+	snapshot := &protocol.TrafficSnapshot{
 		AccountingVersion: 2,
 		UploadTotal:       s.lastUpload,
 		DownloadTotal:     s.lastDownload,
@@ -452,6 +552,8 @@ func (s *trafficSampler) summarySnapshot() *protocol.TrafficSnapshot {
 		UDPConnections:    s.udpConnections,
 		SampledAt:         s.effectiveNowLocked(s.lastSample).Unix(),
 	}
+	s.fillHostSnapshotLocked(snapshot)
+	return snapshot
 }
 
 func (s *trafficSampler) sampleNow() time.Time {
@@ -473,6 +575,16 @@ func (s *trafficSampler) liveRates() (available bool, uploadRate, downloadRate u
 		return false, 0, 0
 	}
 	return true, s.uploadRate, s.downloadRate
+}
+
+// liveHostRates returns the latest whole-host NIC instantaneous rates.
+func (s *trafficSampler) liveHostRates() (available bool, uploadRate, downloadRate uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hostAvailable || !s.hostHaveSample {
+		return false, 0, 0
+	}
+	return true, s.hostUploadRate, s.hostDownloadRate
 }
 
 func (s *trafficSampler) acknowledge(snapshot *protocol.TrafficSnapshot) {

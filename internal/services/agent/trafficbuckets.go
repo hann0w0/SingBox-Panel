@@ -117,6 +117,10 @@ func mergeCollectedTrafficBucket(dst, src *collectedTrafficBucket) {
 	dst.DownloadRate = max(dst.DownloadRate, src.DownloadRate)
 	dst.TCPConnections = max(dst.TCPConnections, src.TCPConnections)
 	dst.UDPConnections = max(dst.UDPConnections, src.UDPConnections)
+	dst.HostUpload += src.HostUpload
+	dst.HostDownload += src.HostDownload
+	dst.HostUploadRate = max(dst.HostUploadRate, src.HostUploadRate)
+	dst.HostDownloadRate = max(dst.HostDownloadRate, src.HostDownloadRate)
 	for tag, p := range src.ports {
 		cur := dst.ports[tag]
 		cur.Inbound = tag
@@ -321,14 +325,18 @@ func (s *trafficSampler) acknowledgeReport(ack protocol.TrafficAck) {
 }
 
 type trafficSpoolState struct {
-	AccountingSession string                       `json:"accounting_session,omitempty"`
-	ReportSequence    uint64                       `json:"report_sequence,omitempty"`
-	Endpoint          string                       `json:"endpoint,omitempty"`
-	LastUpload        uint64                       `json:"last_upload,omitempty"`
-	LastDownload      uint64                       `json:"last_download,omitempty"`
-	LastSampleUnix    int64                        `json:"last_sample_unix,omitempty"`
-	Report            *protocol.TrafficReport      `json:"report,omitempty"`
-	Buckets           []protocol.TrafficTimeBucket `json:"buckets,omitempty"`
+	AccountingSession  string                       `json:"accounting_session,omitempty"`
+	ReportSequence     uint64                       `json:"report_sequence,omitempty"`
+	Endpoint           string                       `json:"endpoint,omitempty"`
+	LastUpload         uint64                       `json:"last_upload,omitempty"`
+	LastDownload       uint64                       `json:"last_download,omitempty"`
+	LastSampleUnix     int64                        `json:"last_sample_unix,omitempty"`
+	HostHaveSample     bool                         `json:"host_have_sample,omitempty"`
+	HostLastUpload     uint64                       `json:"host_last_upload,omitempty"`
+	HostLastDownload   uint64                       `json:"host_last_download,omitempty"`
+	HostLastSampleUnix int64                        `json:"host_last_sample_unix,omitempty"`
+	Report             *protocol.TrafficReport      `json:"report,omitempty"`
+	Buckets            []protocol.TrafficTimeBucket `json:"buckets,omitempty"`
 }
 
 func (s *trafficSampler) hasPendingAccounting() bool {
@@ -359,6 +367,14 @@ func (s *trafficSampler) saveSpoolToPath(path string) error {
 			state.LastSampleUnix = s.lastSample.UTC().Unix()
 		}
 	}
+	if s.hostHaveSample {
+		state.HostHaveSample = true
+		state.HostLastUpload = s.hostLastUpload
+		state.HostLastDownload = s.hostLastDownload
+		if !s.hostLastSample.IsZero() {
+			state.HostLastSampleUnix = s.hostLastSample.UTC().Unix()
+		}
+	}
 	if len(s.buckets) > 0 {
 		keys := make([]int64, 0, len(s.buckets))
 		for k := range s.buckets {
@@ -386,7 +402,7 @@ func (s *trafficSampler) saveSpoolToPath(path string) error {
 	}
 	s.mu.Unlock()
 
-	if state.Report == nil && len(state.Buckets) == 0 && state.Endpoint == "" {
+	if state.Report == nil && len(state.Buckets) == 0 && state.Endpoint == "" && !state.HostHaveSample {
 		err := os.Remove(path)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
 			return nil
@@ -451,6 +467,14 @@ func (s *trafficSampler) loadSpoolFromPath(path string) error {
 			s.startedAt = s.lastSample
 		}
 		s.haveSample = true
+	}
+	if !s.hostHaveSample && state.HostHaveSample {
+		s.hostLastUpload = state.HostLastUpload
+		s.hostLastDownload = state.HostLastDownload
+		if state.HostLastSampleUnix > 0 {
+			s.hostLastSample = time.Unix(state.HostLastSampleUnix, 0).UTC()
+		}
+		s.hostHaveSample = true
 	}
 	if len(state.Buckets) > 0 {
 		if s.buckets == nil {

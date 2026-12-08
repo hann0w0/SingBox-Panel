@@ -144,15 +144,25 @@ func (a *Agent) liveMetricsLoop(ctx context.Context) {
 }
 
 func (a *Agent) reportLiveMetrics() {
-	memUsed, memTotal := memInfo()
+	memUsed, memTotal, swapUsed, swapTotal := memAndSwapInfo()
+	diskUsed, diskTotal := diskUsageRoot()
 	available, upRate, downRate := a.traffic.liveRates()
+	hostAvail, hostUpRate, hostDownRate := a.traffic.liveHostRates()
 	a.client.sendEvent(protocol.EvtMetrics, protocol.MetricsEvt{
-		Load1:            loadAvg1(),
-		MemUsed:          memUsed,
-		MemTotal:         memTotal,
-		TrafficAvailable: available,
-		UploadRate:       upRate,
-		DownloadRate:     downRate,
+		Load1:                loadAvg1(),
+		CPUPercent:           sampleCPUPercent(),
+		MemUsed:              memUsed,
+		MemTotal:             memTotal,
+		SwapUsed:             swapUsed,
+		SwapTotal:            swapTotal,
+		DiskUsed:             diskUsed,
+		DiskTotal:            diskTotal,
+		TrafficAvailable:     available,
+		UploadRate:           upRate,
+		DownloadRate:         downRate,
+		HostTrafficAvailable: hostAvail,
+		HostUploadRate:       hostUpRate,
+		HostDownloadRate:     hostDownRate,
 	}, nil)
 }
 
@@ -168,6 +178,9 @@ func (a *Agent) register() protocol.RegisterEvt {
 		OS:                           si.OS,
 		Arch:                         si.Arch,
 		Kernel:                       si.Kernel,
+		CPUModel:                     si.CPUModel,
+		CPUCores:                     si.CPUCores,
+		Virtualization:               si.Virtualization,
 		PublicIPv4:                   addresses.IPv4,
 		PublicIPv6:                   addresses.IPv6,
 		PublicIP:                     addressValue(addresses.IPv4),
@@ -229,8 +242,13 @@ func (a *Agent) heartbeat() protocol.HeartbeatEvt {
 		PublicIPv6:     addresses.IPv6,
 		TS:             time.Now().Unix(),
 		Load1:          si.Load1,
+		CPUPercent:     si.CPUPercent,
 		MemUsed:        si.MemUsed,
 		MemTotal:       si.MemTotal,
+		SwapUsed:       si.SwapUsed,
+		SwapTotal:      si.SwapTotal,
+		DiskUsed:       si.DiskUsed,
+		DiskTotal:      si.DiskTotal,
 		Uptime:         si.Uptime,
 		SingboxActive:  ServiceActive(ctx),
 		SingboxVersion: ver,

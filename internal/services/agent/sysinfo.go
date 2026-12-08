@@ -100,24 +100,40 @@ func usablePublicAddress(address netip.Addr, ipv6 bool) bool {
 
 // SysInfo is a snapshot of host metrics reported to the panel.
 type SysInfo struct {
-	Hostname string
-	OS       string
-	Arch     string
-	Kernel   string
-	Load1    float64
-	MemUsed  uint64
-	MemTotal uint64
-	Uptime   int64
+	Hostname       string
+	OS             string
+	Arch           string
+	Kernel         string
+	CPUModel       string
+	CPUCores       int
+	Virtualization string
+	Load1          float64
+	CPUPercent     float64
+	MemUsed        uint64
+	MemTotal       uint64
+	SwapUsed       uint64
+	SwapTotal      uint64
+	DiskUsed       uint64
+	DiskTotal      uint64
+	Uptime         int64
 }
 
 var (
-	staticSysInfoOnce sync.Once
-	staticSysHostname string
-	staticSysOS       string
-	staticSysKernel   string
+	staticSysInfoOnce      sync.Once
+	staticSysHostname      string
+	staticSysOS            string
+	staticSysKernel        string
+	staticSysCPUModel      string
+	staticSysCPUCores      int
+	staticSysVirtualization string
+
+	cpuSamplerMu    sync.Mutex
+	cpuPrevIdle     uint64
+	cpuPrevTotal    uint64
+	cpuLastPercent  float64
 )
 
-func loadStaticSysInfo(ctx context.Context) (hostname, osName, kernel string) {
+func loadStaticSysInfo(ctx context.Context) (hostname, osName, kernel, cpuModel string, cpuCores int, virt string) {
 	staticSysInfoOnce.Do(func() {
 		staticSysHostname, _ = os.Hostname()
 		staticSysOS = osPrettyName()
@@ -129,22 +145,36 @@ func loadStaticSysInfo(ctx context.Context) (hostname, osName, kernel string) {
 				staticSysKernel = strings.TrimSpace(out)
 			}
 		}
+		staticSysCPUModel = cpuModelName()
+		staticSysCPUCores = runtime.NumCPU()
+		staticSysVirtualization = detectVirtualization()
 	})
-	return staticSysHostname, staticSysOS, staticSysKernel
+	return staticSysHostname, staticSysOS, staticSysKernel, staticSysCPUModel, staticSysCPUCores, staticSysVirtualization
 }
 
 // CollectSysInfo gathers host metrics (Linux /proc; degrades gracefully elsewhere).
 func CollectSysInfo(ctx context.Context) SysInfo {
-	hostname, osName, kernel := loadStaticSysInfo(ctx)
+	hostname, osName, kernel, cpuModel, cpuCores, virt := loadStaticSysInfo(ctx)
+	memUsed, memTotal, swapUsed, swapTotal := memAndSwapInfo()
+	diskUsed, diskTotal := diskUsageRoot()
 	si := SysInfo{
-		Hostname: hostname,
-		OS:       osName,
-		Arch:     runtime.GOARCH,
-		Kernel:   kernel,
+		Hostname:       hostname,
+		OS:             osName,
+		Arch:           runtime.GOARCH,
+		Kernel:         kernel,
+		CPUModel:       cpuModel,
+		CPUCores:       cpuCores,
+		Virtualization: virt,
+		Load1:          loadAvg1(),
+		CPUPercent:     sampleCPUPercent(),
+		MemUsed:        memUsed,
+		MemTotal:       memTotal,
+		SwapUsed:       swapUsed,
+		SwapTotal:      swapTotal,
+		DiskUsed:       diskUsed,
+		DiskTotal:      diskTotal,
+		Uptime:         uptimeSeconds(),
 	}
-	si.Load1 = loadAvg1()
-	si.MemUsed, si.MemTotal = memInfo()
-	si.Uptime = uptimeSeconds()
 	return si
 }
 
@@ -232,12 +262,17 @@ func loadAvg1() float64 {
 }
 
 func memInfo() (used, total uint64) {
+	used, total, _, _ = memAndSwapInfo()
+	return used, total
+}
+
+func memAndSwapInfo() (memUsed, memTotal, swapUsed, swapTotal uint64) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 	defer f.Close()
-	var memTotal, memAvail uint64
+	var memAvail, swapFree uint64
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
@@ -249,6 +284,10 @@ func memInfo() (used, total uint64) {
 			memTotal, _ = strconv.ParseUint(fields[1], 10, 64)
 		case "MemAvailable:":
 			memAvail, _ = strconv.ParseUint(fields[1], 10, 64)
+		case "SwapTotal:":
+			swapTotal, _ = strconv.ParseUint(fields[1], 10, 64)
+		case "SwapFree:":
+			swapFree, _ = strconv.ParseUint(fields[1], 10, 64)
 		}
 	}
 	// values are in kB.
@@ -257,7 +296,164 @@ func memInfo() (used, total uint64) {
 	if memAvail > memTotal {
 		memAvail = memTotal
 	}
-	return memTotal - memAvail, memTotal
+	swapTotal *= 1024
+	swapFree *= 1024
+	if swapFree > swapTotal {
+		swapFree = swapTotal
+	}
+	return memTotal - memAvail, memTotal, swapTotal - swapFree, swapTotal
+}
+
+func sampleCPUPercent() float64 {
+	idle, total, ok := readProcStatCPU()
+	if !ok {
+		return 0
+	}
+	cpuSamplerMu.Lock()
+	defer cpuSamplerMu.Unlock()
+	if cpuPrevTotal != 0 && total > cpuPrevTotal {
+		dt := total - cpuPrevTotal
+		var di uint64
+		if idle >= cpuPrevIdle {
+			di = idle - cpuPrevIdle
+		}
+		if di > dt {
+			di = dt
+		}
+		if dt > 0 {
+			cpuLastPercent = 100 * float64(dt-di) / float64(dt)
+		}
+	}
+	cpuPrevIdle = idle
+	cpuPrevTotal = total
+	return cpuLastPercent
+}
+
+func readProcStatCPU() (idle, total uint64, ok bool) {
+	f, err := os.Open("/proc/stat")
+	if err != nil {
+		return 0, 0, false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	if !sc.Scan() {
+		return 0, 0, false
+	}
+	return parseProcStatLine(sc.Text())
+}
+
+func parseProcStatLine(line string) (idle, total uint64, ok bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 5 || fields[0] != "cpu" {
+		return 0, 0, false
+	}
+	for i, s := range fields[1:] {
+		v, _ := strconv.ParseUint(s, 10, 64)
+		total += v
+		if i == 3 || i == 4 { // idle + iowait
+			idle += v
+		}
+	}
+	return idle, total, true
+}
+
+func cpuModelName() string {
+	raw, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return ""
+	}
+	return parseCPUModel(string(raw))
+}
+
+func parseCPUModel(raw string) string {
+	var fallback string
+	for _, line := range strings.Split(raw, "\n") {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.Join(strings.Fields(strings.TrimSpace(val)), " ")
+		if val == "" {
+			continue
+		}
+		if key == "model name" {
+			return val
+		}
+		if fallback == "" && (key == "hardware" || key == "model" || key == "processor") {
+			if _, err := strconv.Atoi(val); err != nil {
+				fallback = val
+			}
+		}
+	}
+	return fallback
+}
+
+func detectVirtualization() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return "Docker"
+	}
+	if raw, err := os.ReadFile("/proc/1/cgroup"); err == nil {
+		if v := parseVirtualizationHint(string(raw)); v != "" {
+			return v
+		}
+	}
+	if _, err := os.Stat("/proc/vz"); err == nil {
+		if _, bcErr := os.Stat("/proc/bc"); os.IsNotExist(bcErr) {
+			return "OpenVZ"
+		}
+	}
+	for _, path := range []string{
+		"/sys/hypervisor/type",
+		"/sys/class/dmi/id/product_name",
+		"/sys/class/dmi/id/sys_vendor",
+		"/sys/class/dmi/id/board_vendor",
+	} {
+		if raw, err := os.ReadFile(path); err == nil {
+			if v := parseVirtualizationHint(string(raw)); v != "" {
+				return v
+			}
+		}
+	}
+	if raw, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		if strings.Contains(strings.ToLower(string(raw)), "hypervisor") {
+			return "VM"
+		}
+	}
+	return "Bare Metal"
+}
+
+func parseVirtualizationHint(s string) string {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	if lower == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(lower, "docker"):
+		return "Docker"
+	case strings.Contains(lower, "lxc"):
+		return "LXC"
+	case strings.Contains(lower, "openvz"):
+		return "OpenVZ"
+	case strings.Contains(lower, "vmware"):
+		return "VMware"
+	case strings.Contains(lower, "virtualbox"), strings.Contains(lower, "innotek"):
+		return "VirtualBox"
+	case strings.Contains(lower, "microsoft"), strings.Contains(lower, "hyper-v"):
+		return "Hyper-V"
+	case strings.Contains(lower, "xen"):
+		return "Xen"
+	case strings.Contains(lower, "kvm"), strings.Contains(lower, "qemu"), strings.Contains(lower, "bochs"),
+		strings.Contains(lower, "openstack"), strings.Contains(lower, "alibaba"), strings.Contains(lower, "tencent"),
+		strings.Contains(lower, "amazon"), strings.Contains(lower, "google"), strings.Contains(lower, "digitalocean"),
+		strings.Contains(lower, "vultr"), strings.Contains(lower, "linode"), strings.Contains(lower, "hetzner"):
+		return "KVM"
+	default:
+		return ""
+	}
 }
 
 func uptimeSeconds() int64 {

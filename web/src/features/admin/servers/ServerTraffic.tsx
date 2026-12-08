@@ -15,7 +15,7 @@ function rate(n: number): string {
   return `${formatBytes(n)}/s`
 }
 
-const SUB_DAY_RANGES: TrafficRange[] = ['15m', '30m', '1h', '12h', '24h']
+const SUB_DAY_RANGES: TrafficRange[] = ['15m', '30m', '1h', '6h', '12h', '24h']
 
 function isDailyRange(range: TrafficRange): boolean {
   return !SUB_DAY_RANGES.includes(range)

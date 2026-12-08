@@ -14,8 +14,7 @@ import {
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react'
-import { Button, Form, Grid, Input, Modal, Segmented, Select, Table, message } from '../../../components/kit'
-import { Section } from '../../../components/kit/Page'
+import { Button, Form, Grid, Input, Modal, Select, Table, message } from '../../../components/kit'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
 import {
@@ -43,11 +42,9 @@ const GB = 1024 * 1024 * 1024
 const TB = 1024 * GB
 
 const RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
-  { value: '15m', label: '15分钟' },
-  { value: '30m', label: '30分钟' },
   { value: '1h', label: '1小时' },
-  { value: '12h', label: '12小时' },
-  { value: '24h', label: '24小时' },
+  { value: '6h', label: '6小时' },
+  { value: '24h', label: '1天' },
   { value: '7d', label: '7天' },
   { value: '30d', label: '30天' },
 ]
@@ -71,7 +68,6 @@ const RESET_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
   label: `每月 ${i + 1} 日`,
 }))
 
-type TrafficSource = 'host' | 'singbox'
 type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>
 
 const bytesSorter = <T extends { upload: number; download: number }>(key: 'upload' | 'download' | 'total') =>
@@ -92,12 +88,6 @@ function formatRate(bytesPerSec: number): string {
   return `${formatBytes(bytesPerSec)}/s`
 }
 
-function formatSignedBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
-  const sign = bytes > 0 ? '+' : '-'
-  return `${sign}${formatBytes(Math.abs(bytes))}`
-}
-
 function formatDateUTC(iso?: string | null): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -115,6 +105,11 @@ function formatUptime(seconds: number): string {
   return `${Math.max(1, mins)} 分钟`
 }
 
+function bytesToGBInput(bytes?: number): string {
+  if (!bytes) return ''
+  return Number((bytes / GB).toFixed(2)).toString()
+}
+
 export default function ServerHost({
   server,
   toolbar,
@@ -127,7 +122,6 @@ export default function ServerHost({
   const screens = Grid.useBreakpoint()
   const compact = !screens.md
 
-  const [source, setSource] = useState<TrafficSource>('host')
   const [range, setRange] = useState<TrafficRange>('24h')
   const [hostData, setHostData] = useState<HostTrafficSeries | null>(null)
   const [sbData, setSbData] = useState<TrafficSeries | null>(null)
@@ -135,7 +129,6 @@ export default function ServerHost({
   const [error, setError] = useState<string | null>(null)
 
   const [hostLivePoints, setHostLivePoints] = useState<TrafficPoint[]>([])
-  const [sbLivePoints, setSbLivePoints] = useState<TrafficPoint[]>([])
 
   const [cfgOpen, setCfgOpen] = useState(false)
   const [cfgSaving, setCfgSaving] = useState(false)
@@ -143,8 +136,8 @@ export default function ServerHost({
   const [limitUnit, setLimitUnit] = useState<'GB' | 'TB'>('GB')
   const [resetDay, setResetDay] = useState<number>(1)
   const [calcMode, setCalcMode] = useState<HostTrafficCalcMode>('both')
-  const [adjustMode, setAdjustMode] = useState<'set_used' | 'adjust'>('set_used')
-  const [adjustGB, setAdjustGB] = useState('')
+  const [adjustUpGB, setAdjustUpGB] = useState('')
+  const [adjustDownGB, setAdjustDownGB] = useState('')
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setError(null)
@@ -178,15 +171,11 @@ export default function ServerHost({
     }
   }, [load])
 
-  // Record rolling live rate samples for both whole-host NIC and sing-box.
   const liveHostDown = server.host_traffic_download_rate ?? hostData?.download_rate ?? 0
   const liveHostUp = server.host_traffic_upload_rate ?? hostData?.upload_rate ?? 0
-  const liveSbDown = server.traffic_download_rate ?? sbData?.download_rate ?? 0
-  const liveSbUp = server.traffic_upload_rate ?? sbData?.upload_rate ?? 0
 
   useEffect(() => {
     setHostLivePoints([])
-    setSbLivePoints([])
   }, [server.id])
 
   useEffect(() => {
@@ -200,19 +189,11 @@ export default function ServerHost({
         }
         return prev.length >= 60 ? [...prev.slice(prev.length - 59), pt] : [...prev, pt]
       })
-      setSbLivePoints((prev) => {
-        const pt: TrafficPoint = {
-          time: nowISO, upload: 0, download: 0,
-          upload_rate: liveSbUp, download_rate: liveSbDown,
-          tcp_connections: 0, udp_connections: 0,
-        }
-        return prev.length >= 60 ? [...prev.slice(prev.length - 59), pt] : [...prev, pt]
-      })
     }
     pushPoint()
     const timer = window.setInterval(pushPoint, 3000)
     return () => window.clearInterval(timer)
-  }, [liveHostUp, liveHostDown, liveSbUp, liveSbDown])
+  }, [liveHostUp, liveHostDown])
 
   const openConfigModal = useCallback(() => {
     const curLimit = hostData?.limit ?? server.host_traffic_limit ?? 0
@@ -228,10 +209,21 @@ export default function ServerHost({
     }
     setResetDay(hostData?.reset_day ?? server.host_traffic_reset_day ?? 1)
     setCalcMode(hostData?.calc_mode ?? server.host_traffic_calc_mode ?? 'both')
-    setAdjustMode('set_used')
-    setAdjustGB('')
+    setAdjustUpGB(bytesToGBInput(hostData?.adjust_upload))
+    setAdjustDownGB(bytesToGBInput(hostData?.adjust_download))
     setCfgOpen(true)
   }, [hostData, server])
+
+  const parseGBField = (raw: string, label: string): number | null => {
+    const trimmed = raw.trim()
+    if (trimmed === '') return 0
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      message.error(`${label}必须是有效数字`)
+      return null
+    }
+    return Math.round(parsed * GB)
+  }
 
   const onSaveConfig = async () => {
     let limitBytes = 0
@@ -245,48 +237,34 @@ export default function ServerHost({
       limitBytes = Math.round(parsed * (limitUnit === 'TB' ? TB : GB))
     }
 
-    const body: {
-      limit: number
-      reset_day: number
-      calc_mode: HostTrafficCalcMode
-      adjust?: number
-      set_used?: number
-    } = {
-      limit: limitBytes,
-      reset_day: resetDay,
-      calc_mode: calcMode,
-    }
-
-    const trimmedAdjust = adjustGB.trim()
-    if (trimmedAdjust !== '') {
-      const parsed = Number(trimmedAdjust)
-      if (!Number.isFinite(parsed)) {
-        message.error('流量补偿必须是有效数字')
-        return
-      }
-      if (adjustMode === 'set_used') {
-        if (parsed < 0) {
-          message.error('校准已用流量不能为负数')
-          return
-        }
-        body.set_used = Math.round(parsed * GB)
-      } else {
-        body.adjust = Math.round(parsed * GB)
-      }
-    }
+    const adjustUpBytes = parseGBField(adjustUpGB, '出站流量补偿')
+    if (adjustUpBytes === null) return
+    const adjustDownBytes = parseGBField(adjustDownGB, '入站流量补偿')
+    if (adjustDownBytes === null) return
 
     setCfgSaving(true)
     try {
-      const updated = await updateServerHostTrafficConfig(server.id, body, range)
+      const updated = await updateServerHostTrafficConfig(
+        server.id,
+        {
+          limit: limitBytes,
+          reset_day: resetDay,
+          calc_mode: calcMode,
+          adjust_upload: adjustUpBytes,
+          adjust_download: adjustDownBytes,
+        },
+        range,
+      )
       setHostData(updated)
       onServerPatch?.({
         host_traffic_limit: updated.limit,
         host_traffic_reset_day: updated.reset_day,
         host_traffic_calc_mode: updated.calc_mode,
-        host_traffic_adjust: updated.adjust,
+        host_traffic_adjust_upload: updated.adjust_upload,
+        host_traffic_adjust_download: updated.adjust_download,
       })
       setCfgOpen(false)
-      message.success('整机流量配置已保存')
+      message.success('网络流量设置已保存')
     } catch (err) {
       message.error(errMsg(err))
     } finally {
@@ -297,10 +275,15 @@ export default function ServerHost({
   const onClearAdjust = async () => {
     setCfgSaving(true)
     try {
-      const updated = await updateServerHostTrafficConfig(server.id, { adjust: 0 }, range)
+      const updated = await updateServerHostTrafficConfig(
+        server.id,
+        { adjust_upload: 0, adjust_download: 0 },
+        range,
+      )
       setHostData(updated)
-      onServerPatch?.({ host_traffic_adjust: 0 })
-      setAdjustGB('')
+      onServerPatch?.({ host_traffic_adjust_upload: 0, host_traffic_adjust_download: 0 })
+      setAdjustUpGB('')
+      setAdjustDownGB('')
       message.success('已清除本周期流量补偿')
     } catch (err) {
       message.error(errMsg(err))
@@ -343,19 +326,11 @@ export default function ServerHost({
 
   const controls = (
     <div className="tr-actions">
-      <Segmented<TrafficSource>
-        aria-label="流量统计口径"
-        value={source}
-        onChange={setSource}
-        options={[
-          { value: 'host', label: '整机' },
-          { value: 'singbox', label: 'sing-box' },
-        ]}
-      />
       <Select
         size="small"
-        className="tr-range"
+        className="tr-range sh-range-select"
         aria-label="时间范围"
+        popupMatchSelectWidth={false}
         value={range}
         onChange={(v) => setRange(v as TrafficRange)}
         options={RANGE_OPTIONS}
@@ -367,12 +342,8 @@ export default function ServerHost({
   )
 
   const quotaPct = hostData && hostData.limit > 0 ? Math.min(100, hostData.usage_percent) : 0
-  const activeLivePoints = source === 'host' ? hostLivePoints : sbLivePoints
-  const activeUsagePoints = source === 'host' ? (hostData?.points ?? []) : (sbData?.points ?? [])
-  const activeStepSeconds = source === 'host' ? (hostData?.step_seconds ?? 3600) : (sbData?.step_seconds ?? 3600)
-  const activeRangeDown = source === 'host' ? (hostData?.total_download ?? 0) : (sbData?.download ?? 0)
-  const activeRangeUp = source === 'host' ? (hostData?.total_upload ?? 0) : (sbData?.upload ?? 0)
   const maLegendLabel = range === '7d' || range === '30d' ? '7 日均值' : '均值'
+  const hasAdjust = (hostData?.adjust_upload ?? 0) !== 0 || (hostData?.adjust_download ?? 0) !== 0
 
   return (
     <div className="sh-page">
@@ -485,9 +456,9 @@ export default function ServerHost({
           </div>
         </section>
 
-        <section className="sh-card" aria-label="整机流量配额">
+        <section className="sh-card" aria-label="网络信息">
           <div className="sh-card-head">
-            <h3>整机流量</h3>
+            <h3>网络信息</h3>
             {hostData?.exceeded && <span className="sh-quota-badge">已超限</span>}
           </div>
           <div className="sh-tile-stack">
@@ -545,7 +516,6 @@ export default function ServerHost({
                 </div>
                 <div className="sh-tile-v">
                   {CALC_MODE_SHORT[hostData?.calc_mode ?? server.host_traffic_calc_mode ?? 'both']}
-                  {hostData && hostData.adjust !== 0 ? ` · 补偿 ${formatSignedBytes(hostData.adjust)}` : ''}
                 </div>
               </div>
             </div>
@@ -553,20 +523,17 @@ export default function ServerHost({
         </section>
       </div>
 
-      <RequestState loading={loading} error={error} hasData={!!hostData || !!sbData} onRetry={() => void load()}>
+      <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void load()}>
         <div className="tr-grid" style={{ marginBottom: 0 }}>
           <section className="sh-card tr-panel" aria-label="实时速度">
             <div className="tr-panel-head">
-              <h3>
-                实时速度
-                <span className="tr-panel-note">{source === 'host' ? '整机' : 'sing-box'}</span>
-              </h3>
+              <h3>实时速度</h3>
               <div className="tr-legend">
                 <span><i className="tr-legend-download" />下载</span>
                 <span><i className="tr-legend-upload" />上传</span>
               </div>
             </div>
-            <TrafficTrend points={activeLivePoints} range="15m" stepSeconds={3} mode="rate" />
+            <TrafficTrend points={hostLivePoints} range="15m" stepSeconds={3} mode="rate" />
           </section>
 
           <section className="sh-card tr-panel" aria-label="历史用量">
@@ -574,7 +541,7 @@ export default function ServerHost({
               <h3>
                 历史用量
                 <span className="tr-panel-note">
-                  ↓ {formatBytes(activeRangeDown)} · ↑ {formatBytes(activeRangeUp)}
+                  ↓ {formatBytes(hostData?.total_download ?? 0)} · ↑ {formatBytes(hostData?.total_upload ?? 0)}
                 </span>
               </h3>
               <div className="tr-legend">
@@ -583,11 +550,11 @@ export default function ServerHost({
                 <span><i className="tr-legend-ma" />{maLegendLabel}</span>
               </div>
             </div>
-            {activeUsagePoints.length > 0 ? (
+            {hostData && hostData.points.length > 0 ? (
               <TrafficTrend
-                points={activeUsagePoints}
+                points={hostData.points}
                 range={range}
-                stepSeconds={activeStepSeconds}
+                stepSeconds={hostData.step_seconds}
                 mode="usage"
               />
             ) : (
@@ -598,49 +565,47 @@ export default function ServerHost({
       </RequestState>
 
       {sbData && sbAvailable && (
-        <Section title="入站流量">
-          <Table<PortRow>
-            className="tr-port-table"
-            rowKey="inbound_id"
-            size="middle"
-            tableLayout="fixed"
-            scroll={{ x: compact ? 600 : undefined }}
-            dataSource={portRows}
-            locale={{ emptyText: '暂无入站' }}
-            columns={[
-              { title: '标签', dataIndex: 'tag', width: compact ? 130 : undefined, ellipsis: true, render: (v: string) => <span className="tr-tag-name">{v}</span> },
-              { title: '协议', dataIndex: 'type', width: compact ? 100 : 130, render: (value: string) => <ProtocolTag type={value} /> },
-              { title: '端口', dataIndex: 'port', width: compact ? 76 : 100, sorter: (a, b) => a.port - b.port, render: (v: number) => <span className="mono">{v}</span> },
-              { title: '下载', dataIndex: 'download', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('download'), render: (v: number) => <span className="mono">{formatBytes(v)}</span> },
-              { title: '上传', dataIndex: 'upload', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('upload'), render: (v: number) => <span className="mono muted">{formatBytes(v)}</span> },
-              {
-                title: '合计', align: 'right', width: compact ? 110 : 150, sorter: bytesSorter('total'), defaultSortOrder: 'descend',
-                render: (_: unknown, r) => <span className="mono tr-strong">{formatBytes(r.upload + r.download)}</span>,
-              },
-            ]}
-            summary={() => (unattributedUpload + unattributedDownload > 0 ? (
-              <Table.Summary fixed>
-                <Table.Summary.Row className="tr-summary-row">
-                  <Table.Summary.Cell index={0}><span className="muted">未归属</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={1}><span className="faint">—</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={2}><span className="faint">—</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={3} align="right"><span className="mono">{formatBytes(unattributedDownload)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={4} align="right"><span className="mono muted">{formatBytes(unattributedUpload)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={5} align="right"><span className="mono tr-strong">{formatBytes(unattributedUpload + unattributedDownload)}</span></Table.Summary.Cell>
-                </Table.Summary.Row>
-              </Table.Summary>
-            ) : null)}
-          />
-        </Section>
+        <Table<PortRow>
+          className="tr-port-table"
+          rowKey="inbound_id"
+          size="middle"
+          tableLayout="fixed"
+          scroll={{ x: compact ? 600 : undefined }}
+          dataSource={portRows}
+          locale={{ emptyText: '暂无入站' }}
+          columns={[
+            { title: '标签', dataIndex: 'tag', width: compact ? 130 : undefined, ellipsis: true, render: (v: string) => <span className="tr-tag-name">{v}</span> },
+            { title: '协议', dataIndex: 'type', width: compact ? 100 : 130, render: (value: string) => <ProtocolTag type={value} /> },
+            { title: '端口', dataIndex: 'port', width: compact ? 76 : 100, sorter: (a, b) => a.port - b.port, render: (v: number) => <span className="mono">{v}</span> },
+            { title: '下载', dataIndex: 'download', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('download'), render: (v: number) => <span className="mono">{formatBytes(v)}</span> },
+            { title: '上传', dataIndex: 'upload', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('upload'), render: (v: number) => <span className="mono muted">{formatBytes(v)}</span> },
+            {
+              title: '合计', align: 'right', width: compact ? 110 : 150, sorter: bytesSorter('total'), defaultSortOrder: 'descend',
+              render: (_: unknown, r) => <span className="mono tr-strong">{formatBytes(r.upload + r.download)}</span>,
+            },
+          ]}
+          summary={() => (unattributedUpload + unattributedDownload > 0 ? (
+            <Table.Summary fixed>
+              <Table.Summary.Row className="tr-summary-row">
+                <Table.Summary.Cell index={0}><span className="muted">未归属</span></Table.Summary.Cell>
+                <Table.Summary.Cell index={1}><span className="faint">—</span></Table.Summary.Cell>
+                <Table.Summary.Cell index={2}><span className="faint">—</span></Table.Summary.Cell>
+                <Table.Summary.Cell index={3} align="right"><span className="mono">{formatBytes(unattributedDownload)}</span></Table.Summary.Cell>
+                <Table.Summary.Cell index={4} align="right"><span className="mono muted">{formatBytes(unattributedUpload)}</span></Table.Summary.Cell>
+                <Table.Summary.Cell index={5} align="right"><span className="mono tr-strong">{formatBytes(unattributedUpload + unattributedDownload)}</span></Table.Summary.Cell>
+              </Table.Summary.Row>
+            </Table.Summary>
+          ) : null)}
+        />
       )}
 
       <Modal
         open={cfgOpen}
-        title="整机流量设置"
+        title="流量设置"
         width={MODAL_SM}
         onCancel={() => setCfgOpen(false)}
         footer={[
-          hostData?.adjust ? (
+          hasAdjust ? (
             <Button key="clear" disabled={cfgSaving} onClick={() => void onClearAdjust()}>
               清除补偿
             </Button>
@@ -689,26 +654,28 @@ export default function ServerHost({
             />
           </Form.Item>
 
-          <Form.Item label="本周期流量补偿（跨重置日自动清零）">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <Segmented
-                value={adjustMode}
-                onChange={(v) => {
-                  setAdjustMode(v as 'set_used' | 'adjust')
-                  setAdjustGB('')
-                }}
-                options={[
-                  { value: 'set_used', label: '按当前已用校准' },
-                  { value: 'adjust', label: '按偏移量补偿' },
-                ]}
-              />
-              <Input
-                value={adjustGB}
-                onChange={(e) => setAdjustGB(e.target.value)}
-                placeholder={adjustMode === 'set_used' ? '输入当前实际已用 (GB)，留空不改' : '输入增减偏移量 (+/- GB)，留空不改'}
-                inputMode="decimal"
-                suffix="GB"
-              />
+          <Form.Item label="本周期流量补偿">
+            <div className="sh-adjust-row">
+              <label className="sh-adjust-field">
+                <span>出站</span>
+                <Input
+                  value={adjustUpGB}
+                  onChange={(e) => setAdjustUpGB(e.target.value)}
+                  placeholder="0"
+                  inputMode="decimal"
+                  suffix="GB"
+                />
+              </label>
+              <label className="sh-adjust-field">
+                <span>入站</span>
+                <Input
+                  value={adjustDownGB}
+                  onChange={(e) => setAdjustDownGB(e.target.value)}
+                  placeholder="0"
+                  inputMode="decimal"
+                  suffix="GB"
+                />
+              </label>
             </div>
           </Form.Item>
         </Form>

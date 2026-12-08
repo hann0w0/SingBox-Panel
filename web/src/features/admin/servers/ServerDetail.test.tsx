@@ -195,7 +195,7 @@ it('updates the host detail metrics live when server_status SSE events arrive', 
     interfaces: ['eth0'], upload_rate: 512, download_rate: 1024, peak_upload_rate: 512, peak_download_rate: 1024,
     total_upload: 100, total_download: 200, cycle_start: '2026-12-01T00:00:00Z', next_reset: '2027-01-01T00:00:00Z',
     cycle_upload: 100, cycle_download: 200, cycle_used: 300, limit: 1000, reset_day: 1, calc_mode: 'both',
-    adjust: 0, usage_percent: 30, exceeded: false, points: [],
+    adjust_upload: 0, adjust_download: 0, usage_percent: 30, exceeded: false, points: [],
   })
   vi.mocked(getServerTraffic).mockResolvedValue({
     available: true, range: '24h', step_seconds: 3600, timezone: 'UTC', traffic_reset_day: 1, updated_at: null,

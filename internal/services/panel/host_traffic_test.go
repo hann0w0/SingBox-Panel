@@ -100,9 +100,9 @@ func TestRecordTimestampedHostTrafficAndCycleQuota(t *testing.T) {
 		t.Fatalf("expected trend points to include bucket traffic (400/600), got up=%d down=%d", pointUp, pointDown)
 	}
 
-	// 2. Switch to upload-only + set_used calibration (1500 => adjust=+1100) + limit 2000
-	body := `{"limit":2000,"reset_day":15,"calc_mode":"upload","set_used":1500}`
-	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config", srv.ID), strings.NewReader(body))
+	// 2. Switch to upload-only + per-direction cycle compensation (+1100 upload, +300 download) + limit 2000
+	body := `{"limit":2000,"reset_day":15,"calc_mode":"upload","adjust_upload":1100,"adjust_download":300}`
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config?range=6h", srv.ID), strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
 	router.ServeHTTP(rec2, req)
@@ -113,11 +113,11 @@ func TestRecordTimestampedHostTrafficAndCycleQuota(t *testing.T) {
 	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
 		t.Fatalf("unmarshal put resp: %v", err)
 	}
-	if resp2.CycleUsed != 1500 || resp2.Adjust != 1100 || resp2.ResetDay != 15 || resp2.CalcMode != model.TrafficCalcUpload || resp2.Exceeded {
+	if resp2.Range != "6h" || resp2.CycleUpload != 1500 || resp2.CycleDownload != 900 || resp2.CycleUsed != 1500 || resp2.AdjustUpload != 1100 || resp2.AdjustDownload != 300 || resp2.ResetDay != 15 || resp2.CalcMode != model.TrafficCalcUpload || resp2.Exceeded {
 		t.Fatalf("unexpected updated resp: %+v", resp2)
 	}
 
-	// 3. Cross-cycle reset automatically zeroes out the previous cycle's adjust.
+	// 3. Cross-cycle reset automatically zeroes out the previous cycle's adjustments.
 	var stored model.Server
 	if err := db.First(&stored, srv.ID).Error; err != nil {
 		t.Fatalf("reload server: %v", err)
@@ -127,7 +127,7 @@ func TestRecordTimestampedHostTrafficAndCycleQuota(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildHostTrafficResponse next month: %v", err)
 	}
-	if respNext.Adjust != 0 || respNext.CycleUsed != 0 {
-		t.Fatalf("expected adjust and usage to reset in next cycle, got adjust=%d used=%d", respNext.Adjust, respNext.CycleUsed)
+	if respNext.AdjustUpload != 0 || respNext.AdjustDownload != 0 || respNext.CycleUsed != 0 {
+		t.Fatalf("expected adjustments and usage to reset in next cycle, got upAdj=%d downAdj=%d used=%d", respNext.AdjustUpload, respNext.AdjustDownload, respNext.CycleUsed)
 	}
 }

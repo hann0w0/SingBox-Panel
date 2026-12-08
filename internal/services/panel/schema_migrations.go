@@ -545,6 +545,11 @@ var applicationMigrations = []schemaMigration{
 				Update("host_traffic_calc_mode", model.TrafficCalcBoth).Error
 		},
 	},
+	{
+		version: 51,
+		name:    "per-direction host traffic cycle adjustments",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.Server{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -614,6 +619,7 @@ var migrationReplaySafe = map[uint]bool{
 	48: true,  // AutoMigrate adds inbound sort column with default zero
 	49: true,  // AutoMigrate adds user traffic quota columns with zero/default values
 	50: true,  // AutoMigrate adds host hardware/traffic columns and host traffic tables
+	51: true,  // AutoMigrate adds upload/download cycle adjustment columns
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

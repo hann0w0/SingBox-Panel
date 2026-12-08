@@ -105,7 +105,8 @@ export interface Server {
   host_traffic_limit?: number
   host_traffic_reset_day?: number
   host_traffic_calc_mode?: HostTrafficCalcMode
-  host_traffic_adjust?: number
+  host_traffic_adjust_upload?: number
+  host_traffic_adjust_download?: number
   host_traffic_adjust_cycle?: string
   config_mode: 'managed' | 'raw' | ''
   agent_url: string
@@ -114,7 +115,7 @@ export interface Server {
   updated_at: string
 }
 
-export type TrafficRange = '15m' | '30m' | '1h' | '12h' | '24h' | '7d' | '30d'
+export type TrafficRange = '15m' | '30m' | '1h' | '6h' | '12h' | '24h' | '7d' | '30d'
 
 export interface TrafficPoint {
   time: string
@@ -178,7 +179,8 @@ export interface HostTrafficSeries {
   limit: number
   reset_day: number
   calc_mode: HostTrafficCalcMode
-  adjust: number
+  adjust_upload: number
+  adjust_download: number
   usage_percent: number
   exceeded: boolean
   points: TrafficPoint[]

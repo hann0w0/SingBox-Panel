@@ -266,10 +266,12 @@ type Server struct {
 	HostTrafficLimit        uint64     `gorm:"not null;default:0" json:"host_traffic_limit"`
 	HostTrafficResetDay     int        `gorm:"not null;default:1" json:"host_traffic_reset_day"`
 	HostTrafficCalcMode     string     `gorm:"size:16;not null;default:both" json:"host_traffic_calc_mode"`
-	// HostTrafficAdjust is a signed byte compensation applied only while the
+	// HostTrafficAdjust* are signed byte compensations applied only while the
 	// active cycle start matches HostTrafficAdjustCycle (YYYY-MM-DD in UTC).
-	HostTrafficAdjust      int64  `gorm:"not null;default:0" json:"host_traffic_adjust"`
-	HostTrafficAdjustCycle string `gorm:"size:16" json:"host_traffic_adjust_cycle"`
+	HostTrafficAdjust         int64  `gorm:"not null;default:0" json:"host_traffic_adjust"`
+	HostTrafficAdjustUpload   int64  `gorm:"not null;default:0" json:"host_traffic_adjust_upload"`
+	HostTrafficAdjustDownload int64  `gorm:"not null;default:0" json:"host_traffic_adjust_download"`
+	HostTrafficAdjustCycle    string `gorm:"size:16" json:"host_traffic_adjust_cycle"`
 
 	// FinalOutbound is the default route target (default "direct").
 	FinalOutbound string `gorm:"size:64" json:"final_outbound"`

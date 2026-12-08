@@ -175,14 +175,14 @@ func hostTrafficCycleKey(cycleStart time.Time) string {
 	return cycleStart.UTC().Format("2006-01-02")
 }
 
-func effectiveHostTrafficAdjust(server *model.Server, cycleStart time.Time) int64 {
-	if server == nil || server.HostTrafficAdjust == 0 {
-		return 0
+func effectiveHostTrafficAdjustPair(server *model.Server, cycleStart time.Time) (upAdj, downAdj int64) {
+	if server == nil {
+		return 0, 0
 	}
 	if server.HostTrafficAdjustCycle != hostTrafficCycleKey(cycleStart) {
-		return 0
+		return 0, 0
 	}
-	return server.HostTrafficAdjust
+	return server.HostTrafficAdjustUpload, server.HostTrafficAdjustDownload
 }
 
 func splitHostInterfaces(raw string) []string {
@@ -220,7 +220,8 @@ type hostTrafficResponse struct {
 	Limit            uint64         `json:"limit"`
 	ResetDay         int            `json:"reset_day"`
 	CalcMode         string         `json:"calc_mode"`
-	Adjust           int64          `json:"adjust"`
+	AdjustUpload     int64          `json:"adjust_upload"`
+	AdjustDownload   int64          `json:"adjust_download"`
 	UsagePercent     float64        `json:"usage_percent"`
 	Exceeded         bool           `json:"exceeded"`
 	Points           []trafficPoint `json:"points"`
@@ -306,9 +307,10 @@ func (a *App) buildHostTrafficResponse(server *model.Server, rangeName string, n
 	if err != nil {
 		return nil, err
 	}
-	adjust := effectiveHostTrafficAdjust(server, cycleStart)
-	rawUsed := rawHostTrafficUsage(cycleUp, cycleDown, calcMode)
-	cycleUsed := applyHostTrafficAdjust(rawUsed, adjust)
+	adjustUp, adjustDown := effectiveHostTrafficAdjustPair(server, cycleStart)
+	effectiveUp := applyHostTrafficAdjust(cycleUp, adjustUp)
+	effectiveDown := applyHostTrafficAdjust(cycleDown, adjustDown)
+	cycleUsed := rawHostTrafficUsage(effectiveUp, effectiveDown, calcMode)
 
 	var usagePercent float64
 	var exceeded bool
@@ -337,13 +339,14 @@ func (a *App) buildHostTrafficResponse(server *model.Server, rangeName string, n
 		TotalDownload:    totalDown,
 		CycleStart:       cycleStart,
 		NextReset:        nextReset,
-		CycleUpload:      cycleUp,
-		CycleDownload:    cycleDown,
+		CycleUpload:      effectiveUp,
+		CycleDownload:    effectiveDown,
 		CycleUsed:        cycleUsed,
 		Limit:            server.HostTrafficLimit,
 		ResetDay:         resetDay,
 		CalcMode:         calcMode,
-		Adjust:           adjust,
+		AdjustUpload:     adjustUp,
+		AdjustDownload:   adjustDown,
 		UsagePercent:     usagePercent,
 		Exceeded:         exceeded,
 		Points:           points,
@@ -374,11 +377,11 @@ func (a *App) serverHostTraffic(c *gin.Context) {
 }
 
 type updateHostTrafficConfigReq struct {
-	Limit    *uint64 `json:"limit"`
-	ResetDay *int    `json:"reset_day"`
-	CalcMode *string `json:"calc_mode"`
-	Adjust   *int64  `json:"adjust"`
-	SetUsed  *uint64 `json:"set_used"`
+	Limit          *uint64 `json:"limit"`
+	ResetDay       *int    `json:"reset_day"`
+	CalcMode       *string `json:"calc_mode"`
+	AdjustUpload   *int64  `json:"adjust_upload"`
+	AdjustDownload *int64  `json:"adjust_download"`
 }
 
 func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
@@ -428,26 +431,23 @@ func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
 	cycleStart, _ := trafficCycleBounds(now, resetDay)
 	cycleKey := hostTrafficCycleKey(cycleStart)
 
-	if req.SetUsed != nil {
-		cycleUp, cycleDown, err := queryHostTrafficCycleTotals(a.db, server.ID, cycleStart, now)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
+	if req.AdjustUpload != nil || req.AdjustDownload != nil {
+		curUp, curDown := effectiveHostTrafficAdjustPair(&server, cycleStart)
+		if req.AdjustUpload != nil {
+			curUp = *req.AdjustUpload
 		}
-		rawUsed := rawHostTrafficUsage(cycleUp, cycleDown, server.HostTrafficCalcMode)
-		adjust := int64(*req.SetUsed) - int64(rawUsed)
-		server.HostTrafficAdjust = adjust
-		server.HostTrafficAdjustCycle = cycleKey
-		updates["host_traffic_adjust"] = adjust
-		updates["host_traffic_adjust_cycle"] = cycleKey
-	} else if req.Adjust != nil {
-		server.HostTrafficAdjust = *req.Adjust
-		if *req.Adjust == 0 {
+		if req.AdjustDownload != nil {
+			curDown = *req.AdjustDownload
+		}
+		server.HostTrafficAdjustUpload = curUp
+		server.HostTrafficAdjustDownload = curDown
+		if curUp == 0 && curDown == 0 {
 			server.HostTrafficAdjustCycle = ""
 		} else {
 			server.HostTrafficAdjustCycle = cycleKey
 		}
-		updates["host_traffic_adjust"] = server.HostTrafficAdjust
+		updates["host_traffic_adjust_upload"] = server.HostTrafficAdjustUpload
+		updates["host_traffic_adjust_download"] = server.HostTrafficAdjustDownload
 		updates["host_traffic_adjust_cycle"] = server.HostTrafficAdjustCycle
 	}
 

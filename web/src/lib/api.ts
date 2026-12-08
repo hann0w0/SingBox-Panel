@@ -276,8 +276,8 @@ export interface HostTrafficConfigBody {
   limit?: number
   reset_day?: number
   calc_mode?: HostTrafficCalcMode
-  adjust?: number
-  set_used?: number
+  adjust_upload?: number
+  adjust_download?: number
 }
 export const updateServerHostTrafficConfig = (id: number, body: HostTrafficConfigBody, range: TrafficRange = '24h') =>
   http.put<HostTrafficSeries>(`/api/admin/servers/${id}/host-traffic/config`, body, { params: { range } }).then((r) => r.data)

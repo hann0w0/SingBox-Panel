@@ -45,6 +45,7 @@ var trafficRanges = map[string]trafficRangeConfig{
 	"15m": {duration: 15 * time.Minute, step: time.Minute},
 	"30m": {duration: 30 * time.Minute, step: 2 * time.Minute},
 	"1h":  {duration: time.Hour, step: 2 * time.Minute},
+	"6h":  {duration: 6 * time.Hour, step: 15 * time.Minute},
 	"12h": {duration: 12 * time.Hour, step: 30 * time.Minute},
 	"24h": {duration: 24 * time.Hour, step: time.Hour, hourly: true},
 	"7d":  {duration: 7 * 24 * time.Hour, step: 24 * time.Hour, hourly: true},

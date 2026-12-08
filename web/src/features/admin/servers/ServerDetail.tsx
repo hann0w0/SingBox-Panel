@@ -61,7 +61,6 @@ import { ConfigEditorModal, ImportPreviewModal, InstallSingboxModal } from './Se
 import { NodeFormatsExportModal } from './NodeFormatsModal'
 import { ServerOverviewCard } from './ServerOverviewCard'
 import { useTableRowReorder } from './useTableRowReorder'
-import ServerTraffic from './ServerTraffic'
 import ServerHost from './ServerHost'
 import Logs from '../logs/Logs'
 import { copyToClipboard } from '../../../lib/util'
@@ -79,7 +78,7 @@ function ProtocolTag({ type }: { type: string }) {
   return <span className="ui-tag">{formatProtocolLabel(type) || type}</span>
 }
 
-const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'traffic', 'logs', 'host'] as const
+const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'logs', 'host'] as const
 type DetailSection = typeof DETAIL_SECTIONS[number]
 
 export default function ServerDetail() {
@@ -95,7 +94,7 @@ export default function ServerDetail() {
     if (!patch) return
     setServer((prev) => (prev && prev.id === patch.server_id ? mergeServerLiveStatus(prev, patch) : prev))
   }, [])
-  const liveEnabled = parsedSid !== null && section !== 'traffic' && section !== 'logs'
+  const liveEnabled = parsedSid !== null && section !== 'logs'
   useSSE(liveEnabled ? `/api/admin/servers/${sid}/traffic/live` : '', liveEnabled, onSSEMessage)
   const [pageLoading, setPageLoading] = useState(parsedSid !== null)
   const [loadError, setLoadError] = useState<string | null>(parsedSid === null ? '服务器不存在' : null)
@@ -104,10 +103,14 @@ export default function ServerDetail() {
   const [busy, setBusy] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   useEffect(() => {
+    if (parsedSid !== null && sectionParam === 'traffic') {
+      navigate(`/admin/servers/${parsedSid}/host`, { replace: true })
+      return
+    }
     if (parsedSid !== null && !validSection) {
       navigate(`/admin/servers/${parsedSid}/inbounds`, { replace: true })
     }
-  }, [parsedSid, validSection, navigate])
+  }, [parsedSid, sectionParam, validSection, navigate])
 
   useEffect(() => {
     if (!formOpen || parsedSid === null) return
@@ -1097,7 +1100,6 @@ export default function ServerDetail() {
     inbounds: inboundTable,
     outbounds: outboundTable,
     rules: rulesTable,
-    traffic: <ServerTraffic key={`traffic-${sid}`} serverId={sid} toolbar={tabToolbar} />,
     host: (
       <ServerHost
         key={`host-${sid}`}
@@ -1132,14 +1134,13 @@ export default function ServerDetail() {
             { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
             { key: 'outbounds', label: '出站', count: outbounds.length },
             { key: 'rules', label: '路由', count: rules.length },
-            { key: 'traffic', label: '流量' },
             { key: 'logs', label: '日志' },
             { key: 'host', label: '详情' },
           ]}
         />
         <div className="sd-tab-actions" ref={setTabToolbar} />
         <div className="sd-toolbar-actions">
-          {section !== 'traffic' && section !== 'host' && section !== 'logs' && <>
+          {section !== 'host' && section !== 'logs' && <>
             {server.config_dirty && (
               <Button
                 className="sd-apply-btn"

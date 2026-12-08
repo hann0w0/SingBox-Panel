@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, getServerHostTraffic, listOutbounds, listRules, listServerAuthUsers, reorderInbounds, reorderOutbounds, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, getServerHostTraffic, getServerTraffic, listOutbounds, listRules, listServerAuthUsers, reorderInbounds, reorderOutbounds, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
@@ -13,7 +13,7 @@ import { message } from '../../../components/kit/feedback'
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), getServerHostTraffic: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderInbounds: vi.fn(), reorderOutbounds: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), getServerHostTraffic: vi.fn(), getServerTraffic: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderInbounds: vi.fn(), reorderOutbounds: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -37,7 +37,7 @@ vi.mock('./ServerOverviewCard', () => ({
     </div>
   ),
 }))
-vi.mock('./ServerTraffic', () => ({ default: () => null, TrafficTrend: () => null }))
+vi.mock('./ServerTraffic', () => ({ default: () => null, ProtocolTag: () => null, TrafficTrend: () => null }))
 vi.mock('../logs/Logs', () => ({ default: () => null }))
 
 function deferred<T>() {
@@ -196,6 +196,11 @@ it('updates the host detail metrics live when server_status SSE events arrive', 
     total_upload: 100, total_download: 200, cycle_start: '2026-12-01T00:00:00Z', next_reset: '2027-01-01T00:00:00Z',
     cycle_upload: 100, cycle_download: 200, cycle_used: 300, limit: 1000, reset_day: 1, calc_mode: 'both',
     adjust: 0, usage_percent: 30, exceeded: false, points: [],
+  })
+  vi.mocked(getServerTraffic).mockResolvedValue({
+    available: true, range: '24h', step_seconds: 3600, timezone: 'UTC', traffic_reset_day: 1, updated_at: null,
+    upload: 50, download: 100, upload_rate: 256, download_rate: 512, tcp_connections: 0, udp_connections: 0,
+    points: [], ports: [],
   })
   mount('/admin/servers/1/host')
   expect(await screen.findByText('↓ 1.00 KB/s')).toBeTruthy()

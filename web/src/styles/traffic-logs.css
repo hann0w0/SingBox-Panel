@@ -18,8 +18,8 @@
 .tr-legend { display: inline-flex; align-items: center; gap: 14px; color: var(--console-muted); font-size: 12px; }
 .tr-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .tr-legend i { display: inline-block; width: 12px; height: 2px; border-radius: 2px; }
-.tr-legend-download { background: var(--console-download); }
-.tr-legend-upload { background: var(--console-upload); }
+.tr-legend-download { background: color-mix(in srgb, var(--console-ink) 62%, transparent); }
+.tr-legend-upload { background: color-mix(in srgb, var(--console-ink) 22%, transparent); }
 .tr-legend-ma { border-top: 1.5px dashed var(--console-ink); background: transparent; height: 0 !important; }
 
 .tr-chart { width: 100%; min-width: 0; margin-top: 8px; overflow: hidden; }
@@ -30,10 +30,10 @@
 .tr-line { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; }
 .tr-line-download { stroke: var(--console-download); }
 .tr-line-upload { stroke: var(--console-upload); }
-.tr-bar-download { fill: var(--console-download); transition: opacity 120ms ease; }
-.tr-bar-upload { fill: var(--console-upload); transition: opacity 120ms ease; }
+.tr-bar-download { fill: color-mix(in srgb, var(--console-ink) 62%, transparent); transition: opacity 120ms ease; }
+.tr-bar-upload { fill: color-mix(in srgb, var(--console-ink) 22%, transparent); transition: opacity 120ms ease; }
 .tr-bar-dim { opacity: .45; }
-.tr-ma-line { fill: none; stroke: var(--console-ink); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: .82; }
+.tr-ma-line { fill: none; stroke: var(--console-ink); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: .9; }
 .tr-ma-point { fill: var(--console-ink); stroke: var(--console-container); stroke-width: 2.5; }
 .tr-point { stroke: var(--console-container); stroke-width: 2; }
 .tr-point.tr-line-download { fill: var(--console-download); }

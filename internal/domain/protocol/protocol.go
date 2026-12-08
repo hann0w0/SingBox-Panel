@@ -174,6 +174,9 @@ type RegisterEvt struct {
 	OS                           string  `json:"os"`
 	Arch                         string  `json:"arch"`
 	Kernel                       string  `json:"kernel"`
+	CPUModel                     string  `json:"cpu_model,omitempty"`
+	CPUCores                     int     `json:"cpu_cores,omitempty"`
+	Virtualization               string  `json:"virtualization,omitempty"`
 	PublicIP                     string  `json:"public_ip,omitempty"`
 	PublicIPv4                   *string `json:"public_ipv4,omitempty"`
 	PublicIPv6                   *string `json:"public_ipv6,omitempty"`
@@ -189,8 +192,13 @@ type HeartbeatEvt struct {
 	PublicIPv6     *string          `json:"public_ipv6,omitempty"`
 	TS             int64            `json:"ts"`
 	Load1          float64          `json:"load1"`
+	CPUPercent     float64          `json:"cpu_percent,omitempty"`
 	MemUsed        uint64           `json:"mem_used"`
 	MemTotal       uint64           `json:"mem_total"`
+	SwapUsed       uint64           `json:"swap_used,omitempty"`
+	SwapTotal      uint64           `json:"swap_total,omitempty"`
+	DiskUsed       uint64           `json:"disk_used,omitempty"`
+	DiskTotal      uint64           `json:"disk_total,omitempty"`
 	Uptime         int64            `json:"uptime"`
 	SingboxActive  bool             `json:"singbox_active"`
 	SingboxVersion string           `json:"singbox_version,omitempty"`
@@ -222,6 +230,15 @@ type TrafficSnapshot struct {
 	// Users are per (inbound, authenticated user) byte deltas, reported only by
 	// Agents that read the sing-box API service. Older Agents omit them.
 	Users []UserTrafficSnapshot `json:"users,omitempty"`
+
+	// Host* fields report whole-host non-virtual NIC traffic counters and rates
+	// independently of sing-box availability.
+	HostAvailable     bool     `json:"host_available,omitempty"`
+	HostUploadTotal   uint64   `json:"host_upload_total,omitempty"`
+	HostDownloadTotal uint64   `json:"host_download_total,omitempty"`
+	HostUploadRate    uint64   `json:"host_upload_rate,omitempty"`
+	HostDownloadRate  uint64   `json:"host_download_rate,omitempty"`
+	HostInterfaces    []string `json:"host_interfaces,omitempty"`
 }
 
 // TrafficReport is immutable until acknowledged. Sequence starts at 1 for
@@ -246,10 +263,14 @@ type TrafficTimeBucket struct {
 	Download       uint64                `json:"download"`
 	UploadRate     uint64                `json:"upload_rate"`
 	DownloadRate   uint64                `json:"download_rate"`
-	TCPConnections int                   `json:"tcp_connections"`
-	UDPConnections int                   `json:"udp_connections"`
-	Ports          []PortTrafficSnapshot `json:"ports,omitempty"`
-	Users          []UserTrafficSnapshot `json:"users,omitempty"`
+	TCPConnections   int                   `json:"tcp_connections"`
+	UDPConnections   int                   `json:"udp_connections"`
+	Ports            []PortTrafficSnapshot `json:"ports,omitempty"`
+	Users            []UserTrafficSnapshot `json:"users,omitempty"`
+	HostUpload       uint64                `json:"host_upload,omitempty"`
+	HostDownload     uint64                `json:"host_download,omitempty"`
+	HostUploadRate   uint64                `json:"host_upload_rate,omitempty"`
+	HostDownloadRate uint64                `json:"host_download_rate,omitempty"`
 }
 
 // UserTrafficSnapshot is a delta for one authenticated proxy user on one
@@ -336,12 +357,20 @@ type TrafficEvt struct {
 // MetricsEvt is a lightweight 1s live telemetry frame sent to keep the admin UI
 // responsive without triggering database writes or subprocess probes.
 type MetricsEvt struct {
-	Load1            float64 `json:"load1"`
-	MemUsed          uint64  `json:"mem_used"`
-	MemTotal         uint64  `json:"mem_total"`
-	TrafficAvailable bool    `json:"traffic_available"`
-	UploadRate       uint64  `json:"upload_rate"`
-	DownloadRate     uint64  `json:"download_rate"`
+	Load1                float64 `json:"load1"`
+	CPUPercent           float64 `json:"cpu_percent,omitempty"`
+	MemUsed              uint64  `json:"mem_used"`
+	MemTotal             uint64  `json:"mem_total"`
+	SwapUsed             uint64  `json:"swap_used,omitempty"`
+	SwapTotal            uint64  `json:"swap_total,omitempty"`
+	DiskUsed             uint64  `json:"disk_used,omitempty"`
+	DiskTotal            uint64  `json:"disk_total,omitempty"`
+	TrafficAvailable     bool    `json:"traffic_available"`
+	UploadRate           uint64  `json:"upload_rate"`
+	DownloadRate         uint64  `json:"download_rate"`
+	HostTrafficAvailable bool    `json:"host_traffic_available,omitempty"`
+	HostUploadRate       uint64  `json:"host_upload_rate,omitempty"`
+	HostDownloadRate     uint64  `json:"host_download_rate,omitempty"`
 }
 
 // ProgressEvt is sent during long operations (install, self-update) so the

@@ -77,6 +77,7 @@ const (
 	RoleUser  Role = "user"
 
 	TrafficCalcBoth     = "both"
+	TrafficCalcUpload   = "upload"
 	TrafficCalcDownload = "download"
 	TrafficCalcMax      = "max"
 )
@@ -209,6 +210,9 @@ type Server struct {
 	OS                   string     `gorm:"size:64" json:"os"`
 	Arch                 string     `gorm:"size:32" json:"arch"`
 	Kernel               string     `gorm:"size:64" json:"kernel"`
+	CPUModel             string     `gorm:"size:128" json:"cpu_model"`
+	CPUCores             int        `gorm:"not null;default:0" json:"cpu_cores"`
+	Virtualization       string     `gorm:"size:32" json:"virtualization"`
 	PublicIP             string     `gorm:"size:64" json:"public_ip"`
 	PublicIPv6           string     `gorm:"size:64" json:"public_ipv6"`
 	PublicIPv4UpdatedAt  *time.Time `json:"public_ipv4_updated_at,omitempty"`
@@ -225,8 +229,13 @@ type Server struct {
 	SingboxLatestVersion string     `gorm:"-" json:"singbox_latest_version,omitempty"`
 	Uptime               int64      `json:"uptime"`
 	Load1                float64    `json:"load1"`
+	CPUPercent           float64    `gorm:"not null;default:0" json:"cpu_percent"`
 	MemUsed              uint64     `json:"mem_used"`
 	MemTotal             uint64     `json:"mem_total"`
+	SwapUsed             uint64     `gorm:"not null;default:0" json:"swap_used"`
+	SwapTotal            uint64     `gorm:"not null;default:0" json:"swap_total"`
+	DiskUsed             uint64     `gorm:"not null;default:0" json:"disk_used"`
+	DiskTotal            uint64     `gorm:"not null;default:0" json:"disk_total"`
 
 	// Traffic counters are accumulated from the Agent's loopback Clash API.
 	TrafficAvailable      bool       `gorm:"index" json:"traffic_available"`
@@ -245,6 +254,22 @@ type Server struct {
 	// TrafficResetDay starts each monthly statistics cycle at 00:00 UTC.
 	// Days absent from a month are clamped to that month's final day.
 	TrafficResetDay int `gorm:"not null;default:1" json:"traffic_reset_day"`
+
+	// Whole-host non-virtual NIC traffic counters and billing cycle configuration.
+	HostTrafficAvailable    bool       `gorm:"not null;default:false" json:"host_traffic_available"`
+	HostTrafficUpload       uint64     `gorm:"not null;default:0" json:"host_traffic_upload"`
+	HostTrafficDownload     uint64     `gorm:"not null;default:0" json:"host_traffic_download"`
+	HostTrafficUploadRate   uint64     `gorm:"not null;default:0" json:"host_traffic_upload_rate"`
+	HostTrafficDownloadRate uint64     `gorm:"not null;default:0" json:"host_traffic_download_rate"`
+	HostTrafficUpdatedAt    *time.Time `json:"host_traffic_updated_at"`
+	HostTrafficInterfaces   string     `gorm:"size:255" json:"host_traffic_interfaces"`
+	HostTrafficLimit        uint64     `gorm:"not null;default:0" json:"host_traffic_limit"`
+	HostTrafficResetDay     int        `gorm:"not null;default:1" json:"host_traffic_reset_day"`
+	HostTrafficCalcMode     string     `gorm:"size:16;not null;default:both" json:"host_traffic_calc_mode"`
+	// HostTrafficAdjust is a signed byte compensation applied only while the
+	// active cycle start matches HostTrafficAdjustCycle (YYYY-MM-DD in UTC).
+	HostTrafficAdjust      int64  `gorm:"not null;default:0" json:"host_traffic_adjust"`
+	HostTrafficAdjustCycle string `gorm:"size:16" json:"host_traffic_adjust_cycle"`
 
 	// FinalOutbound is the default route target (default "direct").
 	FinalOutbound string `gorm:"size:64" json:"final_outbound"`
@@ -459,6 +484,35 @@ type TrafficHourly struct {
 // TableName keeps the hourly table name stable.
 func (TrafficHourly) TableName() string { return "traffic_hourly" }
 
+// HostTrafficRecord is one one-minute accounting bucket of whole-host non-virtual NIC traffic.
+type HostTrafficRecord struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	ServerID     uint      `gorm:"not null;uniqueIndex:idx_host_traffic_bucket,priority:1;index" json:"server_id"`
+	Bucket       time.Time `gorm:"not null;uniqueIndex:idx_host_traffic_bucket,priority:2;index" json:"bucket"`
+	Upload       uint64    `gorm:"not null;default:0" json:"upload"`
+	Download     uint64    `gorm:"not null;default:0" json:"download"`
+	UploadRate   uint64    `gorm:"not null;default:0" json:"upload_rate"`
+	DownloadRate uint64    `gorm:"not null;default:0" json:"download_rate"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// HostTrafficHourly is the long-retention hourly rollup of HostTrafficRecord.
+type HostTrafficHourly struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	ServerID     uint      `gorm:"not null;uniqueIndex:idx_host_traffic_hourly_key,priority:1;index" json:"server_id"`
+	Bucket       time.Time `gorm:"not null;uniqueIndex:idx_host_traffic_hourly_key,priority:2;index" json:"bucket"`
+	Upload       uint64    `gorm:"not null;default:0" json:"upload"`
+	Download     uint64    `gorm:"not null;default:0" json:"download"`
+	UploadRate   uint64    `gorm:"not null;default:0" json:"upload_rate"`
+	DownloadRate uint64    `gorm:"not null;default:0" json:"download_rate"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// TableName keeps the host hourly table name stable.
+func (HostTrafficHourly) TableName() string { return "host_traffic_hourly" }
+
 // TrafficUserHourly is one hour of one panel user's traffic on one multi-user
 // inbound, attributed from the sing-box API service connection stream. It is
 // visible to administrators only; nothing here is exposed on the User model.
@@ -599,7 +653,7 @@ type StagedRoutingRetention struct {
 func AllModels() []any {
 	return []any{
 		&User{}, &UserNodeOrder{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
-		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{},
+		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{},
 	}
 }
 

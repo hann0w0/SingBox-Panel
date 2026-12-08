@@ -530,6 +530,21 @@ var applicationMigrations = []schemaMigration{
 		name:    "add user traffic quota settings",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.User{}) },
 	},
+	{
+		version: 50,
+		name:    "host hardware metrics and host traffic tables",
+		up: func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(&model.Server{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}); err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Server{}).Where("host_traffic_reset_day IS NULL OR host_traffic_reset_day < 1 OR host_traffic_reset_day > 31").
+				Update("host_traffic_reset_day", 1).Error; err != nil {
+				return err
+			}
+			return tx.Model(&model.Server{}).Where("host_traffic_calc_mode IS NULL OR host_traffic_calc_mode = ''").
+				Update("host_traffic_calc_mode", model.TrafficCalcBoth).Error
+		},
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -598,6 +613,7 @@ var migrationReplaySafe = map[uint]bool{
 	47: true,  // AutoMigrate of staged_routing_retentions is idempotent across SQLite/MySQL/Postgres
 	48: true,  // AutoMigrate adds inbound sort column with default zero
 	49: true,  // AutoMigrate adds user traffic quota columns with zero/default values
+	50: true,  // AutoMigrate adds host hardware/traffic columns and host traffic tables
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

@@ -857,7 +857,11 @@ func pruneTrafficRecords(db *gorm.DB, now time.Time) error {
 		return err
 	}
 	cursorCutoff := now.UTC().Add(-14 * 24 * time.Hour)
-	return db.Where("updated_at < ?", cursorCutoff).Delete(&model.TrafficReportCursor{}).Error
+	if err := db.Where("updated_at < ?", cursorCutoff).Delete(&model.TrafficReportCursor{}).Error; err != nil {
+		return err
+	}
+	latencyCutoff := now.UTC().Add(-latencyRetention)
+	return db.Where("sampled_at < ?", latencyCutoff).Delete(&model.LatencyRecord{}).Error
 }
 
 // backfillTrafficHourly rebuilds hourly rollups from existing minute rows.

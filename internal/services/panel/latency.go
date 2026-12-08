@@ -1,0 +1,411 @@
+package panel
+
+import (
+	"context"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/hann0w0/singbox-panel/internal/domain/model"
+	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
+)
+
+const (
+	latencyRetention    = 31 * 24 * time.Hour
+	maxLatencyQueryRows = 20000
+	maxLatencyPoints    = 120
+)
+
+func validLatencyType(t string) bool {
+	switch t {
+	case model.LatencyTypeTCP, model.LatencyTypeICMP, model.LatencyTypeHTTP:
+		return true
+	default:
+		return false
+	}
+}
+
+func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.LatencySample, now time.Time) error {
+	if len(samples) == 0 {
+		return nil
+	}
+	rows := make([]model.LatencyRecord, 0, len(samples))
+	for _, s := range samples {
+		if s.TaskID == 0 {
+			continue
+		}
+		ts := now.UTC()
+		if s.SampledAt > 0 {
+			cand := time.Unix(s.SampledAt, 0).UTC()
+			if !cand.Before(now.UTC().Add(-10*time.Minute)) && !cand.After(now.UTC().Add(2*time.Minute)) {
+				ts = cand
+			}
+		}
+		ms := s.LatencyMs
+		if s.Loss || ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
+			ms = -1
+		}
+		rows = append(rows, model.LatencyRecord{
+			ServerID:  serverID,
+			TaskID:    s.TaskID,
+			LatencyMs: ms,
+			Loss:      s.Loss || ms < 0,
+			SampledAt: ts,
+		})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.CreateInBatches(&rows, 100).Error
+}
+
+func (a *App) latencySpecsForServer(serverID uint) ([]protocol.LatencyTaskSpec, error) {
+	var tasks []model.LatencyTask
+	if err := a.db.Where("enabled = ?", true).Order("id ASC").Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	specs := make([]protocol.LatencyTaskSpec, 0, len(tasks))
+	for i := range tasks {
+		if !tasks[i].AppliesToServer(serverID) {
+			continue
+		}
+		specs = append(specs, protocol.LatencyTaskSpec{
+			ID:          tasks[i].ID,
+			Type:        tasks[i].Type,
+			Target:      tasks[i].Target,
+			IntervalSec: tasks[i].IntervalSec,
+		})
+	}
+	return specs, nil
+}
+
+func (a *App) syncLatencyTasksForServer(serverID uint) {
+	if a.hub == nil || !a.hub.IsOnline(serverID) {
+		return
+	}
+	specs, err := a.latencySpecsForServer(serverID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = a.hub.SendCommand(ctx, serverID, protocol.CmdSyncLatencyTasks, protocol.SyncLatencyTasksCmd{Tasks: specs})
+}
+
+func (a *App) syncLatencyTasksAllOnline() {
+	if a.hub == nil {
+		return
+	}
+	var ids []uint
+	if err := a.db.Model(&model.Server{}).Where("online = ?", true).Pluck("id", &ids).Error; err != nil {
+		return
+	}
+	for _, id := range ids {
+		go a.syncLatencyTasksForServer(id)
+	}
+}
+
+type latencyTaskReq struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Target      string `json:"target"`
+	IntervalSec int    `json:"interval_sec"`
+	AllServers  *bool  `json:"all_servers"`
+	ServerIDs   []uint `json:"server_ids"`
+	Enabled     *bool  `json:"enabled"`
+}
+
+func validateLatencyTaskReq(req latencyTaskReq) (name, typ, target string, interval int, errMsg string) {
+	name = strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 64 {
+		return "", "", "", 0, "任务名称不能为空且不超过 64 字符"
+	}
+	typ = strings.ToLower(strings.TrimSpace(req.Type))
+	if typ == "" {
+		typ = model.LatencyTypeTCP
+	}
+	if !validLatencyType(typ) {
+		return "", "", "", 0, "协议类型仅支持 tcp、icmp 或 http"
+	}
+	target = strings.TrimSpace(req.Target)
+	if target == "" || len(target) > 255 {
+		return "", "", "", 0, "监测目标不能为空且不超过 255 字符"
+	}
+	interval = req.IntervalSec
+	if interval == 0 {
+		interval = 60
+	}
+	if interval < 10 || interval > 3600 {
+		return "", "", "", 0, "探测间隔需在 10 到 3600 秒之间"
+	}
+	return name, typ, target, interval, ""
+}
+
+func (a *App) listLatencyTasks(c *gin.Context) {
+	var tasks []model.LatencyTask
+	if err := a.db.Order("id ASC").Find(&tasks).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"tasks": tasks})
+}
+
+func (a *App) createLatencyTask(c *gin.Context) {
+	var req latencyTaskReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	name, typ, target, interval, msg := validateLatencyTaskReq(req)
+	if msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
+		return
+	}
+	allServers := true
+	if req.AllServers != nil {
+		allServers = *req.AllServers
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	task := model.LatencyTask{
+		Name:        name,
+		Type:        typ,
+		Target:      target,
+		IntervalSec: interval,
+		AllServers:  allServers,
+		ServerIDs:   req.ServerIDs,
+		Enabled:     enabled,
+	}
+	if task.ServerIDs == nil {
+		task.ServerIDs = []uint{}
+	}
+	if err := a.db.Create(&task).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	a.syncLatencyTasksAllOnline()
+	c.JSON(http.StatusCreated, gin.H{"task": task})
+}
+
+func (a *App) updateLatencyTask(c *gin.Context) {
+	id, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	var task model.LatencyTask
+	if err := a.db.First(&task, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "latency task not found"})
+		return
+	}
+	var req latencyTaskReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	name, typ, target, interval, msg := validateLatencyTaskReq(req)
+	if msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
+		return
+	}
+	task.Name = name
+	task.Type = typ
+	task.Target = target
+	task.IntervalSec = interval
+	if req.AllServers != nil {
+		task.AllServers = *req.AllServers
+	}
+	if req.ServerIDs != nil {
+		task.ServerIDs = req.ServerIDs
+	}
+	if req.Enabled != nil {
+		task.Enabled = *req.Enabled
+	}
+	if err := a.db.Save(&task).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	a.syncLatencyTasksAllOnline()
+	c.JSON(http.StatusOK, gin.H{"task": task})
+}
+
+func (a *App) deleteLatencyTask(c *gin.Context) {
+	id, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("task_id = ?", id).Delete(&model.LatencyRecord{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.LatencyTask{}, id).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	a.syncLatencyTasksAllOnline()
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+type latencyPoint struct {
+	Time      time.Time `json:"time"`
+	LatencyMs float64   `json:"latency_ms"`
+	Loss      bool      `json:"loss"`
+}
+
+type latencySeries struct {
+	TaskID      uint           `json:"task_id"`
+	Name        string         `json:"name"`
+	Type        string         `json:"type"`
+	Target      string         `json:"target"`
+	IntervalSec int            `json:"interval_sec"`
+	LatestMs    float64        `json:"latest_ms"`
+	AvgMs       float64        `json:"avg_ms"`
+	MinMs       float64        `json:"min_ms"`
+	MaxMs       float64        `json:"max_ms"`
+	LossRate    float64        `json:"loss_rate"`
+	SampleCount int            `json:"sample_count"`
+	Points      []latencyPoint `json:"points"`
+}
+
+type serverLatencyResponse struct {
+	Range  string          `json:"range"`
+	Series []latencySeries `json:"series"`
+}
+
+func downsampleLatencyPoints(records []model.LatencyRecord, maxPoints int) []latencyPoint {
+	if len(records) == 0 {
+		return []latencyPoint{}
+	}
+	if len(records) <= maxPoints {
+		out := make([]latencyPoint, len(records))
+		for i, r := range records {
+			out[i] = latencyPoint{Time: r.SampledAt.UTC(), LatencyMs: r.LatencyMs, Loss: r.Loss}
+		}
+		return out
+	}
+	step := float64(len(records)) / float64(maxPoints)
+	out := make([]latencyPoint, 0, maxPoints)
+	for i := 0; i < maxPoints; i++ {
+		lo := int(math.Floor(float64(i) * step))
+		hi := int(math.Floor(float64(i+1) * step))
+		if hi <= lo {
+			hi = lo + 1
+		}
+		if hi > len(records) {
+			hi = len(records)
+		}
+		var sum float64
+		var okCount int
+		for _, r := range records[lo:hi] {
+			if !r.Loss && r.LatencyMs >= 0 {
+				sum += r.LatencyMs
+				okCount++
+			}
+		}
+		mid := records[lo+(hi-lo)/2].SampledAt.UTC()
+		if okCount == 0 {
+			out = append(out, latencyPoint{Time: mid, LatencyMs: -1, Loss: true})
+		} else {
+			out = append(out, latencyPoint{Time: mid, LatencyMs: math.Round(sum/float64(okCount)*10) / 10, Loss: false})
+		}
+	}
+	return out
+}
+
+func (a *App) serverLatency(c *gin.Context) {
+	id, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	rangeName := c.DefaultQuery("range", "24h")
+	cfg, exists := trafficRanges[rangeName]
+	if !exists {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid range"})
+		return
+	}
+	var tasks []model.LatencyTask
+	if err := a.db.Where("enabled = ?", true).Order("id ASC").Find(&tasks).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	var applicable []model.LatencyTask
+	taskIDs := make([]uint, 0, len(tasks))
+	for i := range tasks {
+		if tasks[i].AppliesToServer(id) {
+			applicable = append(applicable, tasks[i])
+			taskIDs = append(taskIDs, tasks[i].ID)
+		}
+	}
+	if len(applicable) == 0 {
+		c.JSON(http.StatusOK, serverLatencyResponse{Range: rangeName, Series: []latencySeries{}})
+		return
+	}
+	since := time.Now().UTC().Add(-cfg.duration)
+	var records []model.LatencyRecord
+	if err := a.db.Where("server_id = ? AND task_id IN ? AND sampled_at >= ?", id, taskIDs, since).
+		Order("sampled_at ASC").
+		Limit(maxLatencyQueryRows).
+		Find(&records).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	byTask := make(map[uint][]model.LatencyRecord, len(applicable))
+	for _, r := range records {
+		byTask[r.TaskID] = append(byTask[r.TaskID], r)
+	}
+	series := make([]latencySeries, 0, len(applicable))
+	for _, task := range applicable {
+		recs := byTask[task.ID]
+		s := latencySeries{
+			TaskID:      task.ID,
+			Name:        task.Name,
+			Type:        task.Type,
+			Target:      task.Target,
+			IntervalSec: task.IntervalSec,
+			LatestMs:    -1,
+			SampleCount: len(recs),
+			Points:      downsampleLatencyPoints(recs, maxLatencyPoints),
+		}
+		var sum float64
+		var okCount, lossCount int
+		minMs := math.MaxFloat64
+		var maxMs float64
+		for _, r := range recs {
+			if r.Loss || r.LatencyMs < 0 {
+				lossCount++
+				continue
+			}
+			okCount++
+			sum += r.LatencyMs
+			if r.LatencyMs < minMs {
+				minMs = r.LatencyMs
+			}
+			if r.LatencyMs > maxMs {
+				maxMs = r.LatencyMs
+			}
+			s.LatestMs = math.Round(r.LatencyMs*10) / 10
+		}
+		if len(recs) > 0 {
+			last := recs[len(recs)-1]
+			if last.Loss || last.LatencyMs < 0 {
+				s.LatestMs = -1
+			} else {
+				s.LatestMs = math.Round(last.LatencyMs*10) / 10
+			}
+			s.LossRate = math.Round(float64(lossCount)*1000/float64(len(recs))) / 10
+		}
+		if okCount > 0 {
+			s.AvgMs = math.Round(sum/float64(okCount)*10) / 10
+			s.MinMs = math.Round(minMs*10) / 10
+			s.MaxMs = math.Round(maxMs*10) / 10
+		}
+		series = append(series, s)
+	}
+	c.JSON(http.StatusOK, serverLatencyResponse{Range: rangeName, Series: series})
+}

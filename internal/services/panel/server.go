@@ -136,6 +136,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		// result must run asynchronously so that pump can receive the response.
 		go orch.PushConfigOnReconnect(serverID)
 		go a.resumeLogStream(serverID)
+		go a.syncLatencyTasksForServer(serverID)
 	}
 	hub.AfterStatsCapabilityChange = func(serverID uint) {
 		go orch.PushConfigOnReconnect(serverID)
@@ -261,6 +262,11 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/servers/:id/traffic/live", a.handleTrafficSSE)
 		admin.GET("/servers/:id/host-traffic", a.serverHostTraffic)
 		admin.PUT("/servers/:id/host-traffic/config", a.updateServerHostTrafficConfig)
+		admin.GET("/servers/:id/latency", a.serverLatency)
+		admin.GET("/latency-tasks", a.listLatencyTasks)
+		admin.POST("/latency-tasks", a.createLatencyTask)
+		admin.PUT("/latency-tasks/:id", a.updateLatencyTask)
+		admin.DELETE("/latency-tasks/:id", a.deleteLatencyTask)
 		admin.GET("/servers/:id/logs", a.serverLogs)
 		admin.PUT("/servers/:id/log-level", a.setLogLevel)
 		admin.POST("/servers/:id/stream-logs", a.streamLogs)

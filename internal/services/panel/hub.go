@@ -600,6 +600,13 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 		if env.Decode(&e) == nil {
 			h.live.publishLog(serverID, e)
 		}
+	case protocol.EvtLatencyReport:
+		var e protocol.LatencyReportEvt
+		if env.Decode(&e) == nil && len(e.Samples) > 0 {
+			if err := recordLatencySamples(h.db, serverID, e.Samples, time.Now()); err != nil {
+				log.Printf("latency: record server %d: %v", serverID, err)
+			}
+		}
 	}
 }
 

@@ -31,6 +31,7 @@ type Agent struct {
 	client    *Client
 	traffic   *trafficSampler
 	logStream *logStreamer
+	latency   *latencyRunner
 	// Only one delta-bearing report may be queued until its write completes.
 	trafficReportInFlight atomic.Bool
 	addressMu             sync.Mutex
@@ -56,6 +57,9 @@ func New(cfg Config) *Agent {
 		logStream: newLogStreamer(),
 	}
 	a.client = NewClient(cfg.PanelURL, cfg.Token, cfg.Insecure)
+	a.latency = newLatencyRunner(func(samples []protocol.LatencySample) {
+		a.client.sendEvent(protocol.EvtLatencyReport, protocol.LatencyReportEvt{Samples: samples}, nil)
+	})
 	a.client.Register = a.register
 	a.client.Heartbeat = a.heartbeat
 	a.client.OnCommand = a.onCommand
@@ -87,6 +91,7 @@ func (a *Agent) Run(ctx context.Context) {
 	// Push lightweight 1s live metrics (rates + /proc load/memory) for smooth UI
 	// updates. Handled purely in memory on the panel without database writes.
 	bg.Go(func() { a.liveMetricsLoop(ctx) })
+	bg.Go(func() { a.latency.start(ctx) })
 	// Ensure log stream stops when the agent exits.
 	bg.Go(func() {
 		<-ctx.Done()
@@ -383,6 +388,16 @@ func (a *Agent) onCommand(ctx context.Context, env protocol.Envelope) protocol.C
 
 	case protocol.CmdGetConfig:
 		return buildGetConfigResult(env.ID, getConfigPath, getConfigSourcePath, protocol.MaxEnvelopePayloadSize, protocol.MaxEnvelopeMessageSize)
+
+	case protocol.CmdSyncLatencyTasks:
+		var c protocol.SyncLatencyTasksCmd
+		if err := env.Decode(&c); err != nil {
+			return decodeResult(env.ID, err)
+		}
+		if a.latency != nil {
+			a.latency.sync(c.Tasks)
+		}
+		return protocol.CommandResultEvt{ID: env.ID, OK: true}
 
 	default:
 		return protocol.CommandResultEvt{ID: env.ID, OK: false, Error: "unknown command " + string(env.Type)}

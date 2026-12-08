@@ -213,6 +213,33 @@
 }
 .sh-range-select { min-width: 86px; }
 
+.sh-port-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sh-port-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--console-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-port-num {
+  font-size: 11px;
+  font-family: var(--app-mono);
+  color: var(--console-faint);
+}
+.sh-port-empty {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  color: var(--console-faint);
+  font-size: 13px;
+}
+
 @media (max-width: 1024px) {
   .sh-two-col { grid-template-columns: 1fr; }
 }

@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react'
-import { Button, Form, Grid, Input, Modal, Select, Table, message } from '../../../components/kit'
+import { Button, Form, Input, Modal, Select, message } from '../../../components/kit'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
 import {
@@ -70,9 +70,6 @@ const RESET_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
 
 type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>
 
-const bytesSorter = <T extends { upload: number; download: number }>(key: 'upload' | 'download' | 'total') =>
-  (a: T, b: T) => (key === 'total' ? a.upload + a.download - (b.upload + b.download) : a[key] - b[key])
-
 function pct(used: number, total: number): number {
   if (!total || total <= 0) return 0
   return Math.max(0, Math.min(100, (used / total) * 100))
@@ -119,9 +116,6 @@ export default function ServerHost({
   toolbar?: HTMLElement | null
   onServerPatch?: (patch: Partial<Server>) => void
 }) {
-  const screens = Grid.useBreakpoint()
-  const compact = !screens.md
-
   const [range, setRange] = useState<TrafficRange>('24h')
   const [hostData, setHostData] = useState<HostTrafficSeries | null>(null)
   const [sbData, setSbData] = useState<TrafficSeries | null>(null)
@@ -316,13 +310,15 @@ export default function ServerHost({
 
   const portRows: PortRow[] = useMemo(() => {
     if (!sbData?.ports) return []
-    return sbData.ports.map((p) => ({
-      inbound_id: p.inbound_id, tag: p.tag, port: p.port, type: p.type, upload: p.upload, download: p.download,
-    }))
+    return sbData.ports
+      .map((p) => ({
+        inbound_id: p.inbound_id, tag: p.tag, port: p.port, type: p.type, upload: p.upload, download: p.download,
+      }))
+      .sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
   }, [sbData])
   const unattributedUpload = sbData?.unattributed_upload ?? 0
   const unattributedDownload = sbData?.unattributed_download ?? 0
-  const sbAvailable = !!sbData && (!!sbData.available || !!sbData.updated_at)
+  const sbTotalBytes = (sbData?.upload ?? 0) + (sbData?.download ?? 0)
 
   const controls = (
     <div className="tr-actions">
@@ -541,7 +537,7 @@ export default function ServerHost({
               <h3>
                 历史用量
                 <span className="tr-panel-note">
-                  ↓ {formatBytes(hostData?.total_download ?? 0)} · ↑ {formatBytes(hostData?.total_upload ?? 0)}
+                  ↓ {formatBytes(sbData?.download ?? 0)} · ↑ {formatBytes(sbData?.upload ?? 0)}
                 </span>
               </h3>
               <div className="tr-legend">
@@ -550,11 +546,11 @@ export default function ServerHost({
                 <span><i className="tr-legend-ma" />{maLegendLabel}</span>
               </div>
             </div>
-            {hostData && hostData.points.length > 0 ? (
+            {sbData && sbData.points.length > 0 ? (
               <TrafficTrend
-                points={hostData.points}
+                points={sbData.points}
                 range={range}
-                stepSeconds={hostData.step_seconds}
+                stepSeconds={sbData.step_seconds}
                 mode="usage"
               />
             ) : (
@@ -564,40 +560,65 @@ export default function ServerHost({
         </div>
       </RequestState>
 
-      {sbData && sbAvailable && (
-        <Table<PortRow>
-          className="tr-port-table"
-          rowKey="inbound_id"
-          size="middle"
-          tableLayout="fixed"
-          scroll={{ x: compact ? 600 : undefined }}
-          dataSource={portRows}
-          locale={{ emptyText: '暂无入站' }}
-          columns={[
-            { title: '标签', dataIndex: 'tag', width: compact ? 130 : undefined, ellipsis: true, render: (v: string) => <span className="tr-tag-name">{v}</span> },
-            { title: '协议', dataIndex: 'type', width: compact ? 100 : 130, render: (value: string) => <ProtocolTag type={value} /> },
-            { title: '端口', dataIndex: 'port', width: compact ? 76 : 100, sorter: (a, b) => a.port - b.port, render: (v: number) => <span className="mono">{v}</span> },
-            { title: '下载', dataIndex: 'download', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('download'), render: (v: number) => <span className="mono">{formatBytes(v)}</span> },
-            { title: '上传', dataIndex: 'upload', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('upload'), render: (v: number) => <span className="mono muted">{formatBytes(v)}</span> },
-            {
-              title: '合计', align: 'right', width: compact ? 110 : 150, sorter: bytesSorter('total'), defaultSortOrder: 'descend',
-              render: (_: unknown, r) => <span className="mono tr-strong">{formatBytes(r.upload + r.download)}</span>,
-            },
-          ]}
-          summary={() => (unattributedUpload + unattributedDownload > 0 ? (
-            <Table.Summary fixed>
-              <Table.Summary.Row className="tr-summary-row">
-                <Table.Summary.Cell index={0}><span className="muted">未归属</span></Table.Summary.Cell>
-                <Table.Summary.Cell index={1}><span className="faint">—</span></Table.Summary.Cell>
-                <Table.Summary.Cell index={2}><span className="faint">—</span></Table.Summary.Cell>
-                <Table.Summary.Cell index={3} align="right"><span className="mono">{formatBytes(unattributedDownload)}</span></Table.Summary.Cell>
-                <Table.Summary.Cell index={4} align="right"><span className="mono muted">{formatBytes(unattributedUpload)}</span></Table.Summary.Cell>
-                <Table.Summary.Cell index={5} align="right"><span className="mono tr-strong">{formatBytes(unattributedUpload + unattributedDownload)}</span></Table.Summary.Cell>
-              </Table.Summary.Row>
-            </Table.Summary>
-          ) : null)}
-        />
-      )}
+      <div className="sh-two-col">
+        <section className="sh-card" aria-label="端口流量">
+          <div className="sh-card-head">
+            <h3>端口流量</h3>
+            {sbTotalBytes > 0 && <span className="sh-tile-extra">合计 {formatBytes(sbTotalBytes)}</span>}
+          </div>
+          {portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
+            <div className="sh-tile-stack">
+              {portRows.map((row) => {
+                const sum = row.upload + row.download
+                const share = sbTotalBytes > 0 ? Math.min(100, (sum / sbTotalBytes) * 100) : 0
+                return (
+                  <div className="sh-tile" key={row.inbound_id}>
+                    {share > 0 && <div className="sh-tile-fill" style={{ width: `${share}%` }} />}
+                    <div className="sh-tile-top">
+                      <span className="sh-port-head">
+                        <span className="sh-port-name">{row.tag}</span>
+                        <ProtocolTag type={row.type} />
+                        <span className="sh-port-num">:{row.port}</span>
+                      </span>
+                      <span className="sh-tile-extra">
+                        ↑ {formatBytes(row.upload)} · ↓ {formatBytes(row.download)}
+                      </span>
+                    </div>
+                    <div className="sh-tile-v is-mono">
+                      {formatBytes(sum)}
+                      {sbTotalBytes > 0 && <span className="sh-tile-v-sub">({share.toFixed(1)}%)</span>}
+                    </div>
+                  </div>
+                )
+              })}
+              {unattributedUpload + unattributedDownload > 0 && (
+                <div className="sh-tile">
+                  <div className="sh-tile-top">
+                    <span className="sh-port-head">
+                      <span className="sh-port-name">未归属</span>
+                    </span>
+                    <span className="sh-tile-extra">
+                      ↑ {formatBytes(unattributedUpload)} · ↓ {formatBytes(unattributedDownload)}
+                    </span>
+                  </div>
+                  <div className="sh-tile-v is-mono">
+                    {formatBytes(unattributedUpload + unattributedDownload)}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="sh-port-empty">暂无端口流量</div>
+          )}
+        </section>
+
+        <section className="sh-card" aria-label="延迟监测">
+          <div className="sh-card-head">
+            <h3>延迟监测</h3>
+          </div>
+          <div className="sh-port-empty">暂未配置延迟监测任务</div>
+        </section>
+      </div>
 
       <Modal
         open={cfgOpen}

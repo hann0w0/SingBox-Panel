@@ -65,7 +65,7 @@ import ServerHost from './ServerHost'
 import Logs from '../logs/Logs'
 import { copyToClipboard } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
-import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
+import { Status, StatusDetail } from '../../../components/kit/Page'
 import '../../../styles/server-detail.css'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_MD } from '../../../components/kit/modal'
@@ -849,7 +849,6 @@ export default function ServerDetail() {
     return <RequestState loading={pageLoading} error={loadError} hasData={false} onRetry={loadCurrentServer}><span /></RequestState>
   }
   const finalOutbound = server.final_outbound || 'direct'
-  const goSection = (key: string) => navigate(key === 'host' ? `/admin/servers/${sid}` : `/admin/servers/${sid}/${key}`, { replace: true })
   const addButton: Partial<Record<DetailSection, ReactNode>> = {
     inbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setEditing(null); setFormOpen(true) }}>新增入站</Button>,
     outbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setObEditing(null); setObOpen(true) }}>新增出站</Button>,
@@ -1125,19 +1124,6 @@ export default function ServerDetail() {
     <RequestState loading={pageLoading} error={loadError || sectionError} hasData onRetry={loadCurrentServer}>
     <div className="sd-page">
       <div className="sd-toolbar">
-        <Pills
-          label="服务器"
-          active={section}
-          onChange={goSection}
-          actions={undefined}
-          items={[
-            { key: 'host', label: '概览' },
-            { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
-            { key: 'outbounds', label: '出站', count: outbounds.length },
-            { key: 'rules', label: '路由', count: rules.length },
-            { key: 'logs', label: '日志' },
-          ]}
-        />
         <div className="sd-tab-actions" ref={setTabToolbar} />
         <div className="sd-toolbar-actions">
           {section !== 'host' && section !== 'logs' && <>

@@ -198,9 +198,29 @@ export default function AppLayout() {
           <AccountBar scope={admin ? 'admin' : 'user'} />
         </div>
       </div>
-      {admin && <nav className="app-nav" aria-label="主导航">
-        {ADMIN_NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `app-nav-link${isActive ? ' is-active' : ''}`}>{item.label}</NavLink>)}
-      </nav>}
+      {admin && (serverMatch ? (
+        <nav className="app-nav" aria-label="服务器">
+          {[
+            { key: 'host', to: `/admin/servers/${serverMatch[1]}`, label: '概览' },
+            { key: 'inbounds', to: `/admin/servers/${serverMatch[1]}/inbounds`, label: '入站' },
+            { key: 'outbounds', to: `/admin/servers/${serverMatch[1]}/outbounds`, label: '出站' },
+            { key: 'rules', to: `/admin/servers/${serverMatch[1]}/rules`, label: '路由' },
+            { key: 'logs', to: `/admin/servers/${serverMatch[1]}/logs`, label: '日志' },
+          ].map((item) => {
+            const current = pathname.split('/')[4] || 'host'
+            const active = current === item.key || (item.key === 'host' && current === 'traffic')
+            return (
+              <Link key={item.key} to={item.to} className={`app-nav-link${active ? ' is-active' : ''}`}>
+                {item.label}
+              </Link>
+            )
+          })}
+        </nav>
+      ) : (
+        <nav className="app-nav" aria-label="主导航">
+          {ADMIN_NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `app-nav-link${isActive ? ' is-active' : ''}`}>{item.label}</NavLink>)}
+        </nav>
+      ))}
     </header>
     <main className="app-main"><div className="app-route"><Outlet /></div></main>
   </div>

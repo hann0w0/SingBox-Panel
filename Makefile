@@ -1,6 +1,6 @@
-VERSION ?= v1.0.23
+VERSION ?= v1.0.24
 COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
-AGENT_VERSION ?= $(shell cat cmd/agent/VERSION 2>/dev/null || echo "v1.0.23")
+AGENT_VERSION ?= $(shell cat cmd/agent/VERSION 2>/dev/null || echo "v1.0.24")
 PANEL_LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 AGENT_LDFLAGS := -s -w -X main.version=$(AGENT_VERSION)
 DIST := dist

@@ -109,7 +109,6 @@ export default function ServerHost({
   onServerPatch?: (patch: Partial<Server>) => void
 }) {
   const [range, setRange] = useState<TrafficRange>('24h')
-  const [chartMode, setChartMode] = useState<'rate' | 'usage'>('rate')
   const [data, setData] = useState<HostTrafficSeries | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -270,14 +269,6 @@ export default function ServerHost({
 
   const controls = (
     <div className="tr-actions">
-      <Segmented
-        value={chartMode}
-        onChange={(v) => setChartMode(v as 'rate' | 'usage')}
-        options={[
-          { value: 'rate', label: '速率' },
-          { value: 'usage', label: '用量' },
-        ]}
-      />
       <Select
         size="small"
         className="tr-range"
@@ -478,7 +469,7 @@ export default function ServerHost({
           <section className="sh-card tr-panel" aria-label="整机流量趋势">
             <div className="tr-panel-head">
               <h3>
-                {chartMode === 'rate' ? '整机速率趋势' : '整机用量趋势'}
+                整机用量趋势
                 <span className="tr-panel-note">
                   区间下行 {formatBytes(data.total_download)} · 上行 {formatBytes(data.total_upload)}
                 </span>
@@ -486,7 +477,7 @@ export default function ServerHost({
               <div className="tr-legend">
                 <span><i className="tr-legend-download" />下载</span>
                 <span><i className="tr-legend-upload" />上传</span>
-                {chartMode === 'usage' && <span><i className="tr-legend-ma" />{range === '7d' || range === '30d' ? '7 日均值' : '均值'}</span>}
+                <span><i className="tr-legend-ma" />{range === '7d' || range === '30d' ? '7 日均值' : '均值'}</span>
               </div>
             </div>
             {data.points.length > 0 ? (
@@ -494,7 +485,7 @@ export default function ServerHost({
                 points={data.points}
                 range={data.range}
                 stepSeconds={data.step_seconds}
-                mode={chartMode}
+                mode="usage"
               />
             ) : (
               <div className="tr-chart-empty">暂无整机流量数据</div>

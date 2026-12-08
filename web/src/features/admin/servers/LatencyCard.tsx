@@ -35,8 +35,6 @@ const TYPE_OPTIONS: { value: LatencyProbeType; label: string }[] = [
 ]
 
 const LATENCY_RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
-  { value: '1h', label: '1小时' },
-  { value: '6h', label: '6小时' },
   { value: '24h', label: '1天' },
   { value: '7d', label: '7天' },
   { value: '30d', label: '30天' },

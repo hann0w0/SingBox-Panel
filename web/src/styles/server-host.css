@@ -228,82 +228,49 @@
 .sh-port-scroll {
   max-height: 266px;
   overflow-y: auto;
-  padding-right: 4px;
   scrollbar-width: thin;
 }
-.sh-port-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: calc(var(--app-radius) - 2px);
-  background: var(--console-surface);
-  flex: none;
-}
-.sh-port-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-.sh-port-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.sh-port-name {
+.sh-port-table {
+  width: 100%;
+  border-collapse: collapse;
   font-size: 13px;
+  table-layout: fixed;
+}
+.sh-port-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--console-container);
+  color: var(--console-faint);
+  font-size: 12px;
   font-weight: 500;
+  text-align: left;
+  padding: 0 8px 10px;
+  border-bottom: 1px solid var(--console-border);
+}
+.sh-port-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--console-border);
   color: var(--console-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sh-port-num {
-  font-size: 11px;
-  font-family: var(--app-mono);
-  color: var(--console-faint);
-}
-.sh-port-total {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
+.sh-port-table tbody tr:last-child td { border-bottom: 0; }
+.sh-port-table th:first-child,
+.sh-port-table td:first-child { padding-left: 0; }
+.sh-port-table th:last-child,
+.sh-port-table td:last-child { padding-right: 0; }
+.sh-port-table .is-num {
+  text-align: right;
   font-family: var(--app-mono);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex: none;
 }
-.sh-port-total strong {
-  font-size: 13px;
-  font-weight: 600;
+.sh-port-table .is-muted { color: var(--console-muted); }
+.sh-port-table .is-strong { font-weight: 600; color: var(--console-ink); }
+.sh-port-name {
+  font-weight: 500;
   color: var(--console-ink);
-}
-.sh-port-total span {
-  font-size: 11px;
-  color: var(--console-faint);
-}
-.sh-port-bar {
-  height: 3px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--console-ink) 8%, transparent);
-  overflow: hidden;
-}
-.sh-port-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--console-ink) 58%, transparent);
-  transition: width 200ms ease;
-}
-.sh-port-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 11px;
-  font-family: var(--app-mono);
-  color: var(--console-muted);
-  font-variant-numeric: tabular-nums;
 }
 .sh-port-empty {
   display: grid;

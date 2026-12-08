@@ -44,8 +44,6 @@ const GB = 1024 * 1024 * 1024
 const TB = 1024 * GB
 
 const RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
-  { value: '1h', label: '1小时' },
-  { value: '6h', label: '6小时' },
   { value: '24h', label: '1天' },
   { value: '7d', label: '7天' },
   { value: '30d', label: '30天' },
@@ -553,130 +551,119 @@ export default function ServerHost({
 
       <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void loadHost()}>
         <div className="sh-two-col">
-          <section className="sh-card tr-panel" aria-label="实时速度">
+          <section className="sh-card tr-panel" aria-label="历史用量">
             <div className="sh-card-head">
-              <h3>实时速度</h3>
-              <div className="tr-legend">
-                <span><i className="tr-legend-download" />下载</span>
-                <span><i className="tr-legend-upload" />上传</span>
+              <h3>
+                历史用量
+                <span className="tr-panel-note">
+                  ↓ {formatBytes(usageData?.download ?? 0)} · ↑ {formatBytes(usageData?.upload ?? 0)}
+                </span>
+              </h3>
+              <div className="sh-card-head-ops">
+                <div className="tr-legend">
+                  <span><i className="tr-legend-download" />下载</span>
+                  <span><i className="tr-legend-upload" />上传</span>
+                  <span><i className="tr-legend-ma" />{maLegendLabel}</span>
+                </div>
+                <Select
+                  size="small"
+                  className="sh-inline-range"
+                  aria-label="历史用量时间范围"
+                  popupMatchSelectWidth={false}
+                  value={usageRange}
+                  onChange={(v) => setUsageRange(v as TrafficRange)}
+                  options={RANGE_OPTIONS}
+                />
               </div>
             </div>
-            <TrafficTrend points={hostLivePoints} range="15m" stepSeconds={3} mode="rate" />
+            {usageData && usageData.points.length > 0 ? (
+              <TrafficTrend
+                points={usageData.points}
+                range={usageRange}
+                stepSeconds={usageData.step_seconds}
+                mode="usage"
+              />
+            ) : (
+              <div className="tr-chart-empty">暂无流量数据</div>
+            )}
           </section>
 
-          <LatencyCard
-            serverId={server.id}
-            manageOpen={latencyManageOpen}
-            onManageClose={() => setLatencyManageOpen(false)}
-          />
+          <section className="sh-card" aria-label="端口流量">
+            <div className="sh-card-head">
+              <h3>
+                端口流量
+                {portTotalBytes > 0 && <span className="tr-panel-note">合计 {formatBytes(portTotalBytes)}</span>}
+              </h3>
+              <div className="sh-card-head-ops">
+                <Select
+                  size="small"
+                  className="sh-inline-range"
+                  aria-label="端口流量时间范围"
+                  popupMatchSelectWidth={false}
+                  value={portRange}
+                  onChange={(v) => setPortRange(v as TrafficRange)}
+                  options={RANGE_OPTIONS}
+                />
+              </div>
+            </div>
+            {portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
+              <div className="sh-port-scroll">
+                <table className="sh-port-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '26%' }}>标签</th>
+                      <th style={{ width: '22%' }}>协议</th>
+                      <th className="is-num" style={{ width: '17%' }}>入站</th>
+                      <th className="is-num" style={{ width: '17%' }}>出站</th>
+                      <th className="is-num" style={{ width: '18%' }}>总和</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {portRows.map((row) => (
+                      <tr key={row.inbound_id}>
+                        <td className="sh-port-name" title={row.tag}>{row.tag}</td>
+                        <td><ProtocolTag type={row.type} /></td>
+                        <td className="is-num">{formatBytes(row.download)}</td>
+                        <td className="is-num is-muted">{formatBytes(row.upload)}</td>
+                        <td className="is-num is-strong">{formatBytes(row.upload + row.download)}</td>
+                      </tr>
+                    ))}
+                    {unattributedUpload + unattributedDownload > 0 && (
+                      <tr>
+                        <td className="is-muted">未归属</td>
+                        <td className="is-muted">—</td>
+                        <td className="is-num">{formatBytes(unattributedDownload)}</td>
+                        <td className="is-num is-muted">{formatBytes(unattributedUpload)}</td>
+                        <td className="is-num is-strong">{formatBytes(unattributedUpload + unattributedDownload)}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="sh-port-empty">暂无端口流量</div>
+            )}
+          </section>
         </div>
       </RequestState>
 
       <div className="sh-two-col">
-        <section className="sh-card tr-panel" aria-label="历史用量">
+        <section className="sh-card tr-panel" aria-label="实时速度">
           <div className="sh-card-head">
-            <h3>
-              历史用量
-              <span className="tr-panel-note">
-                ↓ {formatBytes(usageData?.download ?? 0)} · ↑ {formatBytes(usageData?.upload ?? 0)}
-              </span>
-            </h3>
-            <div className="sh-card-head-ops">
-              <div className="tr-legend">
-                <span><i className="tr-legend-download" />下载</span>
-                <span><i className="tr-legend-upload" />上传</span>
-                <span><i className="tr-legend-ma" />{maLegendLabel}</span>
-              </div>
-              <Select
-                size="small"
-                className="sh-inline-range"
-                aria-label="历史用量时间范围"
-                popupMatchSelectWidth={false}
-                value={usageRange}
-                onChange={(v) => setUsageRange(v as TrafficRange)}
-                options={RANGE_OPTIONS}
-              />
+            <h3>实时速度</h3>
+            <div className="tr-legend">
+              <span><i className="tr-legend-download" />下载</span>
+              <span><i className="tr-legend-upload" />上传</span>
             </div>
           </div>
-          {usageData && usageData.points.length > 0 ? (
-            <TrafficTrend
-              points={usageData.points}
-              range={usageRange}
-              stepSeconds={usageData.step_seconds}
-              mode="usage"
-            />
-          ) : (
-            <div className="tr-chart-empty">暂无流量数据</div>
-          )}
+          <TrafficTrend points={hostLivePoints} range="15m" stepSeconds={3} mode="rate" />
         </section>
 
-        <section className="sh-card" aria-label="端口流量">
-          <div className="sh-card-head">
-            <h3>
-              端口流量
-              {portTotalBytes > 0 && <span className="tr-panel-note">合计 {formatBytes(portTotalBytes)}</span>}
-            </h3>
-            <div className="sh-card-head-ops">
-              <Select
-                size="small"
-                className="sh-inline-range"
-                aria-label="端口流量时间范围"
-                popupMatchSelectWidth={false}
-                value={portRange}
-                onChange={(v) => setPortRange(v as TrafficRange)}
-                options={RANGE_OPTIONS}
-              />
-            </div>
-          </div>
-          {portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
-            <div className="sh-tile-stack sh-port-scroll">
-              {portRows.map((row) => {
-                const sum = row.upload + row.download
-                const share = portTotalBytes > 0 ? Math.min(100, (sum / portTotalBytes) * 100) : 0
-                return (
-                  <div className="sh-port-item" key={row.inbound_id}>
-                    <div className="sh-port-row">
-                      <span className="sh-port-head">
-                        <span className="sh-port-name">{row.tag}</span>
-                        <ProtocolTag type={row.type} />
-                        <span className="sh-port-num">:{row.port}</span>
-                      </span>
-                      <span className="sh-port-total">
-                        <strong>{formatBytes(sum)}</strong>
-                        {portTotalBytes > 0 && <span>{share.toFixed(1)}%</span>}
-                      </span>
-                    </div>
-                    <div className="sh-port-bar">
-                      <div className="sh-port-bar-fill" style={{ width: `${share}%` }} />
-                    </div>
-                    <div className="sh-port-meta">
-                      <span>↓ {formatBytes(row.download)}</span>
-                      <span>↑ {formatBytes(row.upload)}</span>
-                    </div>
-                  </div>
-                )
-              })}
-              {unattributedUpload + unattributedDownload > 0 && (
-                <div className="sh-port-item">
-                  <div className="sh-port-row">
-                    <span className="sh-port-head">
-                      <span className="sh-port-name">未归属</span>
-                    </span>
-                    <span className="sh-port-total">
-                      <strong>{formatBytes(unattributedUpload + unattributedDownload)}</strong>
-                    </span>
-                  </div>
-                  <div className="sh-port-meta">
-                    <span>↓ {formatBytes(unattributedDownload)}</span>
-                    <span>↑ {formatBytes(unattributedUpload)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="sh-port-empty">暂无端口流量</div>
-          )}
-        </section>
+        <LatencyCard
+          serverId={server.id}
+          manageOpen={latencyManageOpen}
+          onManageClose={() => setLatencyManageOpen(false)}
+        />
       </div>
 
       <Modal

@@ -65,7 +65,7 @@ import ServerHost from './ServerHost'
 import Logs from '../logs/Logs'
 import { copyToClipboard } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
-import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
+import { Status, StatusDetail } from '../../../components/kit/Page'
 import '../../../styles/server-detail.css'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_MD } from '../../../components/kit/modal'
@@ -78,14 +78,14 @@ function ProtocolTag({ type }: { type: string }) {
   return <span className="ui-tag">{formatProtocolLabel(type) || type}</span>
 }
 
-const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'logs', 'host'] as const
+const DETAIL_SECTIONS = ['host', 'inbounds', 'outbounds', 'rules', 'logs'] as const
 type DetailSection = typeof DETAIL_SECTIONS[number]
 
 export default function ServerDetail() {
   const { id, section: sectionParam } = useParams()
   const navigate = useNavigate()
   const validSection = !sectionParam || (DETAIL_SECTIONS as readonly string[]).includes(sectionParam)
-  const section: DetailSection = (DETAIL_SECTIONS as readonly string[]).includes(sectionParam || '') ? sectionParam as DetailSection : 'inbounds'
+  const section: DetailSection = (DETAIL_SECTIONS as readonly string[]).includes(sectionParam || '') ? sectionParam as DetailSection : 'host'
   const parsedSid = parseServerId(id)
   const sid = parsedSid ?? 0
   const [server, setServer] = useState<Server | null>(null)
@@ -104,11 +104,11 @@ export default function ServerDetail() {
   const [formOpen, setFormOpen] = useState(false)
   useEffect(() => {
     if (parsedSid !== null && sectionParam === 'traffic') {
-      navigate(`/admin/servers/${parsedSid}/host`, { replace: true })
+      navigate(`/admin/servers/${parsedSid}`, { replace: true })
       return
     }
     if (parsedSid !== null && !validSection) {
-      navigate(`/admin/servers/${parsedSid}/inbounds`, { replace: true })
+      navigate(`/admin/servers/${parsedSid}`, { replace: true })
     }
   }, [parsedSid, sectionParam, validSection, navigate])
 
@@ -849,7 +849,7 @@ export default function ServerDetail() {
     return <RequestState loading={pageLoading} error={loadError} hasData={false} onRetry={loadCurrentServer}><span /></RequestState>
   }
   const finalOutbound = server.final_outbound || 'direct'
-  const goSection = (key: string) => navigate(key === 'inbounds' ? `/admin/servers/${sid}` : `/admin/servers/${sid}/${key}`, { replace: true })
+  const goSection = (key: string) => navigate(key === 'host' ? `/admin/servers/${sid}` : `/admin/servers/${sid}/${key}`, { replace: true })
   const addButton: Partial<Record<DetailSection, ReactNode>> = {
     inbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setEditing(null); setFormOpen(true) }}>新增入站</Button>,
     outbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setObEditing(null); setObOpen(true) }}>新增出站</Button>,
@@ -1121,56 +1121,70 @@ export default function ServerDetail() {
     ),
   }
 
+  const navItems: { key: DetailSection; label: string; count?: number }[] = [
+    { key: 'host', label: '概览' },
+    { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
+    { key: 'outbounds', label: '出站', count: outbounds.length },
+    { key: 'rules', label: '路由', count: rules.length },
+    { key: 'logs', label: '日志' },
+  ]
+
   return (
     <RequestState loading={pageLoading} error={loadError || sectionError} hasData onRetry={loadCurrentServer}>
     <div className="sd-page">
-      <div className="sd-toolbar">
-        <Pills
-          label="服务器"
-          active={section}
-          onChange={goSection}
-          actions={undefined}
-          items={[
-            { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
-            { key: 'outbounds', label: '出站', count: outbounds.length },
-            { key: 'rules', label: '路由', count: rules.length },
-            { key: 'logs', label: '日志' },
-            { key: 'host', label: '详情' },
-          ]}
-        />
-        <div className="sd-tab-actions" ref={setTabToolbar} />
-        <div className="sd-toolbar-actions">
-          {section !== 'host' && section !== 'logs' && <>
-            {server.config_dirty && (
-              <Button
-                className="sd-apply-btn"
-                type="primary"
-                size="small"
-                loading={busy === 'apply-config'}
-                disabled={pageLoading || (!!busy && busy !== 'apply-config')}
-                onClick={() => void onApplyConfig()}
-              >
-                应用配置
-              </Button>
-            )}
-            {addButton[section]}
-            <ServerOverviewCard
-              server={server}
-              busy={busy}
-              onInstallSingbox={() => setInstallOpen(true)}
-              onUninstallSingbox={confirmUninstallSingbox}
-              onInstallAgent={installOrUpgradeAgent}
-              onUninstallAgent={confirmUninstallAgent}
-              onImport={openImport}
-              onEditConfig={openConfigEditor}
-              onRestart={confirmRestartSingbox}
-              onExport={() => setFmtOpen(true)}
-            />
-          </>}
+      <div className="sd-layout">
+        <nav className="sd-sidenav" aria-label="服务器">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`sd-sidenav-item${section === item.key ? ' is-active' : ''}`}
+              aria-current={section === item.key ? 'page' : undefined}
+              onClick={() => goSection(item.key)}
+            >
+              <span>{item.label}</span>
+              {item.count !== undefined && <span className="sd-sidenav-count">{item.count}</span>}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sd-main">
+          <div className="sd-toolbar">
+            <div className="sd-tab-actions" ref={setTabToolbar} />
+            <div className="sd-toolbar-actions">
+              {section !== 'host' && section !== 'logs' && <>
+                {server.config_dirty && (
+                  <Button
+                    className="sd-apply-btn"
+                    type="primary"
+                    size="small"
+                    loading={busy === 'apply-config'}
+                    disabled={pageLoading || (!!busy && busy !== 'apply-config')}
+                    onClick={() => void onApplyConfig()}
+                  >
+                    应用配置
+                  </Button>
+                )}
+                {addButton[section]}
+                <ServerOverviewCard
+                  server={server}
+                  busy={busy}
+                  onInstallSingbox={() => setInstallOpen(true)}
+                  onUninstallSingbox={confirmUninstallSingbox}
+                  onInstallAgent={installOrUpgradeAgent}
+                  onUninstallAgent={confirmUninstallAgent}
+                  onImport={openImport}
+                  onEditConfig={openConfigEditor}
+                  onRestart={confirmRestartSingbox}
+                  onExport={() => setFmtOpen(true)}
+                />
+              </>}
+            </div>
+          </div>
+
+          {views[section]}
         </div>
       </div>
-
-      {views[section]}
 
       <InboundForm
         key={`inbound-${sid}`}

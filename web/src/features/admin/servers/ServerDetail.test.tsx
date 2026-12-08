@@ -83,7 +83,7 @@ it('stages inbound toggles and shows the saved state after reloading', async () 
   vi.mocked(getServer).mockResolvedValueOnce(response).mockReturnValueOnce(reload.promise)
   vi.mocked(updateInbound).mockResolvedValueOnce({ inbound: disabled, apply_state: 'staged', config_dirty: true })
 
-  mount('/admin/servers/1')
+  mount('/admin/servers/1/inbounds')
   const toggle = await screen.findByRole<HTMLButtonElement>('switch', { name: '启用入站 socks-in' })
   expect(toggle.getAttribute('aria-checked')).toBe('true')
   await waitFor(() => expect(toggle.disabled).toBe(false))
@@ -286,7 +286,7 @@ it('shows uninstall agent and sing-box failures inline in the confirm dialog wit
   const errorToast = vi.spyOn(message, 'error')
   vi.mocked(uninstallAgent).mockRejectedValueOnce(new Error('Agent 卸载失败'))
   vi.mocked(uninstallSingbox).mockRejectedValueOnce(new Error('sing-box 卸载失败'))
-  mount('/admin/servers/1')
+  mount('/admin/servers/1/inbounds')
   await screen.findByRole('button', { name: '触发卸载 Agent' })
 
   fireEvent.click(screen.getByRole('button', { name: '触发卸载 Agent' }))
@@ -356,7 +356,7 @@ it('reorders inbounds and outbounds via drag handle and keyboard', async () => {
     { id: 202, server_id: 1, tag: 'sv', type: 'anytls', settings: { server: '1.1.1.2', server_port: 443 }, remark: '', sort: 10 },
   ])
 
-  const { unmount } = mount('/admin/servers/1')
+  const { unmount } = mount('/admin/servers/1/inbounds')
   const firstInboundHandle = await screen.findByRole('button', { name: '调整入站 hawaii 顺序' })
   const secondInboundHandle = screen.getByRole('button', { name: '调整入站 anytls 顺序' })
   const firstInboundRow = firstInboundHandle.closest('tr')!
@@ -380,7 +380,7 @@ it('reorders inbounds and outbounds via drag handle and keyboard', async () => {
 
 it('asks for confirmation before restarting sing-box', async () => {
   vi.mocked(serviceAction).mockResolvedValue({ ok: true, output: '' })
-  mount('/admin/servers/1')
+  mount('/admin/servers/1/inbounds')
   await screen.findByRole('button', { name: '触发重启 sing-box' })
 
   fireEvent.click(screen.getByRole('button', { name: '触发重启 sing-box' }))

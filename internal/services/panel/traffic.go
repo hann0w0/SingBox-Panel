@@ -842,8 +842,14 @@ func pruneTrafficRecords(db *gorm.DB, now time.Time) error {
 	if err := db.Where("bucket < ?", minuteCutoff).Delete(&model.TrafficRecord{}).Error; err != nil {
 		return err
 	}
+	if err := db.Where("bucket < ?", minuteCutoff).Delete(&model.HostTrafficRecord{}).Error; err != nil {
+		return err
+	}
 	hourlyCutoff := now.UTC().Add(-trafficHourlyRetention).Truncate(24 * time.Hour)
 	if err := db.Where("bucket < ?", hourlyCutoff).Delete(&model.TrafficHourly{}).Error; err != nil {
+		return err
+	}
+	if err := db.Where("bucket < ?", hourlyCutoff).Delete(&model.HostTrafficHourly{}).Error; err != nil {
 		return err
 	}
 	if err := db.Where("bucket < ?", hourlyCutoff).Delete(&model.TrafficUserHourly{}).Error; err != nil {

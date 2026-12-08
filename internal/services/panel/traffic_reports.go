@@ -3,6 +3,7 @@ package panel
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,6 +73,15 @@ func recordTimestampedTraffic(db *gorm.DB, serverID uint, snapshot *protocol.Tra
 			live["traffic_upload_rate"], live["traffic_download_rate"] = 0, 0
 			live["traffic_tcp_connections"], live["traffic_udp_connections"] = 0, 0
 		}
+		if snapshot.HostAvailable {
+			live["host_traffic_available"] = true
+			live["host_traffic_upload_rate"] = snapshot.HostUploadRate
+			live["host_traffic_download_rate"] = snapshot.HostDownloadRate
+			live["host_traffic_updated_at"] = trafficSampleTime(snapshot.SampledAt, now)
+			if len(snapshot.HostInterfaces) > 0 {
+				live["host_traffic_interfaces"] = strings.Join(snapshot.HostInterfaces, ",")
+			}
+		}
 		if err := tx.Model(&model.Server{}).Where("id = ?", serverID).Updates(live).Error; err != nil {
 			return err
 		}
@@ -102,18 +112,33 @@ func recordTimestampedTraffic(db *gorm.DB, serverID uint, snapshot *protocol.Tra
 			inboundIDs[inbound.Tag] = inbound.ID
 		}
 		var deltas []trafficBucketDelta
+		var hostDeltas []hostTrafficBucketDelta
 		var users []userTrafficDelta
 		var upload, download uint64
+		var hostUpload, hostDownload uint64
 		for _, bucket := range report.Buckets {
 			at := time.Unix(bucket.Time, 0).UTC()
 			upload += bucket.Upload
 			download += bucket.Download
-			deltas = append(deltas, trafficBucketDelta{
-				Key: trafficBucketKey{ServerID: serverID, Bucket: at},
-				Value: trafficBucketValue{Upload: bucket.Upload, Download: bucket.Download,
-					UploadRate: bucket.UploadRate, DownloadRate: bucket.DownloadRate,
-					TCPConnections: bucket.TCPConnections, UDPConnections: bucket.UDPConnections},
-			})
+			if bucket.Upload > 0 || bucket.Download > 0 || bucket.UploadRate > 0 || bucket.DownloadRate > 0 || bucket.TCPConnections > 0 || bucket.UDPConnections > 0 {
+				deltas = append(deltas, trafficBucketDelta{
+					Key: trafficBucketKey{ServerID: serverID, Bucket: at},
+					Value: trafficBucketValue{Upload: bucket.Upload, Download: bucket.Download,
+						UploadRate: bucket.UploadRate, DownloadRate: bucket.DownloadRate,
+						TCPConnections: bucket.TCPConnections, UDPConnections: bucket.UDPConnections},
+				})
+			}
+			if bucket.HostUpload > 0 || bucket.HostDownload > 0 || bucket.HostUploadRate > 0 || bucket.HostDownloadRate > 0 {
+				hostUpload += bucket.HostUpload
+				hostDownload += bucket.HostDownload
+				hostDeltas = append(hostDeltas, hostTrafficBucketDelta{
+					Key: hostTrafficBucketKey{ServerID: serverID, Bucket: at},
+					Value: hostTrafficBucketValue{
+						Upload: bucket.HostUpload, Download: bucket.HostDownload,
+						UploadRate: bucket.HostUploadRate, DownloadRate: bucket.HostDownloadRate,
+					},
+				})
+			}
 			for _, port := range bucket.Ports {
 				if id := inboundIDs[port.Inbound]; id != 0 {
 					deltas = append(deltas, trafficBucketDelta{
@@ -135,14 +160,25 @@ func recordTimestampedTraffic(db *gorm.DB, serverID uint, snapshot *protocol.Tra
 		if err := upsertTrafficBucketsWithDB(tx, deltas); err != nil {
 			return err
 		}
+		if err := upsertHostTrafficBucketsWithDB(tx, hostDeltas); err != nil {
+			return err
+		}
 		if err := upsertUserTrafficBucketsWithDB(tx, resolved); err != nil {
 			return err
 		}
-		if err := tx.Model(&model.Server{}).Where("id = ?", serverID).Updates(map[string]any{
-			"traffic_upload":   gorm.Expr("traffic_upload + ?", upload),
-			"traffic_download": gorm.Expr("traffic_download + ?", download),
-		}).Error; err != nil {
-			return err
+		serverCounters := map[string]any{}
+		if upload > 0 || download > 0 {
+			serverCounters["traffic_upload"] = gorm.Expr("traffic_upload + ?", upload)
+			serverCounters["traffic_download"] = gorm.Expr("traffic_download + ?", download)
+		}
+		if hostUpload > 0 || hostDownload > 0 {
+			serverCounters["host_traffic_upload"] = gorm.Expr("host_traffic_upload + ?", hostUpload)
+			serverCounters["host_traffic_download"] = gorm.Expr("host_traffic_download + ?", hostDownload)
+		}
+		if len(serverCounters) > 0 {
+			if err := tx.Model(&model.Server{}).Where("id = ?", serverID).Updates(serverCounters).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Model(&cursor).Update("sequence", report.Sequence).Error
 	})

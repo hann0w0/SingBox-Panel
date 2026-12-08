@@ -505,26 +505,44 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 				online := true
 				available := false
 				zero := uint64(0)
-				h.live.publishServerStatus(serverLiveStatus{
+				st := serverLiveStatus{
 					ServerID:            serverID,
 					Online:              &online,
 					TrafficAvailable:    &available,
 					TrafficUploadRate:   &zero,
 					TrafficDownloadRate: &zero,
-				})
+				}
+				if live.HostAvailable {
+					hAvail := true
+					hUp := live.HostUploadRate
+					hDown := live.HostDownloadRate
+					st.HostTrafficAvailable = &hAvail
+					st.HostTrafficUploadRate = &hUp
+					st.HostTrafficDownloadRate = &hDown
+				}
+				h.live.publishServerStatus(st)
 			} else {
 				h.live.publishTraffic(serverID, &live)
 				online := true
 				available := true
 				up := live.UploadRate
 				down := live.DownloadRate
-				h.live.publishServerStatus(serverLiveStatus{
+				st := serverLiveStatus{
 					ServerID:            serverID,
 					Online:              &online,
 					TrafficAvailable:    &available,
 					TrafficUploadRate:   &up,
 					TrafficDownloadRate: &down,
-				})
+				}
+				if live.HostAvailable {
+					hAvail := true
+					hUp := live.HostUploadRate
+					hDown := live.HostDownloadRate
+					st.HostTrafficAvailable = &hAvail
+					st.HostTrafficUploadRate = &hUp
+					st.HostTrafficDownloadRate = &hDown
+				}
+				h.live.publishServerStatus(st)
 			}
 		}
 	case protocol.EvtMetrics:
@@ -540,7 +558,7 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 			if !available {
 				up, down = 0, 0
 			}
-			h.live.publishServerStatus(serverLiveStatus{
+			st := serverLiveStatus{
 				ServerID:            serverID,
 				Online:              &online,
 				Load1:               &load1,
@@ -549,7 +567,28 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 				TrafficAvailable:    &available,
 				TrafficUploadRate:   &up,
 				TrafficDownloadRate: &down,
-			})
+			}
+			if e.CPUPercent > 0 || e.DiskTotal > 0 || e.SwapTotal > 0 {
+				cpu := e.CPUPercent
+				swapUsed := e.SwapUsed
+				swapTotal := e.SwapTotal
+				diskUsed := e.DiskUsed
+				diskTotal := e.DiskTotal
+				st.CPUPercent = &cpu
+				st.SwapUsed = &swapUsed
+				st.SwapTotal = &swapTotal
+				st.DiskUsed = &diskUsed
+				st.DiskTotal = &diskTotal
+			}
+			if e.HostTrafficAvailable {
+				hAvail := true
+				hUp := e.HostUploadRate
+				hDown := e.HostDownloadRate
+				st.HostTrafficAvailable = &hAvail
+				st.HostTrafficUploadRate = &hUp
+				st.HostTrafficDownloadRate = &hDown
+			}
+			h.live.publishServerStatus(st)
 		}
 	case protocol.EvtProgress:
 		var e protocol.ProgressEvt
@@ -587,6 +626,15 @@ func (h *Hub) onRegister(ac *agentConn, e protocol.RegisterEvt) {
 		"singbox_version":   e.SingboxVersion,
 		"agent_url":         e.PanelURL,
 	}
+	if e.CPUModel != "" {
+		updates["cpu_model"] = e.CPUModel
+	}
+	if e.CPUCores > 0 {
+		updates["cpu_cores"] = e.CPUCores
+	}
+	if e.Virtualization != "" {
+		updates["virtualization"] = e.Virtualization
+	}
 	h.db.Model(&model.Server{}).Where("id = ?", serverID).Updates(updates)
 	fallbackIP := e.PublicIP
 	if fallbackIP == "" && e.PublicIPv4 == nil {
@@ -614,6 +662,13 @@ func (h *Hub) onHeartbeat(ac *agentConn, e protocol.HeartbeatEvt) {
 		"mem_total":      e.MemTotal,
 		"uptime":         e.Uptime,
 		"singbox_active": e.SingboxActive,
+	}
+	if e.CPUPercent > 0 || e.DiskTotal > 0 || e.SwapTotal > 0 {
+		updates["cpu_percent"] = e.CPUPercent
+		updates["swap_used"] = e.SwapUsed
+		updates["swap_total"] = e.SwapTotal
+		updates["disk_used"] = e.DiskUsed
+		updates["disk_total"] = e.DiskTotal
 	}
 	capabilityChanged := false
 	if e.SingboxVersion != "" {
@@ -653,6 +708,26 @@ func (h *Hub) onHeartbeat(ac *agentConn, e protocol.HeartbeatEvt) {
 		MemTotal:      &memTotal,
 		Uptime:        &uptime,
 		SingboxActive: &active,
+	}
+	if e.CPUPercent > 0 || e.DiskTotal > 0 || e.SwapTotal > 0 {
+		cpu := e.CPUPercent
+		swapUsed := e.SwapUsed
+		swapTotal := e.SwapTotal
+		diskUsed := e.DiskUsed
+		diskTotal := e.DiskTotal
+		status.CPUPercent = &cpu
+		status.SwapUsed = &swapUsed
+		status.SwapTotal = &swapTotal
+		status.DiskUsed = &diskUsed
+		status.DiskTotal = &diskTotal
+	}
+	if e.Traffic != nil && e.Traffic.HostAvailable {
+		hAvail := true
+		hUp := e.Traffic.HostUploadRate
+		hDown := e.Traffic.HostDownloadRate
+		status.HostTrafficAvailable = &hAvail
+		status.HostTrafficUploadRate = &hUp
+		status.HostTrafficDownloadRate = &hDown
 	}
 	if e.Traffic == nil || e.Traffic.Unavailable {
 		available := false

@@ -23,16 +23,24 @@ type liveEvent struct {
 // Nil fields are omitted so traffic-only updates do not overwrite heartbeat
 // metrics (load, memory, service state) and vice versa.
 type serverLiveStatus struct {
-	ServerID            uint     `json:"server_id"`
-	Online              *bool    `json:"online,omitempty"`
-	Load1               *float64 `json:"load1,omitempty"`
-	MemUsed             *uint64  `json:"mem_used,omitempty"`
-	MemTotal            *uint64  `json:"mem_total,omitempty"`
-	Uptime              *int64   `json:"uptime,omitempty"`
-	SingboxActive       *bool    `json:"singbox_active,omitempty"`
-	TrafficAvailable    *bool    `json:"traffic_available,omitempty"`
-	TrafficUploadRate   *uint64  `json:"traffic_upload_rate,omitempty"`
-	TrafficDownloadRate *uint64  `json:"traffic_download_rate,omitempty"`
+	ServerID                uint     `json:"server_id"`
+	Online                  *bool    `json:"online,omitempty"`
+	Load1                   *float64 `json:"load1,omitempty"`
+	CPUPercent              *float64 `json:"cpu_percent,omitempty"`
+	MemUsed                 *uint64  `json:"mem_used,omitempty"`
+	MemTotal                *uint64  `json:"mem_total,omitempty"`
+	SwapUsed                *uint64  `json:"swap_used,omitempty"`
+	SwapTotal               *uint64  `json:"swap_total,omitempty"`
+	DiskUsed                *uint64  `json:"disk_used,omitempty"`
+	DiskTotal               *uint64  `json:"disk_total,omitempty"`
+	Uptime                  *int64   `json:"uptime,omitempty"`
+	SingboxActive           *bool    `json:"singbox_active,omitempty"`
+	TrafficAvailable        *bool    `json:"traffic_available,omitempty"`
+	TrafficUploadRate       *uint64  `json:"traffic_upload_rate,omitempty"`
+	TrafficDownloadRate     *uint64  `json:"traffic_download_rate,omitempty"`
+	HostTrafficAvailable    *bool    `json:"host_traffic_available,omitempty"`
+	HostTrafficUploadRate   *uint64  `json:"host_traffic_upload_rate,omitempty"`
+	HostTrafficDownloadRate *uint64  `json:"host_traffic_download_rate,omitempty"`
 }
 
 // trafficSub is one SSE subscriber for a specific server.
@@ -108,11 +116,26 @@ func mergeServerLiveStatus(dst *serverLiveStatus, src serverLiveStatus) {
 	if src.Load1 != nil {
 		dst.Load1 = src.Load1
 	}
+	if src.CPUPercent != nil {
+		dst.CPUPercent = src.CPUPercent
+	}
 	if src.MemUsed != nil {
 		dst.MemUsed = src.MemUsed
 	}
 	if src.MemTotal != nil {
 		dst.MemTotal = src.MemTotal
+	}
+	if src.SwapUsed != nil {
+		dst.SwapUsed = src.SwapUsed
+	}
+	if src.SwapTotal != nil {
+		dst.SwapTotal = src.SwapTotal
+	}
+	if src.DiskUsed != nil {
+		dst.DiskUsed = src.DiskUsed
+	}
+	if src.DiskTotal != nil {
+		dst.DiskTotal = src.DiskTotal
 	}
 	if src.Uptime != nil {
 		dst.Uptime = src.Uptime
@@ -128,6 +151,15 @@ func mergeServerLiveStatus(dst *serverLiveStatus, src serverLiveStatus) {
 	}
 	if src.TrafficDownloadRate != nil {
 		dst.TrafficDownloadRate = src.TrafficDownloadRate
+	}
+	if src.HostTrafficAvailable != nil {
+		dst.HostTrafficAvailable = src.HostTrafficAvailable
+	}
+	if src.HostTrafficUploadRate != nil {
+		dst.HostTrafficUploadRate = src.HostTrafficUploadRate
+	}
+	if src.HostTrafficDownloadRate != nil {
+		dst.HostTrafficDownloadRate = src.HostTrafficDownloadRate
 	}
 }
 

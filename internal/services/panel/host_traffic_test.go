@@ -1,0 +1,125 @@
+package panel
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/hann0w0/singbox-panel/internal/domain/model"
+	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
+)
+
+func TestRecordTimestampedHostTrafficAndCycleQuota(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	srv := model.Server{
+		Name:                "host-node",
+		AgentToken:          "host-token",
+		HostTrafficResetDay: 1,
+		HostTrafficCalcMode: model.TrafficCalcBoth,
+		HostTrafficLimit:    1000,
+	}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatalf("create server: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	session := uuid.NewString()
+	snap := &protocol.TrafficSnapshot{
+		AccountingVersion: 2,
+		Unavailable:       true, // sing-box down, host NIC traffic still active
+		HostAvailable:     true,
+		HostUploadRate:    300,
+		HostDownloadRate:  500,
+		HostInterfaces:    []string{"eth0"},
+		SampledAt:         now.Unix(),
+		Report: &protocol.TrafficReport{
+			Session:  session,
+			Sequence: 1,
+			Buckets: []protocol.TrafficTimeBucket{
+				{
+					Time:             now.Unix(),
+					HostUpload:       400,
+					HostDownload:     600,
+					HostUploadRate:   300,
+					HostDownloadRate: 500,
+				},
+			},
+		},
+	}
+	if err := recordTimestampedTraffic(db, srv.ID, snap, now); err != nil {
+		t.Fatalf("recordTimestampedTraffic: %v", err)
+	}
+	// Duplicate sequence must be idempotent.
+	if err := recordTimestampedTraffic(db, srv.ID, snap, now); err != nil {
+		t.Fatalf("duplicate recordTimestampedTraffic: %v", err)
+	}
+
+	var refreshed model.Server
+	if err := db.First(&refreshed, srv.ID).Error; err != nil {
+		t.Fatalf("reload server: %v", err)
+	}
+	if !refreshed.HostTrafficAvailable || refreshed.HostTrafficInterfaces != "eth0" {
+		t.Fatalf("unexpected host server state: %+v", refreshed)
+	}
+	if refreshed.HostTrafficUpload != 400 || refreshed.HostTrafficDownload != 600 {
+		t.Fatalf("unexpected host totals: up=%d down=%d", refreshed.HostTrafficUpload, refreshed.HostTrafficDownload)
+	}
+
+	app := &App{db: db}
+	router := gin.New()
+	router.GET("/servers/:id/host-traffic", app.serverHostTraffic)
+	router.PUT("/servers/:id/host-traffic/config", app.updateServerHostTrafficConfig)
+
+	// 1. Default both mode: 400 + 600 = 1000 (100%, exceeded=true)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/servers/%d/host-traffic?range=24h", srv.ID), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET host-traffic status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp hostTrafficResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.CycleUsed != 1000 || !resp.Exceeded || resp.CalcMode != model.TrafficCalcBoth {
+		t.Fatalf("unexpected resp: %+v", resp)
+	}
+
+	// 2. Switch to upload-only + set_used calibration (1500 => adjust=+1100) + limit 2000
+	body := `{"limit":2000,"reset_day":15,"calc_mode":"upload","set_used":1500}`
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config", srv.ID), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	router.ServeHTTP(rec2, req)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("PUT host-traffic config status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	var resp2 hostTrafficResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("unmarshal put resp: %v", err)
+	}
+	if resp2.CycleUsed != 1500 || resp2.Adjust != 1100 || resp2.ResetDay != 15 || resp2.CalcMode != model.TrafficCalcUpload || resp2.Exceeded {
+		t.Fatalf("unexpected updated resp: %+v", resp2)
+	}
+
+	// 3. Cross-cycle reset automatically zeroes out the previous cycle's adjust.
+	var stored model.Server
+	if err := db.First(&stored, srv.ID).Error; err != nil {
+		t.Fatalf("reload server: %v", err)
+	}
+	nextMonth := resp2.NextReset.Add(2 * time.Hour)
+	respNext, err := app.buildHostTrafficResponse(&stored, "24h", nextMonth)
+	if err != nil {
+		t.Fatalf("buildHostTrafficResponse next month: %v", err)
+	}
+	if respNext.Adjust != 0 || respNext.CycleUsed != 0 {
+		t.Fatalf("expected adjust and usage to reset in next cycle, got adjust=%d used=%d", respNext.Adjust, respNext.CycleUsed)
+	}
+}

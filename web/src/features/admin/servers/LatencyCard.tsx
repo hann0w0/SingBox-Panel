@@ -432,7 +432,7 @@ export default function LatencyCard({
   }
 
   return (
-    <section className="sh-card" aria-label="延迟监测">
+    <section className="ui-card sh-card" aria-label="延迟监测">
       <div className="sh-card-head">
         <h3>延迟监测</h3>
         <div className="sh-card-head-ops">

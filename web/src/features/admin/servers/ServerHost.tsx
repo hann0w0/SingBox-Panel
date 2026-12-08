@@ -1,20 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  Activity,
-  ArrowUpDown,
-  Box,
-  Calendar,
-  Clock,
-  Cpu,
-  Gauge,
-  Layers,
-  Monitor,
-  Network,
-  Settings2,
-  SlidersHorizontal,
-  Terminal,
-} from 'lucide-react'
+import { Activity, Settings2 } from 'lucide-react'
 import { Button, Form, Input, Modal, Select, message } from '../../../components/kit'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
@@ -376,174 +362,147 @@ export default function ServerHost({
       {toolbar ? createPortal(controls, toolbar) : <div className="tr-tab-toolbar">{controls}</div>}
 
       <div className="sh-meters" aria-label="服务器资源状态">
-        <div className="sh-meter">
+        <div className="ui-card sh-meter">
           <div className="sh-meter-head">
             <span>CPU</span>
-            <span>负载 {(server.load1 ?? 0).toFixed(2)}</span>
+            <span className="sh-meter-head-meta">负载 {(server.load1 ?? 0).toFixed(2)}</span>
           </div>
           <div className="sh-meter-val">{cpuPercent.toFixed(1)}%</div>
-          <div className="sh-bar">
-            <div className={`sh-bar-fill ${barTone(cpuPercent)}`} style={{ width: `${cpuPercent}%` }} />
+          <div className="sh-meter-foot">
+            <div className="sh-bar">
+              <div className={`sh-bar-fill ${barTone(cpuPercent)}`} style={{ width: `${cpuPercent}%` }} />
+            </div>
+            <div className="sh-meter-sub">{server.cpu_cores ? `${server.cpu_cores} vCPU` : '—'}</div>
           </div>
-          <div className="sh-meter-sub">{server.cpu_cores ? `${server.cpu_cores} vCPU` : '—'}</div>
         </div>
 
-        <div className="sh-meter">
+        <div className="ui-card sh-meter">
           <div className="sh-meter-head">
             <span>内存</span>
-            <span>{memPct.toFixed(0)}%</span>
+            <span className="sh-meter-head-meta">{server.mem_total ? `${memPct.toFixed(0)}%` : '—'}</span>
           </div>
           <div className="sh-meter-val">{server.mem_total ? `${memPct.toFixed(1)}%` : '—'}</div>
-          <div className="sh-bar">
-            <div className={`sh-bar-fill ${barTone(memPct)}`} style={{ width: `${memPct}%` }} />
-          </div>
-          <div className="sh-meter-sub">
-            {server.mem_total ? `${formatBytes(server.mem_used)} / ${formatBytes(server.mem_total)}` : '—'}
+          <div className="sh-meter-foot">
+            <div className="sh-bar">
+              <div className={`sh-bar-fill ${barTone(memPct)}`} style={{ width: `${memPct}%` }} />
+            </div>
+            <div className="sh-meter-sub">
+              {server.mem_total ? `${formatBytes(server.mem_used)} / ${formatBytes(server.mem_total)}` : '—'}
+            </div>
           </div>
         </div>
 
-        <div className="sh-meter">
+        <div className="ui-card sh-meter">
           <div className="sh-meter-head">
             <span>Swap</span>
-            <span>{swapTotal ? `${swapPct.toFixed(0)}%` : '未启用'}</span>
+            <span className="sh-meter-head-meta">{swapTotal ? `${swapPct.toFixed(0)}%` : '未启用'}</span>
           </div>
           <div className="sh-meter-val">{swapTotal ? `${swapPct.toFixed(1)}%` : '0%'}</div>
-          <div className="sh-bar">
-            <div className={`sh-bar-fill ${barTone(swapPct)}`} style={{ width: `${swapPct}%` }} />
-          </div>
-          <div className="sh-meter-sub">
-            {swapTotal ? `${formatBytes(swapUsed)} / ${formatBytes(swapTotal)}` : '0 B / 0 B'}
+          <div className="sh-meter-foot">
+            <div className="sh-bar">
+              <div className={`sh-bar-fill ${barTone(swapPct)}`} style={{ width: `${swapPct}%` }} />
+            </div>
+            <div className="sh-meter-sub">
+              {swapTotal ? `${formatBytes(swapUsed)} / ${formatBytes(swapTotal)}` : '0 B / 0 B'}
+            </div>
           </div>
         </div>
 
-        <div className="sh-meter">
+        <div className="ui-card sh-meter">
           <div className="sh-meter-head">
             <span>硬盘</span>
-            <span>{diskTotal ? `${diskPct.toFixed(0)}%` : '—'}</span>
+            <span className="sh-meter-head-meta">{diskTotal ? `${diskPct.toFixed(0)}%` : '—'}</span>
           </div>
           <div className="sh-meter-val">{diskTotal ? `${diskPct.toFixed(1)}%` : '—'}</div>
-          <div className="sh-bar">
-            <div className={`sh-bar-fill ${barTone(diskPct)}`} style={{ width: `${diskPct}%` }} />
-          </div>
-          <div className="sh-meter-sub">
-            {diskTotal ? `${formatBytes(diskUsed)} / ${formatBytes(diskTotal)}` : '—'}
+          <div className="sh-meter-foot">
+            <div className="sh-bar">
+              <div className={`sh-bar-fill ${barTone(diskPct)}`} style={{ width: `${diskPct}%` }} />
+            </div>
+            <div className="sh-meter-sub">
+              {diskTotal ? `${formatBytes(diskUsed)} / ${formatBytes(diskTotal)}` : '—'}
+            </div>
           </div>
         </div>
       </div>
 
       <div className="sh-two-col">
-        <section className="sh-card" aria-label="基础参数">
+        <section className="ui-card sh-card" aria-label="基础参数">
           <div className="sh-card-head">
             <h3>基础参数</h3>
           </div>
-          <div className="sh-tile-stack">
-            <div className="sh-tile">
-              <div className="sh-tile-top">
-                <span className="sh-tile-k"><Cpu size={13} />CPU</span>
-              </div>
-              <div className="sh-tile-v is-mono" title={cpuDisplay}>{cpuDisplay}</div>
+          <div className="sh-kv-list">
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">CPU</span>
+              <span className="sh-kv-v is-mono" title={cpuDisplay}>{cpuDisplay}</span>
             </div>
-
-            <div className="sh-tile-row sh-tile-row-2">
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Monitor size={13} />系统</span>
-                </div>
-                <div className="sh-tile-v" title={server.os || '—'}>{server.os || '—'}</div>
-              </div>
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Terminal size={13} />内核版本</span>
-                </div>
-                <div className="sh-tile-v is-mono" title={server.kernel || '—'}>{server.kernel || '—'}</div>
-              </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">系统</span>
+              <span className="sh-kv-v" title={server.os || '—'}>{server.os || '—'}</span>
             </div>
-
-            <div className="sh-tile-row sh-tile-row-3">
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Layers size={13} />架构</span>
-                </div>
-                <div className="sh-tile-v is-mono">{server.arch || '—'}</div>
-              </div>
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Box size={13} />虚拟化</span>
-                </div>
-                <div className="sh-tile-v">{server.virtualization || '—'}</div>
-              </div>
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Clock size={13} />运行时长</span>
-                </div>
-                <div className="sh-tile-v">{server.uptime ? formatUptime(server.uptime) : '—'}</div>
-              </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">内核版本</span>
+              <span className="sh-kv-v is-mono" title={server.kernel || '—'}>{server.kernel || '—'}</span>
+            </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">架构</span>
+              <span className="sh-kv-v is-mono">{server.arch || '—'}</span>
+            </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">虚拟化</span>
+              <span className="sh-kv-v">{server.virtualization || '—'}</span>
+            </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">运行时长</span>
+              <span className="sh-kv-v">{server.uptime ? formatUptime(server.uptime) : '—'}</span>
             </div>
           </div>
         </section>
 
-        <section className="sh-card" aria-label="网络信息">
+        <section className="ui-card sh-card" aria-label="网络信息">
           <div className="sh-card-head">
             <h3>网络信息</h3>
             {hostData?.exceeded && <span className="sh-quota-badge">已超限</span>}
           </div>
-          <div className="sh-tile-stack">
-            <div className="sh-tile">
-              {hostData && hostData.limit > 0 && (
-                <div
-                  className={`sh-tile-fill ${barTone(quotaPct, hostData.exceeded)}`}
-                  style={{ width: `${quotaPct}%` }}
-                />
-              )}
-              <div className="sh-tile-top">
-                <span className="sh-tile-k"><ArrowUpDown size={13} />总流量</span>
-                <span className="sh-tile-extra">
-                  ↑ {formatBytes(hostData?.cycle_upload ?? 0)} · ↓ {formatBytes(hostData?.cycle_download ?? 0)}
-                </span>
+          <div className="sh-net-quota">
+            <div className="sh-net-quota-top">
+              <div className="sh-net-quota-val">
+                <strong className={hostData?.exceeded ? 'is-exceeded' : ''}>{formatBytes(hostData?.cycle_used ?? 0)}</strong>
+                <span>/ {hostData && hostData.limit > 0 ? `${formatBytes(hostData.limit)} (${hostData.usage_percent.toFixed(1)}%)` : '不限'}</span>
               </div>
-              <div className={`sh-tile-v is-lg ${hostData?.exceeded ? 'is-exceeded' : ''}`}>
-                {formatBytes(hostData?.cycle_used ?? 0)}
-                <span className="sh-tile-v-sub">
-                  / {hostData && hostData.limit > 0 ? `${formatBytes(hostData.limit)} (${hostData.usage_percent.toFixed(1)}%)` : '不限'}
-                </span>
-              </div>
+              <span className="sh-net-quota-io">
+                ↑ {formatBytes(hostData?.cycle_upload ?? 0)} · ↓ {formatBytes(hostData?.cycle_download ?? 0)}
+              </span>
             </div>
+            {hostData && hostData.limit > 0 && (
+              <div className="sh-bar">
+                <div className={`sh-bar-fill ${barTone(quotaPct, hostData.exceeded)}`} style={{ width: `${quotaPct}%` }} />
+              </div>
+            )}
+          </div>
 
-            <div className="sh-tile-row sh-tile-row-2">
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Gauge size={13} />网络速率</span>
-                </div>
-                <div className="sh-rate-pair">
-                  <span className="sh-rate-up">↑ {formatRate(liveHostUp)}</span>
-                  <span className="sh-rate-down">↓ {formatRate(liveHostDown)}</span>
-                </div>
-              </div>
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Network size={13} />监听网卡</span>
-                </div>
-                <div className="sh-tile-v is-mono">{interfacesText}</div>
-              </div>
+          <div className="sh-kv-list">
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">网络速率</span>
+              <span className="sh-rate-pair">
+                <span className="sh-rate-down">↓ {formatRate(liveHostDown)}</span>
+                <span className="sh-rate-up">↑ {formatRate(liveHostUp)}</span>
+              </span>
             </div>
-
-            <div className="sh-tile-row sh-tile-row-2">
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Calendar size={13} />重置周期</span>
-                </div>
-                <div className="sh-tile-v">
-                  每月 {hostData?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · {formatDateUTC(hostData?.next_reset)}
-                </div>
-              </div>
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><SlidersHorizontal size={13} />统计方式</span>
-                </div>
-                <div className="sh-tile-v">
-                  {CALC_MODE_SHORT[hostData?.calc_mode ?? server.host_traffic_calc_mode ?? 'both']}
-                </div>
-              </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">监听网卡</span>
+              <span className="sh-kv-v is-mono">{interfacesText}</span>
+            </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">重置周期</span>
+              <span className="sh-kv-v">
+                每月 {hostData?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · {formatDateUTC(hostData?.next_reset)}
+              </span>
+            </div>
+            <div className="sh-kv-row">
+              <span className="sh-kv-k">统计方式</span>
+              <span className="sh-kv-v">
+                {CALC_MODE_SHORT[hostData?.calc_mode ?? server.host_traffic_calc_mode ?? 'both']}
+              </span>
             </div>
           </div>
         </section>
@@ -551,7 +510,7 @@ export default function ServerHost({
 
       <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void loadHost()}>
         <div className="sh-two-col">
-          <section className="sh-card tr-panel" aria-label="历史用量">
+          <section className="ui-card sh-card tr-panel" aria-label="历史用量">
             <div className="sh-card-head">
               <h3>
                 历史用量
@@ -588,7 +547,7 @@ export default function ServerHost({
             )}
           </section>
 
-          <section className="sh-card" aria-label="端口流量">
+          <section className="ui-card sh-card" aria-label="端口流量">
             <div className="sh-card-head">
               <h3>
                 端口流量
@@ -648,7 +607,7 @@ export default function ServerHost({
       </RequestState>
 
       <div className="sh-two-col">
-        <section className="sh-card tr-panel" aria-label="实时速度">
+        <section className="ui-card sh-card tr-panel" aria-label="实时速度">
           <div className="sh-card-head">
             <h3>实时速度</h3>
             <div className="tr-legend">

@@ -38,6 +38,7 @@ vi.mock('./ServerOverviewCard', () => ({
   ),
 }))
 vi.mock('./ServerTraffic', () => ({ default: () => null, ProtocolTag: () => null, TrafficTrend: () => null }))
+vi.mock('./LatencyCard', () => ({ default: () => null }))
 vi.mock('../logs/Logs', () => ({ default: () => null }))
 
 function deferred<T>() {

@@ -186,6 +186,47 @@ export interface HostTrafficSeries {
   points: TrafficPoint[]
 }
 
+export type LatencyProbeType = 'tcp' | 'icmp' | 'http'
+
+export interface LatencyTask {
+  id: number
+  name: string
+  type: LatencyProbeType
+  target: string
+  interval_sec: number
+  all_servers: boolean
+  server_ids: number[]
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface LatencyPoint {
+  time: string
+  latency_ms: number
+  loss: boolean
+}
+
+export interface LatencySeries {
+  task_id: number
+  name: string
+  type: LatencyProbeType
+  target: string
+  interval_sec: number
+  latest_ms: number
+  avg_ms: number
+  min_ms: number
+  max_ms: number
+  loss_rate: number
+  sample_count: number
+  points: LatencyPoint[]
+}
+
+export interface ServerLatencyResponse {
+  range: TrafficRange
+  series: LatencySeries[]
+}
+
 export type UserTrafficRange = '24h' | '7d' | '30d'
 
 export interface UserTrafficInbound {

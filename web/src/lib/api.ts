@@ -5,6 +5,8 @@ import type {
   Inbound,
   InboundSettings,
   InboundType,
+  LatencyProbeType,
+  LatencyTask,
   Outbound,
   OutboundSettings,
   OutboundType,
@@ -14,6 +16,7 @@ import type {
   RuleMatch,
   RuleSet,
   Server,
+  ServerLatencyResponse,
   StatusData,
   TrafficCalcMode,
   TrafficRange,
@@ -281,6 +284,25 @@ export interface HostTrafficConfigBody {
 }
 export const updateServerHostTrafficConfig = (id: number, body: HostTrafficConfigBody, range: TrafficRange = '24h') =>
   http.put<HostTrafficSeries>(`/api/admin/servers/${id}/host-traffic/config`, body, { params: { range } }).then((r) => r.data)
+export const getServerLatency = (id: number, range: TrafficRange = '24h', signal?: AbortSignal) =>
+  http.get<ServerLatencyResponse>(`/api/admin/servers/${id}/latency`, { params: { range }, signal }).then((r) => r.data)
+export const listLatencyTasks = (signal?: AbortSignal) =>
+  http.get<{ tasks: LatencyTask[] }>('/api/admin/latency-tasks', { signal }).then((r) => r.data.tasks || [])
+export interface LatencyTaskBody {
+  name: string
+  type: LatencyProbeType
+  target: string
+  interval_sec: number
+  all_servers: boolean
+  server_ids?: number[]
+  enabled?: boolean
+}
+export const createLatencyTask = (body: LatencyTaskBody) =>
+  http.post<{ task: LatencyTask }>('/api/admin/latency-tasks', body).then((r) => r.data.task)
+export const updateLatencyTask = (id: number, body: LatencyTaskBody) =>
+  http.put<{ task: LatencyTask }>(`/api/admin/latency-tasks/${id}`, body).then((r) => r.data.task)
+export const deleteLatencyTask = (id: number) =>
+  http.delete<{ ok: boolean }>(`/api/admin/latency-tasks/${id}`).then((r) => r.data)
 export const remoteConfig = (id: number, signal?: AbortSignal) =>
   http.get<RemoteConfig>(`/api/admin/servers/${id}/remote-config`, { signal }).then((r) => r.data)
 export const applyRawConfig = (id: number, config: string) =>

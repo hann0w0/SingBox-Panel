@@ -35,6 +35,7 @@ import type {
 } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { ProtocolTag, TrafficTrend } from './ServerTraffic'
+import LatencyCard from './LatencyCard'
 import '../../../styles/server-host.css'
 import '../../../styles/traffic-logs.css'
 
@@ -612,12 +613,7 @@ export default function ServerHost({
           )}
         </section>
 
-        <section className="sh-card" aria-label="延迟监测">
-          <div className="sh-card-head">
-            <h3>延迟监测</h3>
-          </div>
-          <div className="sh-port-empty">暂未配置延迟监测任务</div>
-        </section>
+        <LatencyCard serverId={server.id} range={range} />
       </div>
 
       <Modal

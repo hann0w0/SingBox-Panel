@@ -240,6 +240,74 @@
   font-size: 13px;
 }
 
+.sh-lat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sh-lat-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  border: 1px solid var(--console-border);
+  border-radius: calc(var(--app-radius) - 2px);
+  background: var(--console-surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.sh-lat-chip:hover { border-color: var(--console-border-hover); }
+.sh-lat-chip.is-active {
+  border-color: var(--console-ink);
+  background: var(--console-container);
+}
+.sh-lat-chip-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--console-muted);
+}
+.sh-lat-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+.sh-lat-name { font-weight: 500; color: var(--console-ink); }
+.sh-lat-proto { font-size: 10px; font-family: var(--app-mono); color: var(--console-faint); }
+.sh-lat-chip-val {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sh-lat-chip-val strong { font-size: 13px; font-weight: 600; color: var(--console-ink); font-family: var(--app-mono); }
+.sh-lat-loss { font-size: 11px; color: var(--console-danger); }
+.sh-lat-chart svg { height: 210px; }
+
+.sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }
+.sh-lat-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--console-ink); cursor: pointer; }
+.sh-lat-task-list { display: flex; flex-direction: column; gap: 8px; }
+.sh-lat-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius);
+  background: var(--console-surface);
+}
+.sh-lat-task-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sh-lat-task-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.sh-lat-task-meta { font-size: 12px; color: var(--console-faint); }
+.sh-lat-task-target { font-size: 12px; font-family: var(--app-mono); color: var(--console-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-lat-task-ops { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+
 @media (max-width: 1024px) {
   .sh-two-col { grid-template-columns: 1fr; }
 }

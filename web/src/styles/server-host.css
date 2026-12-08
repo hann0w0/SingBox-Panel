@@ -228,8 +228,9 @@
 .sh-port-scroll {
   max-height: 266px;
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
+.sh-port-scroll::-webkit-scrollbar { display: none; }
 .sh-port-table {
   width: 100%;
   border-collapse: collapse;

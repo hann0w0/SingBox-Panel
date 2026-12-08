@@ -568,7 +568,7 @@ export default function ServerHost({
             {sbTotalBytes > 0 && <span className="sh-tile-extra">合计 {formatBytes(sbTotalBytes)}</span>}
           </div>
           {portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
-            <div className="sh-tile-stack">
+            <div className="sh-tile-stack sh-port-scroll">
               {portRows.map((row) => {
                 const sum = row.upload + row.download
                 const share = sbTotalBytes > 0 ? Math.min(100, (sum / sbTotalBytes) * 100) : 0

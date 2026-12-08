@@ -232,6 +232,13 @@
   font-family: var(--app-mono);
   color: var(--console-faint);
 }
+.sh-port-scroll {
+  max-height: 296px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+.sh-port-scroll .sh-tile { flex: none; }
 .sh-port-empty {
   display: grid;
   place-items: center;

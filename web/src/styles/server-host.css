@@ -1,0 +1,175 @@
+/* Server host overview & whole-host traffic tab (design A) */
+.sh-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+.sh-meters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius);
+  background: var(--console-container);
+  overflow: hidden;
+}
+.sh-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  min-width: 0;
+}
+.sh-meter + .sh-meter { border-left: 1px solid var(--console-border); }
+.sh-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--console-muted);
+}
+.sh-meter-val {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--console-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-meter-sub {
+  font-size: 12px;
+  color: var(--console-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--console-surface);
+  overflow: hidden;
+}
+.sh-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--console-ink);
+  transition: width 200ms ease;
+}
+.sh-bar-fill.is-warn { background: var(--console-warning); }
+.sh-bar-fill.is-danger { background: var(--console-danger); }
+
+.sh-card {
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius);
+  background: var(--console-container);
+  padding: 16px 20px;
+  min-width: 0;
+}
+.sh-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.sh-card-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--console-ink);
+}
+
+.sh-specs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 24px;
+}
+.sh-spec { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sh-spec-k { font-size: 12px; color: var(--console-faint); }
+.sh-spec-v {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--console-ink);
+  font-family: var(--app-mono);
+  word-break: break-word;
+}
+
+.sh-quota-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.sh-quota-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sh-quota-used {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.sh-quota-used strong {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--console-ink);
+}
+.sh-quota-used strong.is-exceeded { color: var(--console-danger); }
+.sh-quota-used span { font-size: 13px; color: var(--console-faint); }
+.sh-quota-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--console-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sh-quota-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--console-danger) 12%, transparent);
+  color: var(--console-danger);
+}
+.sh-traffic-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--console-border);
+}
+.sh-traffic-stat { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sh-traffic-stat span { font-size: 12px; color: var(--console-faint); }
+.sh-traffic-stat strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--console-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.sh-form-row {
+  display: grid;
+  grid-template-columns: 1fr 104px;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .sh-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sh-meter:nth-child(3) { border-left: 0; border-top: 1px solid var(--console-border); }
+  .sh-meter:nth-child(4) { border-top: 1px solid var(--console-border); }
+  .sh-specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sh-traffic-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .sh-meters { grid-template-columns: 1fr; }
+  .sh-meter + .sh-meter { border-left: 0; border-top: 1px solid var(--console-border); }
+  .sh-specs { grid-template-columns: 1fr; }
+}

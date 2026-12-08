@@ -1,5 +1,7 @@
 import axios from 'axios'
 import type {
+  HostTrafficCalcMode,
+  HostTrafficSeries,
   Inbound,
   InboundSettings,
   InboundType,
@@ -268,6 +270,17 @@ export const serverLogs = (id: number, lines = 200, signal?: AbortSignal) =>
   http.get<{ text: string }>(`/api/admin/servers/${id}/logs`, { params: { lines }, signal }).then((r) => r.data.text)
 export const getServerTraffic = (id: number, range: TrafficRange = '24h', signal?: AbortSignal) =>
   http.get<TrafficSeries>(`/api/admin/servers/${id}/traffic`, { params: { range }, signal }).then((r) => r.data)
+export const getServerHostTraffic = (id: number, range: TrafficRange = '24h', signal?: AbortSignal) =>
+  http.get<HostTrafficSeries>(`/api/admin/servers/${id}/host-traffic`, { params: { range }, signal }).then((r) => r.data)
+export interface HostTrafficConfigBody {
+  limit?: number
+  reset_day?: number
+  calc_mode?: HostTrafficCalcMode
+  adjust?: number
+  set_used?: number
+}
+export const updateServerHostTrafficConfig = (id: number, body: HostTrafficConfigBody, range: TrafficRange = '24h') =>
+  http.put<HostTrafficSeries>(`/api/admin/servers/${id}/host-traffic/config`, body, { params: { range } }).then((r) => r.data)
 export const remoteConfig = (id: number, signal?: AbortSignal) =>
   http.get<RemoteConfig>(`/api/admin/servers/${id}/remote-config`, { signal }).then((r) => r.data)
 export const applyRawConfig = (id: number, config: string) =>

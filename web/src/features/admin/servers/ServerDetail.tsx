@@ -62,6 +62,7 @@ import { NodeFormatsExportModal } from './NodeFormatsModal'
 import { ServerOverviewCard } from './ServerOverviewCard'
 import { useTableRowReorder } from './useTableRowReorder'
 import ServerTraffic from './ServerTraffic'
+import ServerHost from './ServerHost'
 import Logs from '../logs/Logs'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
@@ -78,7 +79,7 @@ function ProtocolTag({ type }: { type: string }) {
   return <span className="ui-tag">{formatProtocolLabel(type) || type}</span>
 }
 
-const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'traffic', 'logs'] as const
+const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'traffic', 'host', 'logs'] as const
 type DetailSection = typeof DETAIL_SECTIONS[number]
 
 export default function ServerDetail() {
@@ -1098,6 +1099,14 @@ export default function ServerDetail() {
     outbounds: outboundTable,
     rules: rulesTable,
     traffic: <ServerTraffic key={`traffic-${sid}`} serverId={sid} toolbar={tabToolbar} />,
+    host: (
+      <ServerHost
+        key={`host-${sid}`}
+        server={server}
+        toolbar={tabToolbar}
+        onServerPatch={(patch) => setServer((prev) => (prev ? { ...prev, ...patch } : prev))}
+      />
+    ),
     logs: (
       <Logs
         key={`logs-${sid}`}
@@ -1125,12 +1134,13 @@ export default function ServerDetail() {
             { key: 'outbounds', label: '出站', count: outbounds.length },
             { key: 'rules', label: '路由', count: rules.length },
             { key: 'traffic', label: '流量' },
+            { key: 'host', label: '主机' },
             { key: 'logs', label: '日志' },
           ]}
         />
         <div className="sd-tab-actions" ref={setTabToolbar} />
         <div className="sd-toolbar-actions">
-          {section !== 'traffic' && section !== 'logs' && <>
+          {section !== 'traffic' && section !== 'host' && section !== 'logs' && <>
             {server.config_dirty && (
               <Button
                 className="sd-apply-btn"
@@ -1160,7 +1170,7 @@ export default function ServerDetail() {
         </div>
       </div>
 
-      {section !== 'traffic' && section !== 'logs' && (
+      {section !== 'traffic' && section !== 'host' && section !== 'logs' && (
         <Stats items={[
           { label: '下行速率', value: server.online && server.traffic_available ? `${formatBytes(server.traffic_download_rate ?? 0)}/s` : '—' },
           { label: '上行速率', value: server.online && server.traffic_available ? `${formatBytes(server.traffic_upload_rate ?? 0)}/s` : '—' },

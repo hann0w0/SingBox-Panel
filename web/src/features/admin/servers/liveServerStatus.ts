@@ -5,13 +5,21 @@ export interface ServerLiveStatus {
   server_id: number
   online?: boolean
   load1?: number
+  cpu_percent?: number
   mem_used?: number
   mem_total?: number
+  swap_used?: number
+  swap_total?: number
+  disk_used?: number
+  disk_total?: number
   uptime?: number
   singbox_active?: boolean
   traffic_available?: boolean
   traffic_upload_rate?: number
   traffic_download_rate?: number
+  host_traffic_available?: boolean
+  host_traffic_upload_rate?: number
+  host_traffic_download_rate?: number
 }
 
 function isServerLiveStatus(value: unknown): value is ServerLiveStatus {
@@ -54,12 +62,20 @@ export function mergeServerLiveStatus(server: Server, patch: ServerLiveStatus): 
   const next: Server = { ...server }
   if (typeof patch.online === 'boolean') next.online = patch.online
   if (typeof patch.load1 === 'number' && Number.isFinite(patch.load1)) next.load1 = patch.load1
+  if (typeof patch.cpu_percent === 'number' && Number.isFinite(patch.cpu_percent)) next.cpu_percent = patch.cpu_percent
   if (typeof patch.mem_used === 'number' && Number.isFinite(patch.mem_used)) next.mem_used = patch.mem_used
   if (typeof patch.mem_total === 'number' && Number.isFinite(patch.mem_total)) next.mem_total = patch.mem_total
+  if (typeof patch.swap_used === 'number' && Number.isFinite(patch.swap_used)) next.swap_used = patch.swap_used
+  if (typeof patch.swap_total === 'number' && Number.isFinite(patch.swap_total)) next.swap_total = patch.swap_total
+  if (typeof patch.disk_used === 'number' && Number.isFinite(patch.disk_used)) next.disk_used = patch.disk_used
+  if (typeof patch.disk_total === 'number' && Number.isFinite(patch.disk_total)) next.disk_total = patch.disk_total
   if (typeof patch.uptime === 'number' && Number.isFinite(patch.uptime)) next.uptime = patch.uptime
   if (typeof patch.singbox_active === 'boolean') next.singbox_active = patch.singbox_active
   if (typeof patch.traffic_available === 'boolean') next.traffic_available = patch.traffic_available
   if (typeof patch.traffic_upload_rate === 'number' && Number.isFinite(patch.traffic_upload_rate)) next.traffic_upload_rate = patch.traffic_upload_rate
   if (typeof patch.traffic_download_rate === 'number' && Number.isFinite(patch.traffic_download_rate)) next.traffic_download_rate = patch.traffic_download_rate
+  if (typeof patch.host_traffic_available === 'boolean') next.host_traffic_available = patch.host_traffic_available
+  if (typeof patch.host_traffic_upload_rate === 'number' && Number.isFinite(patch.host_traffic_upload_rate)) next.host_traffic_upload_rate = patch.host_traffic_upload_rate
+  if (typeof patch.host_traffic_download_rate === 'number' && Number.isFinite(patch.host_traffic_download_rate)) next.host_traffic_download_rate = patch.host_traffic_download_rate
   return next
 }

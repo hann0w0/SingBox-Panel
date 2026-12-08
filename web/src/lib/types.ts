@@ -2,6 +2,7 @@
 
 export type Role = 'admin' | 'user'
 export type TrafficCalcMode = 'both' | 'download' | 'max'
+export type HostTrafficCalcMode = 'both' | 'upload' | 'download' | 'max'
 
 export interface UserTrafficQuota {
   limit: number
@@ -62,6 +63,9 @@ export interface Server {
   os: string
   arch: string
   kernel: string
+  cpu_model?: string
+  cpu_cores?: number
+  virtualization?: string
   public_ip: string
   public_ipv6?: string
   public_ipv4_updated_at?: string
@@ -78,8 +82,13 @@ export interface Server {
   singbox_latest_version?: string
   uptime: number
   load1: number
+  cpu_percent?: number
   mem_used: number
   mem_total: number
+  swap_used?: number
+  swap_total?: number
+  disk_used?: number
+  disk_total?: number
   final_outbound: string
   log_level?: string
   config_dirty?: boolean
@@ -87,6 +96,17 @@ export interface Server {
   traffic_upload_rate?: number
   traffic_download_rate?: number
   traffic_reset_day?: number
+  host_traffic_available?: boolean
+  host_traffic_upload?: number
+  host_traffic_download?: number
+  host_traffic_upload_rate?: number
+  host_traffic_download_rate?: number
+  host_traffic_interfaces?: string
+  host_traffic_limit?: number
+  host_traffic_reset_day?: number
+  host_traffic_calc_mode?: HostTrafficCalcMode
+  host_traffic_adjust?: number
+  host_traffic_adjust_cycle?: string
   config_mode: 'managed' | 'raw' | ''
   agent_url: string
   inbounds?: Inbound[]
@@ -135,6 +155,33 @@ export interface TrafficSeries {
   udp_connections: number
   points: TrafficPoint[]
   ports: TrafficPortSeries[]
+}
+
+export interface HostTrafficSeries {
+  available: boolean
+  range: TrafficRange
+  step_seconds: number
+  timezone: string
+  updated_at: string | null
+  interfaces: string[]
+  upload_rate: number
+  download_rate: number
+  peak_upload_rate: number
+  peak_download_rate: number
+  total_upload: number
+  total_download: number
+  cycle_start: string
+  next_reset: string
+  cycle_upload: number
+  cycle_download: number
+  cycle_used: number
+  limit: number
+  reset_day: number
+  calc_mode: HostTrafficCalcMode
+  adjust: number
+  usage_percent: number
+  exceeded: boolean
+  points: TrafficPoint[]
 }
 
 export type UserTrafficRange = '24h' | '7d' | '30d'

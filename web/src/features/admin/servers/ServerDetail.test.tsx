@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { applyServerConfig, getServer, listOutbounds, listRules, listServerAuthUsers, reorderInbounds, reorderOutbounds, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
+import { applyServerConfig, getServer, getServerHostTraffic, listOutbounds, listRules, listServerAuthUsers, reorderInbounds, reorderOutbounds, reorderRules, serviceAction, testOutbound, uninstallAgent, uninstallSingbox, updateInbound } from '../../../lib/api'
 import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
@@ -13,7 +13,7 @@ import { message } from '../../../components/kit/feedback'
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
   ...await original<typeof import('../../../lib/api')>(),
-  applyServerConfig: vi.fn(), getServer: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderInbounds: vi.fn(), reorderOutbounds: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
+  applyServerConfig: vi.fn(), getServer: vi.fn(), getServerHostTraffic: vi.fn(), listOutbounds: vi.fn(), listRules: vi.fn(), listServerAuthUsers: vi.fn(), reorderInbounds: vi.fn(), reorderOutbounds: vi.fn(), reorderRules: vi.fn(), serviceAction: vi.fn(), testOutbound: vi.fn(), uninstallAgent: vi.fn(), uninstallSingbox: vi.fn(), updateInbound: vi.fn(),
 }))
 vi.mock('./InboundForm', () => ({ default: () => null }))
 vi.mock('./RoutingForms', () => ({
@@ -37,7 +37,7 @@ vi.mock('./ServerOverviewCard', () => ({
     </div>
   ),
 }))
-vi.mock('./ServerTraffic', () => ({ default: () => null }))
+vi.mock('./ServerTraffic', () => ({ default: () => null, TrafficTrend: () => null }))
 vi.mock('../logs/Logs', () => ({ default: () => null }))
 
 function deferred<T>() {
@@ -176,7 +176,7 @@ it('aborts an older route-user request on same-server reload and tracks the repl
   await act(async () => second.resolve([bob]))
 })
 
-it('updates the detail summary bar live when server_status SSE events arrive', async () => {
+it('updates the host detail metrics live when server_status SSE events arrive', async () => {
   let onMessage: ((msg: SSEMessage) => void) | undefined
   vi.mocked(useSSE).mockImplementation((_url, _enabled, cb) => {
     onMessage = cb
@@ -185,14 +185,21 @@ it('updates the detail summary bar live when server_status SSE events arrive', a
   vi.mocked(getServer).mockResolvedValue({
     server: {
       id: 1, name: 'Server 1', address: 'example.com', inbounds: [], config_mode: 'managed',
-      online: true, load1: 0.1, mem_used: 100 * 1024 * 1024, mem_total: 1000 * 1024 * 1024,
-      traffic_available: true, traffic_download_rate: 1024, traffic_upload_rate: 512,
+      online: true, load1: 0.1, cpu_percent: 12.5, mem_used: 100 * 1024 * 1024, mem_total: 1000 * 1024 * 1024,
+      host_traffic_available: true, host_traffic_download_rate: 1024, host_traffic_upload_rate: 512,
     } as unknown as Server,
     install_command: '', public_url: '',
   })
-  mount()
+  vi.mocked(getServerHostTraffic).mockResolvedValue({
+    available: true, range: '24h', step_seconds: 3600, timezone: 'UTC', updated_at: null,
+    interfaces: ['eth0'], upload_rate: 512, download_rate: 1024, peak_upload_rate: 512, peak_download_rate: 1024,
+    total_upload: 100, total_download: 200, cycle_start: '2026-12-01T00:00:00Z', next_reset: '2027-01-01T00:00:00Z',
+    cycle_upload: 100, cycle_download: 200, cycle_used: 300, limit: 1000, reset_day: 1, calc_mode: 'both',
+    adjust: 0, usage_percent: 30, exceeded: false, points: [],
+  })
+  mount('/admin/servers/1/host')
   expect(await screen.findByText('1.00 KB/s')).toBeTruthy()
-  expect(screen.getByText('0.10')).toBeTruthy()
+  expect(screen.getByText('负载 0.10')).toBeTruthy()
   expect(useSSE).toHaveBeenCalledWith('/api/admin/servers/1/traffic/live', true, expect.any(Function))
 
   act(() => {
@@ -205,14 +212,14 @@ it('updates the detail summary bar live when server_status SSE events arrive', a
         load1: 0.45,
         mem_used: 300 * 1024 * 1024,
         mem_total: 1000 * 1024 * 1024,
-        traffic_available: true,
-        traffic_download_rate: 16 * 1024,
-        traffic_upload_rate: 8 * 1024,
+        host_traffic_available: true,
+        host_traffic_download_rate: 16 * 1024,
+        host_traffic_upload_rate: 8 * 1024,
       },
     })
   })
-  expect(screen.getByText('0.45')).toBeTruthy()
-  expect(screen.getByText('30%')).toBeTruthy()
+  expect(screen.getByText('负载 0.45')).toBeTruthy()
+  expect(screen.getByText('30.0%')).toBeTruthy()
   await waitFor(() => {
     expect(screen.getByText('16.00 KB/s')).toBeTruthy()
     expect(screen.getByText('8.00 KB/s')).toBeTruthy()

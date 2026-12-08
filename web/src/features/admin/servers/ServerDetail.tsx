@@ -64,9 +64,9 @@ import { useTableRowReorder } from './useTableRowReorder'
 import ServerTraffic from './ServerTraffic'
 import ServerHost from './ServerHost'
 import Logs from '../logs/Logs'
-import { copyToClipboard, formatBytes } from '../../../lib/util'
+import { copyToClipboard } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
-import { Pills, Stats, Status, StatusDetail } from '../../../components/kit/Page'
+import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
 import '../../../styles/server-detail.css'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_MD } from '../../../components/kit/modal'
@@ -79,7 +79,7 @@ function ProtocolTag({ type }: { type: string }) {
   return <span className="ui-tag">{formatProtocolLabel(type) || type}</span>
 }
 
-const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'traffic', 'host', 'logs'] as const
+const DETAIL_SECTIONS = ['inbounds', 'outbounds', 'rules', 'traffic', 'logs', 'host'] as const
 type DetailSection = typeof DETAIL_SECTIONS[number]
 
 export default function ServerDetail() {
@@ -846,7 +846,6 @@ export default function ServerDetail() {
     return <RequestState loading={pageLoading} error={loadError} hasData={false} onRetry={loadCurrentServer}><span /></RequestState>
   }
   const finalOutbound = server.final_outbound || 'direct'
-  const memPct = server.mem_total ? Math.round((server.mem_used / server.mem_total) * 100) : null
   const goSection = (key: string) => navigate(key === 'inbounds' ? `/admin/servers/${sid}` : `/admin/servers/${sid}/${key}`, { replace: true })
   const addButton: Partial<Record<DetailSection, ReactNode>> = {
     inbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setEditing(null); setFormOpen(true) }}>新增入站</Button>,
@@ -1134,8 +1133,8 @@ export default function ServerDetail() {
             { key: 'outbounds', label: '出站', count: outbounds.length },
             { key: 'rules', label: '路由', count: rules.length },
             { key: 'traffic', label: '流量' },
-            { key: 'host', label: '主机' },
             { key: 'logs', label: '日志' },
+            { key: 'host', label: '详情' },
           ]}
         />
         <div className="sd-tab-actions" ref={setTabToolbar} />
@@ -1169,15 +1168,6 @@ export default function ServerDetail() {
           </>}
         </div>
       </div>
-
-      {section !== 'traffic' && section !== 'host' && section !== 'logs' && (
-        <Stats items={[
-          { label: '下行速率', value: server.online && server.traffic_available ? `${formatBytes(server.traffic_download_rate ?? 0)}/s` : '—' },
-          { label: '上行速率', value: server.online && server.traffic_available ? `${formatBytes(server.traffic_upload_rate ?? 0)}/s` : '—' },
-          { label: '负载', value: server.online ? server.load1?.toFixed(2) : '—' },
-          { label: '内存', value: server.online && memPct !== null ? `${memPct}%` : '—', hint: server.online && server.mem_total ? `${formatBytes(server.mem_used)} / ${formatBytes(server.mem_total)}` : undefined },
-        ]} />
-      )}
 
       {views[section]}
 

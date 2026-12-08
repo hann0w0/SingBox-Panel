@@ -462,18 +462,14 @@ export default function LatencyCard({
                 <button
                   key={s.task_id}
                   type="button"
+                  title={`${s.name} (${s.type.toUpperCase()} · ${s.target})`}
                   className={`sh-lat-chip${active ? ' is-active' : ''}`}
                   onClick={() => setFocusedTaskId(active ? null : s.task_id)}
                 >
-                  <span className="sh-lat-chip-top">
-                    <i className="sh-lat-dot" style={{ background: style.color }} />
-                    <span className="sh-lat-name">{s.name}</span>
-                    <span className="sh-lat-proto">{s.type.toUpperCase()}</span>
-                  </span>
-                  <span className="sh-lat-chip-val">
-                    <strong>{formatMs(s.latest_ms)}</strong>
-                    {s.loss_rate > 0 && <span className="sh-lat-loss">丢包 {s.loss_rate.toFixed(1)}%</span>}
-                  </span>
+                  <i className="sh-lat-dot" style={{ background: style.color }} />
+                  <span className="sh-lat-name">{s.name}</span>
+                  <span className="sh-lat-val">{formatMs(s.latest_ms)}</span>
+                  {s.loss_rate > 0 && <span className="sh-lat-loss">{s.loss_rate.toFixed(1)}%</span>}
                 </button>
               )
             })}

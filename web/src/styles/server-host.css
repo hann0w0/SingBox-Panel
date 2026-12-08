@@ -282,20 +282,27 @@
 
 .sh-lat-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 6px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-bottom: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.sh-lat-chips::-webkit-scrollbar { display: none; }
 .sh-lat-chip {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--console-border);
-  border-radius: calc(var(--app-radius) - 2px);
+  border-radius: 6px;
   background: var(--console-surface);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  text-align: left;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 .sh-lat-chip:hover { border-color: var(--console-border-hover); }
@@ -303,31 +310,25 @@
   border-color: var(--console-ink);
   background: var(--console-container);
 }
-.sh-lat-chip-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--console-muted);
-}
 .sh-lat-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
+  flex: none;
 }
 .sh-lat-name { font-weight: 500; color: var(--console-ink); }
-.sh-lat-proto { font-size: 10px; font-family: var(--app-mono); color: var(--console-faint); }
-.sh-lat-chip-val {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
+.sh-lat-val {
+  font-family: var(--app-mono);
   font-variant-numeric: tabular-nums;
+  color: var(--console-muted);
 }
-.sh-lat-chip-val strong { font-size: 13px; font-weight: 600; color: var(--console-ink); font-family: var(--app-mono); }
-.sh-lat-loss { font-size: 11px; color: var(--console-danger); }
-.sh-lat-chart svg { height: 210px; }
+.sh-lat-loss {
+  font-size: 11px;
+  font-family: var(--app-mono);
+  color: var(--console-danger);
+}
+.sh-lat-chart svg { height: 222px; }
 
 .sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }
 .sh-lat-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--console-ink); cursor: pointer; }

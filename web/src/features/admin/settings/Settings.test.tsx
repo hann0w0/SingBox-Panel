@@ -5,13 +5,23 @@ import Settings, { compareVersions } from './Settings'
 import {
   downloadBackup,
   getMaintenanceInfo,
+  getMonitorSettings,
   getOneDriveStatus,
+  listLatencyTasks,
   listPanelReleases,
+  listServers,
   restoreBackup,
 } from '../../../lib/api'
 
 vi.mock('../../../lib/api', () => ({
   getMaintenanceInfo: vi.fn(),
+  getMonitorSettings: vi.fn(),
+  updateMonitorSettings: vi.fn(),
+  listLatencyTasks: vi.fn(),
+  createLatencyTask: vi.fn(),
+  updateLatencyTask: vi.fn(),
+  deleteLatencyTask: vi.fn(),
+  listServers: vi.fn(),
   getOneDriveStatus: vi.fn(),
   listPanelReleases: vi.fn(),
   downloadBackup: vi.fn(),
@@ -49,6 +59,9 @@ beforeEach(() => {
     connected: false,
     files: [],
   } as never)
+  vi.mocked(getMonitorSettings).mockResolvedValue({ host_monitor_enabled: true })
+  vi.mocked(listLatencyTasks).mockResolvedValue([])
+  vi.mocked(listServers).mockResolvedValue([])
   vi.mocked(listPanelReleases).mockResolvedValue([])
   vi.mocked(downloadBackup).mockResolvedValue(undefined as never)
   vi.mocked(restoreBackup).mockResolvedValue({ ok: true, message: 'ok', restarting: false } as never)
@@ -94,6 +107,7 @@ describe('Settings', () => {
     vi.mocked(getMaintenanceInfo).mockRejectedValueOnce(new Error('network down'))
 
     render(<Settings />)
+    fireEvent.click(screen.getByRole('tab', { name: '版本' }))
 
     expect(await screen.findByText('加载失败')).toBeTruthy()
     expect(screen.getByText('network down')).toBeTruthy()
@@ -131,6 +145,7 @@ describe('Settings', () => {
       ] as never)
 
     render(<Settings />)
+    fireEvent.click(screen.getByRole('tab', { name: '版本' }))
 
     expect(await screen.findByText('github rate limit exceeded')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试' }))

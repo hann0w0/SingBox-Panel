@@ -63,16 +63,16 @@ export function compareVersions(a: string, b: string): number {
   return ta.length === tb.length ? 0 : ta.length > tb.length ? 1 : -1
 }
 
-type SettingsView = 'version' | 'monitor' | 'backup' | 'restore'
+type SettingsView = 'monitor' | 'version' | 'backup' | 'restore'
 const VIEWS = [
+  { key: 'monitor', label: '通用' },
   { key: 'version', label: '版本' },
-  { key: 'monitor', label: '监控' },
   { key: 'backup', label: '备份' },
   { key: 'restore', label: '恢复' },
 ]
 
 export default function Settings() {
-  const [view, setView] = useState<SettingsView>('version')
+  const [view, setView] = useState<SettingsView>('monitor')
   const [info, setInfo] = useState<MaintenanceInfo | null>(null)
   const [infoError, setInfoError] = useState<string | null>(null)
   const dockerDeployment = info?.deployment === 'docker'

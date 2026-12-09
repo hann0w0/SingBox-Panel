@@ -298,17 +298,21 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
             {series.map((s, idx) => {
               const style = LINE_PALETTE[idx % LINE_PALETTE.length]
               const active = focusedTaskId === s.task_id
+              const displayMs = s.avg_ms > 0 ? s.avg_ms : s.latest_ms
+              const detailTitle = s.avg_ms > 0
+                ? `${s.name} (${s.type.toUpperCase()} · ${s.target})\n均值 ${formatMs(s.avg_ms)} · 最新 ${formatMs(s.latest_ms)} · 最小 ${formatMs(s.min_ms)} · 最大 ${formatMs(s.max_ms)} · 丢包 ${s.loss_rate.toFixed(1)}%`
+                : `${s.name} (${s.type.toUpperCase()} · ${s.target})`
               return (
                 <button
                   key={s.task_id}
                   type="button"
-                  title={`${s.name} (${s.type.toUpperCase()} · ${s.target})`}
+                  title={detailTitle}
                   className={`sh-lat-chip${active ? ' is-active' : ''}`}
                   onClick={() => setFocusedTaskId(active ? null : s.task_id)}
                 >
                   <i className="sh-lat-dot" style={{ background: style.color }} />
                   <span className="sh-lat-name">{s.name}</span>
-                  <span className="sh-lat-val">{formatMs(s.latest_ms)}</span>
+                  <span className="sh-lat-val">{formatMs(displayMs)}</span>
                   {s.loss_rate > 0 && <span className="sh-lat-loss">{s.loss_rate.toFixed(1)}%</span>}
                 </button>
               )

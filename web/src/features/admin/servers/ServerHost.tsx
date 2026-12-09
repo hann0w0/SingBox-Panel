@@ -107,6 +107,33 @@ function bytesToGBInput(bytes?: number): string {
   return Number((bytes / GB).toFixed(2)).toString()
 }
 
+function MiniRangeSwitch({
+  value,
+  onChange,
+  label,
+}: {
+  value: TrafficRange
+  onChange: (next: TrafficRange) => void
+  label: string
+}) {
+  return (
+    <div className="sh-mini-range" role="tablist" aria-label={label}>
+      {RANGE_OPTIONS.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          role="tab"
+          aria-selected={value === opt.value}
+          className={`sh-mini-range-btn${value === opt.value ? ' is-active' : ''}`}
+          onClick={() => onChange(opt.value)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export default function ServerHost({
   server,
   onServerPatch,
@@ -554,14 +581,10 @@ export default function ServerHost({
                   <span><i className="tr-legend-upload" />上传</span>
                   <span><i className="tr-legend-ma" />{maLegendLabel}</span>
                 </div>
-                <Select
-                  size="small"
-                  className="sh-inline-range"
-                  aria-label="历史用量时间范围"
-                  popupMatchSelectWidth={false}
+                <MiniRangeSwitch
+                  label="历史用量时间范围"
                   value={usageRange}
-                  onChange={(v) => setUsageRange(v as TrafficRange)}
-                  options={RANGE_OPTIONS}
+                  onChange={setUsageRange}
                 />
               </div>
             </div>
@@ -593,14 +616,10 @@ export default function ServerHost({
                 </Popover>
               </h3>
               <div className="sh-card-head-ops">
-                <Select
-                  size="small"
-                  className="sh-inline-range"
-                  aria-label="端口流量时间范围"
-                  popupMatchSelectWidth={false}
+                <MiniRangeSwitch
+                  label="端口流量时间范围"
                   value={portRange}
-                  onChange={(v) => setPortRange(v as TrafficRange)}
-                  options={RANGE_OPTIONS}
+                  onChange={setPortRange}
                 />
               </div>
             </div>

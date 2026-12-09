@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Select } from '../../../components/kit'
 import { getServerLatency, isCanceledRequest } from '../../../lib/api'
 import type { LatencySeries, TrafficRange } from '../../../lib/types'
 
@@ -276,15 +275,20 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
       <div className="sh-card-head">
         <h3>延迟监测</h3>
         <div className="sh-card-head-ops">
-          <Select
-            size="small"
-            className="sh-inline-range"
-            aria-label="延迟监测时间范围"
-            popupMatchSelectWidth={false}
-            value={range}
-            onChange={(v) => setRange(v as TrafficRange)}
-            options={LATENCY_RANGE_OPTIONS}
-          />
+          <div className="sh-mini-range" role="tablist" aria-label="延迟监测时间范围">
+            {LATENCY_RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={range === opt.value}
+                className={`sh-mini-range-btn${range === opt.value ? ' is-active' : ''}`}
+                onClick={() => setRange(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

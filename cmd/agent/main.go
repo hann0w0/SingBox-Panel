@@ -22,10 +22,10 @@ var version = "v1.0.24"
 
 func tuneAgentRuntimeMemory() {
 	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(25)
+		debug.SetGCPercent(40)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(16 << 20)
+		debug.SetMemoryLimit(32 << 20)
 	}
 }
 

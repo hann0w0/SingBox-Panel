@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"testing"
 )
 
@@ -80,5 +81,36 @@ func TestLoadRuntimeConfigUsesRecoveredSigningKey(t *testing.T) {
 				t.Fatalf("signing key changed on the next restart: %v", err)
 			}
 		})
+	}
+}
+
+func TestTunePanelRuntimeMemory(t *testing.T) {
+	origGC := debug.SetGCPercent(100)
+	origLimit := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() {
+		debug.SetGCPercent(origGC)
+		debug.SetMemoryLimit(origLimit)
+	})
+
+	t.Setenv("GOGC", "")
+	t.Setenv("GOMEMLIMIT", "")
+	tunePanelRuntimeMemory()
+	if got := debug.SetGCPercent(-1); got != 50 {
+		t.Fatalf("default panel GOGC = %d, want 50", got)
+	}
+	if got := debug.SetMemoryLimit(-1); got != 192<<20 {
+		t.Fatalf("default panel GOMEMLIMIT = %d, want %d", got, 192<<20)
+	}
+
+	debug.SetGCPercent(100)
+	debug.SetMemoryLimit(256 << 20)
+	t.Setenv("GOGC", "100")
+	t.Setenv("GOMEMLIMIT", "256MiB")
+	tunePanelRuntimeMemory()
+	if got := debug.SetGCPercent(-1); got != 100 {
+		t.Fatalf("env override GOGC was overwritten: got %d", got)
+	}
+	if got := debug.SetMemoryLimit(-1); got != 256<<20 {
+		t.Fatalf("env override GOMEMLIMIT was overwritten: got %d", got)
 	}
 }

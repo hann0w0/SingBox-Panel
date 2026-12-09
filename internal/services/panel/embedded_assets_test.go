@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -97,6 +98,7 @@ func TestEmbeddedAgentsTakePrecedenceOverDiskAgentsDir(t *testing.T) {
 
 	r := gin.New()
 	r.GET("/api/agent/download", app.handleAgentDownload)
+	r.HEAD("/api/agent/download", app.handleAgentDownload)
 	r.GET("/api/agent/checksum", app.handleAgentChecksum)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/agent/checksum?arch=amd64", nil)
@@ -150,6 +152,7 @@ func TestEmbeddedGzipAgentsAndPrecomputedChecksum(t *testing.T) {
 
 	r := gin.New()
 	r.GET("/api/agent/download", app.handleAgentDownload)
+	r.HEAD("/api/agent/download", app.handleAgentDownload)
 	r.GET("/api/agent/checksum", app.handleAgentChecksum)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/agent/checksum?arch=arm64", nil)
@@ -169,6 +172,18 @@ func TestEmbeddedGzipAgentsAndPrecomputedChecksum(t *testing.T) {
 	}
 	if got := w.Header().Get("X-SingBox-Panel-SHA256"); got != wantSum {
 		t.Fatalf("X-SingBox-Panel-SHA256 = %q, want %q", got, wantSum)
+	}
+	wantLen := strconv.Itoa(len(rawBin))
+	if got := w.Header().Get("Content-Length"); got != wantLen {
+		t.Fatalf("GET Content-Length = %q, want %q", got, wantLen)
+	}
+
+	req = httptest.NewRequest(http.MethodHead, "/api/agent/download?arch=arm64", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("Content-Length") != wantLen {
+		t.Fatalf("HEAD download = %d body=%d len=%q, want 200 body=0 len=%q", w.Code, w.Body.Len(), w.Header().Get("Content-Length"), wantLen)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/agent/download?arch=arm64", nil)

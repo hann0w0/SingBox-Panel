@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,36 @@ func TestReadConfFileWarnsOnPermissiveModeWithoutRejecting(t *testing.T) {
 	}
 	if len(strictWarnings) != 0 {
 		t.Fatalf("unexpected warning for 0600 config: %v", strictWarnings)
+	}
+}
+
+func TestTuneAgentRuntimeMemory(t *testing.T) {
+	origGC := debug.SetGCPercent(100)
+	origLimit := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() {
+		debug.SetGCPercent(origGC)
+		debug.SetMemoryLimit(origLimit)
+	})
+
+	t.Setenv("GOGC", "")
+	t.Setenv("GOMEMLIMIT", "")
+	tuneAgentRuntimeMemory()
+	if got := debug.SetGCPercent(-1); got != 40 {
+		t.Fatalf("default agent GOGC = %d, want 40", got)
+	}
+	if got := debug.SetMemoryLimit(-1); got != 32<<20 {
+		t.Fatalf("default agent GOMEMLIMIT = %d, want %d", got, 32<<20)
+	}
+
+	debug.SetGCPercent(100)
+	debug.SetMemoryLimit(64 << 20)
+	t.Setenv("GOGC", "100")
+	t.Setenv("GOMEMLIMIT", "64MiB")
+	tuneAgentRuntimeMemory()
+	if got := debug.SetGCPercent(-1); got != 100 {
+		t.Fatalf("env override GOGC was overwritten: got %d", got)
+	}
+	if got := debug.SetMemoryLimit(-1); got != 64<<20 {
+		t.Fatalf("env override GOMEMLIMIT was overwritten: got %d", got)
 	}
 }

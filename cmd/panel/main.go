@@ -28,7 +28,7 @@ func tunePanelRuntimeMemory() {
 		debug.SetGCPercent(50)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(96 << 20)
+		debug.SetMemoryLimit(192 << 20)
 	}
 }
 

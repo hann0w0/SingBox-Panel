@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"io/fs"
@@ -81,31 +82,60 @@ func (g *gzipAgentReader) Close() error {
 	return fErr
 }
 
+func gzipUncompressedSize(f fs.File) int64 {
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		return -1
+	}
+	end, err := rs.Seek(0, io.SeekEnd)
+	if err != nil || end < 18 {
+		_, _ = rs.Seek(0, io.SeekStart)
+		return -1
+	}
+	if _, err := rs.Seek(-4, io.SeekEnd); err != nil {
+		_, _ = rs.Seek(0, io.SeekStart)
+		return -1
+	}
+	var tail [4]byte
+	if _, err := io.ReadFull(rs, tail[:]); err != nil {
+		_, _ = rs.Seek(0, io.SeekStart)
+		return -1
+	}
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return -1
+	}
+	return int64(binary.LittleEndian.Uint32(tail[:]))
+}
+
 // OpenAgentBinary opens the Linux agent binary for arch from fsys, transparently
-// streaming decompression when stored as a .gz artifact.
-func OpenAgentBinary(fsys fs.FS, arch string) (io.ReadCloser, time.Time, error) {
+// streaming decompression when stored as a .gz artifact. size is the uncompressed
+// byte length (or -1 if unknown).
+func OpenAgentBinary(fsys fs.FS, arch string) (io.ReadCloser, int64, time.Time, error) {
 	name := "singbox-panel-agent-linux-" + arch
 	if f, err := fsys.Open(name); err == nil {
 		var mod time.Time
+		size := int64(-1)
 		if info, statErr := f.Stat(); statErr == nil {
 			mod = info.ModTime()
+			size = info.Size()
 		}
-		return f, mod, nil
+		return f, size, mod, nil
 	}
 	f, err := fsys.Open(name + ".gz")
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, -1, time.Time{}, err
 	}
 	var mod time.Time
 	if info, statErr := f.Stat(); statErr == nil {
 		mod = info.ModTime()
 	}
+	size := gzipUncompressedSize(f)
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		_ = f.Close()
-		return nil, time.Time{}, err
+		return nil, -1, time.Time{}, err
 	}
-	return &gzipAgentReader{gz: gz, file: f}, mod, nil
+	return &gzipAgentReader{gz: gz, file: f}, size, mod, nil
 }
 
 // AgentVersionFromFS reads the trimmed VERSION file from an agent filesystem.
@@ -164,7 +194,7 @@ func AgentChecksumFromFS(fsys fs.FS, arch string, cacheable bool) (string, error
 		}
 		return sum, nil
 	}
-	rc, _, err := OpenAgentBinary(fsys, arch)
+	rc, _, _, err := OpenAgentBinary(fsys, arch)
 	if err != nil {
 		return "", err
 	}

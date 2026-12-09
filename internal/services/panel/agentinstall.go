@@ -254,7 +254,7 @@ func (a *App) handleAgentDownload(c *gin.Context) {
 			c.Status(http.StatusNotModified)
 			return
 		}
-		rc, modTime, err := assets.OpenAgentBinary(fsys, arch)
+		rc, size, modTime, err := assets.OpenAgentBinary(fsys, arch)
 		if err != nil {
 			c.String(http.StatusNotFound, "agent binary not found")
 			return
@@ -263,6 +263,9 @@ func (a *App) handleAgentDownload(c *gin.Context) {
 		if rs, ok := rc.(io.ReadSeeker); ok {
 			http.ServeContent(c.Writer, c.Request, "singbox-panel-agent", modTime, rs)
 			return
+		}
+		if size >= 0 {
+			c.Header("Content-Length", strconv.FormatInt(size, 10))
 		}
 		c.Status(http.StatusOK)
 		if c.Request.Method == http.MethodHead {

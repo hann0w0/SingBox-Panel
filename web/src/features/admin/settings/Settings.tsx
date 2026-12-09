@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Input, Modal, Popconfirm, Select, Tooltip, Typography, message } from '../../../components/kit'
 import { Button as UiButton } from '../../../components/ui/button'
-import { Trash2, Download, Link, UploadCloud, FileArchive, X, Tag, ArrowUpCircle, Database, Clock } from 'lucide-react'
+import { Trash2, Download, Link, UploadCloud, FileArchive, X, Tag, ArrowUpCircle, Database, Clock, RefreshCw } from 'lucide-react'
 import { cn } from '../../../lib/util'
 import {
   listPanelReleases,
@@ -499,11 +499,17 @@ export default function Settings() {
               {info.has_update && <Status tone="warn">可更新</Status>}
               {!info.has_update && info.source_has_update && <Status tone="warn">有新提交</Status>}
               {!info.has_update && !info.source_has_update && info.latest_version && <Status tone="ok">已是最新</Status>}
-              {info.has_update && !dockerDeployment && (
-                <Button size="small" type="primary" loading={updating} disabled={!info.update_supported} title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')} onClick={() => doUpdate()}>
-                  更新到 {info.latest_version}
-                </Button>
-              )}
+              <Button
+                type="text"
+                size="small"
+                icon={<RefreshCw size={14} />}
+                aria-label="检查更新"
+                loading={loading}
+                onClick={() => {
+                  load(true)
+                  if (!dockerDeployment) loadReleases(true)
+                }}
+              />
             </div>
           </div>
 
@@ -563,14 +569,26 @@ export default function Settings() {
                 <Button disabled={!pickedVersion || !info.update_supported} title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')} loading={updating} onClick={() => pickedVersion && installVersion(pickedVersion)}>
                   {pickedVersion && info.current_version && pickedVersion.replace(/^v/, '') !== info.current_version.replace(/^v/, '') && compareVersions(pickedVersion, info.current_version) <= 0 ? '回退' : '安装'}
                 </Button>
-                <Button
-                  loading={updating}
-                  disabled={!info.update_supported || !info.reinstall_supported}
-                  title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
-                  onClick={() => doUpdate(true)}
-                >
-                  重新安装
-                </Button>
+                {info.has_update ? (
+                  <Button
+                    type="primary"
+                    loading={updating}
+                    disabled={!info.update_supported}
+                    title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
+                    onClick={() => doUpdate()}
+                  >
+                    立即更新
+                  </Button>
+                ) : (
+                  <Button
+                    loading={updating}
+                    disabled={!info.update_supported || !info.reinstall_supported}
+                    title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
+                    onClick={() => doUpdate(true)}
+                  >
+                    重新安装
+                  </Button>
+                )}
               </div>
               {releasesError && (
                 <Alert

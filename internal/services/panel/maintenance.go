@@ -131,12 +131,12 @@ func (a *App) releaseMaintenanceAfterDetachedUpdate(lockPath string) {
 }
 
 // latestPanelRelease returns the newest release tag from GitHub. Automatic
-// page loads reuse the one-hour cache; an explicit refresh bypasses it so a
-// release published after the panel started is visible without a restart.
+// page loads reuse a short five-minute cache; an explicit refresh bypasses it
+// so a release published after the panel started is visible without a restart.
 func latestPanelRelease(refresh bool) (string, error) {
 	panelReleaseMutex.Lock()
 	defer panelReleaseMutex.Unlock()
-	if !refresh && time.Since(panelReleaseAt) < time.Hour && panelReleaseTag != "" {
+	if !refresh && time.Since(panelReleaseAt) < 5*time.Minute && panelReleaseTag != "" {
 		return panelReleaseTag, nil
 	}
 	resp, err := httpGetGitHub(panelReleaseURL, 8*time.Second)

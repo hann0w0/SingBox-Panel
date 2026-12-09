@@ -199,9 +199,12 @@ export default function MonitorSettingsPanel() {
       </div>
 
       {hostEnabled && (
-        <div className="ui-card settings-card">
-          <div className="settings-card-head">
-            <span className="settings-card-title">延迟监测任务</span>
+        <div className="ui-card settings-card settings-rows settings-cloud-section">
+          <div className="settings-row">
+            <div className="settings-row-main">
+              <b>延迟监测任务</b>
+              {!loading && tasks.length > 0 && <span className="settings-count">{tasks.length}</span>}
+            </div>
             <div className="settings-actions">
               <Button size="small" type="primary" icon={<Plus size={14} />} onClick={openCreate}>
                 新增任务
@@ -209,18 +212,22 @@ export default function MonitorSettingsPanel() {
             </div>
           </div>
           {loading ? (
-            <div className="sh-port-empty">加载中…</div>
+            <div className="settings-row">
+              <span className="settings-note">加载中…</span>
+            </div>
           ) : tasks.length === 0 ? (
-            <div className="sh-port-empty">暂无全局监测任务</div>
+            <div className="settings-row">
+              <span className="settings-note">暂无全局监测任务</span>
+            </div>
           ) : (
-            <div className="sh-lat-task-list">
+            <div className="settings-files">
               {tasks.map((t) => (
-                <div className="sh-lat-task-row" key={t.id}>
-                  <div className="sh-lat-task-main">
+                <div className="settings-file" key={t.id}>
+                  <div className="settings-file-main">
                     <div className="sh-lat-task-title">
-                      <strong>{t.name}</strong>
+                      <strong className="settings-file-name">{t.name}</strong>
                       <span className="ui-tag">{t.type.toUpperCase()}</span>
-                      <span className="sh-lat-task-meta">
+                      <span className="settings-row-meta">
                         {t.all_servers ? '全部服务器' : `${t.server_ids?.length || 0} 台服务器`} · {t.interval_sec}s
                       </span>
                     </div>

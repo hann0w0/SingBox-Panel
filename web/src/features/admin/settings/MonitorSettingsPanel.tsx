@@ -219,7 +219,6 @@ export default function MonitorSettingsPanel() {
                 {latencyExpanded && (
                   <Button
                     size="small"
-                    type="primary"
                     icon={<Plus size={14} />}
                     onClick={(e) => {
                       e.stopPropagation()

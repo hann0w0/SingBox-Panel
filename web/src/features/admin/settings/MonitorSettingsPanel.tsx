@@ -218,15 +218,15 @@ export default function MonitorSettingsPanel() {
               <div className="settings-actions">
                 {latencyExpanded && (
                   <Button
+                    type="text"
                     size="small"
-                    icon={<Plus size={14} />}
+                    icon={<Plus size={15} />}
+                    aria-label="新增监测任务"
                     onClick={(e) => {
                       e.stopPropagation()
                       openCreate()
                     }}
-                  >
-                    新增任务
-                  </Button>
+                  />
                 )}
                 <ChevronDown
                   size={16}

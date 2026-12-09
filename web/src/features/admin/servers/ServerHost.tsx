@@ -382,7 +382,6 @@ export default function ServerHost({
   const unattributedDownload = portData?.unattributed_download ?? 0
 
   const quotaPct = hostData && hostData.limit > 0 ? Math.min(100, hostData.usage_percent) : 0
-  const maLegendLabel = usageRange === '7d' || usageRange === '30d' ? '7 日均值' : '均值'
   const hasAdjust = (hostData?.adjust_upload ?? 0) !== 0 || (hostData?.adjust_download ?? 0) !== 0
 
   return (
@@ -576,11 +575,6 @@ export default function ServerHost({
             <div className="sh-card-head">
               <h3>历史用量</h3>
               <div className="sh-card-head-ops">
-                <div className="tr-legend">
-                  <span><i className="tr-legend-download" />下载</span>
-                  <span><i className="tr-legend-upload" />上传</span>
-                  <span><i className="tr-legend-ma" />{maLegendLabel}</span>
-                </div>
                 <MiniRangeSwitch
                   label="历史用量时间范围"
                   value={usageRange}

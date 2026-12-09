@@ -28,7 +28,8 @@
 .settings-note { min-width: 0; color: var(--console-muted); font-size: 13px; overflow-wrap: anywhere; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 16px 20px; }
-.settings-row + .settings-row { border-top: 1px solid var(--console-border); }
+.settings-row + .settings-row,
+.settings-row + .settings-files { border-top: 1px solid var(--console-border); }
 .settings-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
 .settings-row-main > b { font-weight: 500; color: var(--console-ink); }
 .settings-row-meta { color: var(--console-faint); font-size: 12.5px; overflow-wrap: anywhere; }

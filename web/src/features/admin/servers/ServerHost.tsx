@@ -8,6 +8,7 @@ import {
   Clock,
   Cpu,
   Gauge,
+  Info,
   Layers,
   Monitor,
   Network,
@@ -15,7 +16,7 @@ import {
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react'
-import { Button, Form, Input, Modal, Select, message } from '../../../components/kit'
+import { Button, Form, Input, Modal, Select, Tooltip, message } from '../../../components/kit'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
 import {
@@ -585,7 +586,12 @@ export default function ServerHost({
 
           <section className="sh-card" aria-label="端口流量">
             <div className="sh-card-head">
-              <h3>端口流量</h3>
+              <h3>
+                端口流量
+                <Tooltip title="按 sing-box 代理连接单向（1x）统计；宿主机网卡双向流量约为其 2 倍">
+                  <Info className="sh-hint-icon" aria-label="端口流量统计口径说明" />
+                </Tooltip>
+              </h3>
               <div className="sh-card-head-ops">
                 <Select
                   size="small"

@@ -92,6 +92,15 @@
   color: var(--console-ink);
   min-width: 0;
 }
+.sh-hint-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--console-muted);
+  cursor: help;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+.sh-hint-icon:hover { color: var(--console-ink); }
 .sh-card-head-ops {
   display: inline-flex;
   align-items: center;

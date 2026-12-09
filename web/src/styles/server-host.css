@@ -8,7 +8,9 @@
   border-radius: var(--app-radius);
   background: var(--console-container);
   overflow: hidden;
+  transition: border-color 0.15s ease;
 }
+.sh-meters:hover { border-color: var(--console-border-strong); }
 .sh-meter {
   display: flex;
   flex-direction: column;
@@ -73,7 +75,9 @@
   background: var(--console-container);
   padding: 16px 20px;
   min-width: 0;
+  transition: border-color 0.15s ease;
 }
+.sh-card:hover { border-color: var(--console-border-strong); }
 .sh-card-head {
   display: flex;
   align-items: center;

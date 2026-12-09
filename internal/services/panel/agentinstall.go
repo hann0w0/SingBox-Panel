@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -245,32 +244,33 @@ func (a *App) handleAgentDownload(c *gin.Context) {
 			c.String(http.StatusInternalServerError, "failed to read agent binary checksum")
 			return
 		}
-		f, err := fsys.Open(name)
+		etag := `"sha256-` + checksum + `"`
+		c.Header("X-SingBox-Panel-SHA256", checksum)
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "private, max-age=300, must-revalidate")
+		c.Header("Content-Disposition", `attachment; filename="singbox-panel-agent"`)
+		c.Header("Content-Type", "application/octet-stream")
+		if strings.TrimSpace(c.GetHeader("If-None-Match")) == etag {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		rc, modTime, err := assets.OpenAgentBinary(fsys, arch)
 		if err != nil {
 			c.String(http.StatusNotFound, "agent binary not found")
 			return
 		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil {
-			c.String(http.StatusInternalServerError, "failed to read agent binary")
+		defer rc.Close()
+		if rs, ok := rc.(io.ReadSeeker); ok {
+			http.ServeContent(c.Writer, c.Request, "singbox-panel-agent", modTime, rs)
 			return
 		}
-		c.Header("X-SingBox-Panel-SHA256", checksum)
-		c.Header("ETag", `"sha256-`+checksum+`"`)
-		c.Header("Cache-Control", "private, max-age=300, must-revalidate")
-		c.Header("Content-Disposition", `attachment; filename="singbox-panel-agent"`)
-		c.Header("Content-Type", "application/octet-stream")
-		if rs, ok := f.(io.ReadSeeker); ok {
-			http.ServeContent(c.Writer, c.Request, "singbox-panel-agent", info.ModTime(), rs)
+		c.Status(http.StatusOK)
+		if c.Request.Method == http.MethodHead {
 			return
 		}
-		data, err := io.ReadAll(f)
-		if err != nil {
-			c.String(http.StatusInternalServerError, "failed to read agent binary")
-			return
+		if _, err := io.Copy(c.Writer, rc); err != nil {
+			log.Printf("stream embedded agent binary (%s): %v", name, err)
 		}
-		http.ServeContent(c.Writer, c.Request, "singbox-panel-agent", info.ModTime(), bytes.NewReader(data))
 		return
 	}
 	path := filepath.Join(a.cfg.AgentsDir, "singbox-panel-agent-linux-"+arch)

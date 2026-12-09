@@ -23,7 +23,17 @@ var version = "v1.0.24"
 // commit is set via -ldflags "-X main.commit=<40-character SHA>".
 var commit string
 
+func tunePanelRuntimeMemory() {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(96 << 20)
+	}
+}
+
 func main() {
+	tunePanelRuntimeMemory()
 	cfgPath := flag.String("config", "", "path to panel config YAML")
 	showVer := flag.Bool("version", false, "print version and exit")
 	// Self-update hands the staged binary this probe before swapping it in. It

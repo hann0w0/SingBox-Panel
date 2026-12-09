@@ -22,9 +22,12 @@ ARG COMMIT
 RUN --mount=type=cache,target=/root/.cache/go-build \
     cp cmd/agent/VERSION internal/assets/agents/VERSION && \
     for arch in amd64 arm64; do \
+      out="internal/assets/agents/singbox-panel-agent-linux-$arch"; \
       CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -buildvcs=false \
         -ldflags "-s -w -X main.version=$(cat cmd/agent/VERSION)" \
-        -o internal/assets/agents/singbox-panel-agent-linux-$arch ./cmd/agent || exit 1; \
+        -o "$out" ./cmd/agent || exit 1; \
+      sha256sum "$out" | awk '{print $1}' > "${out}.sha256"; \
+      gzip -9 -f "$out"; \
     done && \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \

@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -19,7 +20,17 @@ import (
 // version is set via -ldflags "-X main.version=x.y.z".
 var version = "v1.0.24"
 
+func tuneAgentRuntimeMemory() {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(25)
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(16 << 20)
+	}
+}
+
 func main() {
+	tuneAgentRuntimeMemory()
 	var (
 		urlFlag   = flag.String("url", "", "panel base URL, e.g. https://panel.example.com")
 		tokenFlag = flag.String("token", "", "agent token (deprecated: exposes token in process listings; prefer --config or SINGBOX_PANEL_TOKEN)")

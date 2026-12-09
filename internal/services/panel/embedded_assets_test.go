@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -114,5 +116,67 @@ func TestEmbeddedAgentsTakePrecedenceOverDiskAgentsDir(t *testing.T) {
 	}
 	if got := w.Header().Get("X-SingBox-Panel-SHA256"); got != wantSum {
 		t.Fatalf("X-SingBox-Panel-SHA256 = %q, want %q", got, wantSum)
+	}
+}
+
+func TestEmbeddedGzipAgentsAndPrecomputedChecksum(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := db.Create(&model.Server{Name: "node-gz", AgentToken: "agent-secret"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rawBin := []byte("embedded-gzipped-arm64-agent-binary-payload")
+	sumBytes := sha256.Sum256(rawBin)
+	wantSum := hex.EncodeToString(sumBytes[:])
+
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	if _, err := gw.Write(rawBin); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &App{
+		db: db,
+		embeddedAgentsFS: fstest.MapFS{
+			"VERSION":                                {Data: []byte("v1.0.25\n")},
+			"singbox-panel-agent-linux-arm64.gz":     {Data: gzBuf.Bytes()},
+			"singbox-panel-agent-linux-arm64.sha256": {Data: []byte(wantSum + "\n")},
+		},
+	}
+
+	r := gin.New()
+	r.GET("/api/agent/download", app.handleAgentDownload)
+	r.GET("/api/agent/checksum", app.handleAgentChecksum)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agent/checksum?arch=arm64", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != wantSum {
+		t.Fatalf("checksum = %d %q, want 200 %q", w.Code, w.Body.String(), wantSum)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/agent/download?arch=arm64", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != string(rawBin) {
+		t.Fatalf("download = %d %q, want 200 %q", w.Code, w.Body.String(), rawBin)
+	}
+	if got := w.Header().Get("X-SingBox-Panel-SHA256"); got != wantSum {
+		t.Fatalf("X-SingBox-Panel-SHA256 = %q, want %q", got, wantSum)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/agent/download?arch=arm64", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	req.Header.Set("If-None-Match", `"sha256-`+wantSum+`"`)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotModified {
+		t.Fatalf("If-None-Match status = %d, want 304", w.Code)
 	}
 }

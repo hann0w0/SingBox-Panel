@@ -93,16 +93,34 @@
   color: var(--console-ink);
   min-width: 0;
 }
+.sh-hint-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  margin: -2px;
+  border: 0;
+  background: transparent;
+  color: var(--console-muted);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+.sh-hint-btn:hover,
+.sh-hint-btn:focus-visible { color: var(--console-ink); }
 .sh-hint-icon {
   display: block;
   width: 14px;
   height: 14px;
-  color: var(--console-muted);
-  cursor: help;
   flex-shrink: 0;
-  transition: color 0.15s ease;
 }
-.sh-hint-icon:hover { color: var(--console-ink); }
+.sh-hint-popover {
+  max-width: 240px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--console-ink);
+}
 .sh-card-head-ops {
   display: inline-flex;
   align-items: center;

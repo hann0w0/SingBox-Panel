@@ -60,6 +60,10 @@
 .settings-file:hover { background: var(--console-surface); }
 .settings-file-main { display: flex; flex-direction: column; min-width: 0; }
 .settings-file-name { color: var(--console-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-file .sh-lat-task-title strong.settings-file-name { color: var(--console-muted); font-weight: 500; }
+.settings-file .sh-lat-task-target { color: var(--console-faint); }
+.settings-file .sh-lat-task-ops .ui-btn { color: var(--console-muted); }
+.settings-file .sh-lat-task-ops .ui-btn:hover { color: var(--console-ink); }
 .settings-file .ui-row-actions { flex: none; }
 .settings-restore { padding: 0; }
 .settings-restore .settings-dragger { display: block; padding: 20px 20px 16px; }

@@ -163,23 +163,6 @@ export default function MonitorSettingsPanel() {
     }
   }
 
-  const onToggleTask = async (t: LatencyTask, checked: boolean) => {
-    try {
-      await updateLatencyTask(t.id, {
-        name: t.name,
-        type: t.type,
-        target: t.target,
-        interval_sec: t.interval_sec,
-        all_servers: t.all_servers,
-        server_ids: t.server_ids,
-        enabled: checked,
-      })
-      await loadAll()
-    } catch (err) {
-      message.error(errMsg(err))
-    }
-  }
-
   return (
     <>
       <div className="ui-card settings-card settings-rows">
@@ -259,12 +242,6 @@ export default function MonitorSettingsPanel() {
                         <div className="sh-lat-task-target">{t.target}</div>
                       </div>
                       <div className="sh-lat-task-ops">
-                        <Switch
-                          size="small"
-                          checked={t.enabled}
-                          aria-label={`启用 ${t.name}`}
-                          onChange={(v) => void onToggleTask(t, v)}
-                        />
                         <Button
                           type="text"
                           size="small"

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Activity,
   ArrowUpDown,
   Box,
   Calendar,
@@ -129,7 +128,6 @@ export default function ServerHost({
   const [hostLivePoints, setHostLivePoints] = useState<TrafficPoint[]>([])
 
   const [cfgOpen, setCfgOpen] = useState(false)
-  const [latencyManageOpen, setLatencyManageOpen] = useState(false)
   const [cfgSaving, setCfgSaving] = useState(false)
   const [limitVal, setLimitVal] = useState('')
   const [limitUnit, setLimitUnit] = useState<'GB' | 'TB'>('GB')
@@ -360,9 +358,6 @@ export default function ServerHost({
 
   const controls = (
     <div className="tr-actions">
-      <Button size="small" icon={<Activity size={14} />} onClick={() => setLatencyManageOpen(true)}>
-        监控设置
-      </Button>
       <Button size="small" icon={<Settings2 size={14} />} onClick={openConfigModal}>
         流量设置
       </Button>
@@ -665,11 +660,7 @@ export default function ServerHost({
           <TrafficTrend points={hostLivePoints} range="15m" stepSeconds={3} mode="rate" />
         </section>
 
-        <LatencyCard
-          serverId={server.id}
-          manageOpen={latencyManageOpen}
-          onManageClose={() => setLatencyManageOpen(false)}
-        />
+        <LatencyCard serverId={server.id} />
       </div>
 
       <Modal

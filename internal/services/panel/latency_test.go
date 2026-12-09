@@ -72,3 +72,45 @@ func TestLatencyTasksAndServerLatencyQuery(t *testing.T) {
 		t.Fatalf("unexpected series stats: %+v", s)
 	}
 }
+
+func TestMonitorSettingsToggleAndLatencySpecs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	srv := model.Server{Name: "node-m"}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	task := model.LatencyTask{Name: "CF", Type: model.LatencyTypeTCP, Target: "1.1.1.1:443", IntervalSec: 60, AllServers: true, Enabled: true}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	app := &App{db: db}
+	router := gin.New()
+	router.GET("/monitor/settings", app.getMonitorSettings)
+	router.PUT("/monitor/settings", app.updateMonitorSettings)
+
+	// Defaults to enabled.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/monitor/settings", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"host_monitor_enabled":true`) {
+		t.Fatalf("default monitor settings = %d %s", rec.Code, rec.Body.String())
+	}
+	specs, err := app.latencySpecsForServer(srv.ID)
+	if err != nil || len(specs) != 1 {
+		t.Fatalf("expected 1 spec when enabled, got %d err=%v", len(specs), err)
+	}
+
+	// Disable host monitor -> latencySpecsForServer returns empty.
+	putReq := httptest.NewRequest(http.MethodPut, "/monitor/settings", strings.NewReader(`{"host_monitor_enabled":false}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"host_monitor_enabled":false`) {
+		t.Fatalf("disable monitor settings = %d %s", rec.Code, rec.Body.String())
+	}
+	specs, err = app.latencySpecsForServer(srv.ID)
+	if err != nil || len(specs) != 0 {
+		t.Fatalf("expected 0 specs when disabled, got %d err=%v", len(specs), err)
+	}
+}

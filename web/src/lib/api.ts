@@ -284,6 +284,13 @@ export interface HostTrafficConfigBody {
 }
 export const updateServerHostTrafficConfig = (id: number, body: HostTrafficConfigBody, range: TrafficRange = '24h') =>
   http.put<HostTrafficSeries>(`/api/admin/servers/${id}/host-traffic/config`, body, { params: { range } }).then((r) => r.data)
+export interface MonitorSettings {
+  host_monitor_enabled: boolean
+}
+export const getMonitorSettings = (signal?: AbortSignal) =>
+  http.get<MonitorSettings>('/api/admin/monitor/settings', { signal }).then((r) => r.data)
+export const updateMonitorSettings = (host_monitor_enabled: boolean) =>
+  http.put<MonitorSettings>('/api/admin/monitor/settings', { host_monitor_enabled }).then((r) => r.data)
 export const getServerLatency = (id: number, range: TrafficRange = '24h', signal?: AbortSignal) =>
   http.get<ServerLatencyResponse>(`/api/admin/servers/${id}/latency`, { params: { range }, signal }).then((r) => r.data)
 export const listLatencyTasks = (signal?: AbortSignal) =>

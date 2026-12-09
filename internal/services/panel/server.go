@@ -263,6 +263,8 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/servers/:id/host-traffic", a.serverHostTraffic)
 		admin.PUT("/servers/:id/host-traffic/config", a.updateServerHostTrafficConfig)
 		admin.GET("/servers/:id/latency", a.serverLatency)
+		admin.GET("/monitor/settings", a.getMonitorSettings)
+		admin.PUT("/monitor/settings", a.updateMonitorSettings)
 		admin.GET("/latency-tasks", a.listLatencyTasks)
 		admin.POST("/latency-tasks", a.createLatencyTask)
 		admin.PUT("/latency-tasks/:id", a.updateLatencyTask)

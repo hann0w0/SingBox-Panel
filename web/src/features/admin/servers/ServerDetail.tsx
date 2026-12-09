@@ -62,7 +62,9 @@ import { NodeFormatsExportModal } from './NodeFormatsModal'
 import { ServerOverviewCard } from './ServerOverviewCard'
 import { useTableRowReorder } from './useTableRowReorder'
 import ServerHost from './ServerHost'
+import ServerTraffic from './ServerTraffic'
 import Logs from '../logs/Logs'
+import { useHostMonitorEnabled } from '../../../lib/monitorSettings'
 import { copyToClipboard } from '../../../lib/util'
 import { formatHostPort } from '../../../lib/nodeAddress'
 import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
@@ -78,14 +80,19 @@ function ProtocolTag({ type }: { type: string }) {
   return <span className="ui-tag">{formatProtocolLabel(type) || type}</span>
 }
 
-const DETAIL_SECTIONS = ['host', 'inbounds', 'outbounds', 'rules', 'logs'] as const
+const DETAIL_SECTIONS = ['host', 'inbounds', 'outbounds', 'rules', 'traffic', 'logs'] as const
 type DetailSection = typeof DETAIL_SECTIONS[number]
 
 export default function ServerDetail() {
   const { id, section: sectionParam } = useParams()
   const navigate = useNavigate()
+  const hostMonitorEnabled = useHostMonitorEnabled()
+  const defaultSection: DetailSection = hostMonitorEnabled ? 'host' : 'inbounds'
   const validSection = !sectionParam || (DETAIL_SECTIONS as readonly string[]).includes(sectionParam)
-  const section: DetailSection = (DETAIL_SECTIONS as readonly string[]).includes(sectionParam || '') ? sectionParam as DetailSection : 'host'
+  const rawSection: DetailSection = (DETAIL_SECTIONS as readonly string[]).includes(sectionParam || '') ? sectionParam as DetailSection : defaultSection
+  const section: DetailSection = hostMonitorEnabled
+    ? (rawSection === 'traffic' ? 'host' : rawSection)
+    : (rawSection === 'host' ? 'inbounds' : rawSection)
   const parsedSid = parseServerId(id)
   const sid = parsedSid ?? 0
   const [server, setServer] = useState<Server | null>(null)
@@ -849,7 +856,7 @@ export default function ServerDetail() {
     return <RequestState loading={pageLoading} error={loadError} hasData={false} onRetry={loadCurrentServer}><span /></RequestState>
   }
   const finalOutbound = server.final_outbound || 'direct'
-  const goSection = (key: string) => navigate(key === 'host' ? `/admin/servers/${sid}` : `/admin/servers/${sid}/${key}`, { replace: true })
+  const goSection = (key: string) => navigate(key === defaultSection ? `/admin/servers/${sid}` : `/admin/servers/${sid}/${key}`, { replace: true })
   const addButton: Partial<Record<DetailSection, ReactNode>> = {
     inbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setEditing(null); setFormOpen(true) }}>新增入站</Button>,
     outbounds: <Button type="primary" size="small" icon={<Plus />} onClick={() => { setObEditing(null); setObOpen(true) }}>新增出站</Button>,
@@ -1108,6 +1115,13 @@ export default function ServerDetail() {
         onServerPatch={(patch) => setServer((prev) => (prev ? { ...prev, ...patch } : prev))}
       />
     ),
+    traffic: (
+      <ServerTraffic
+        key={`traffic-${sid}`}
+        serverId={sid}
+        toolbar={tabToolbar}
+      />
+    ),
     logs: (
       <Logs
         key={`logs-${sid}`}
@@ -1130,17 +1144,23 @@ export default function ServerDetail() {
           active={section}
           onChange={goSection}
           actions={undefined}
-          items={[
+          items={hostMonitorEnabled ? [
             { key: 'host', label: '概览' },
             { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
             { key: 'outbounds', label: '出站', count: outbounds.length },
             { key: 'rules', label: '路由', count: rules.length },
             { key: 'logs', label: '日志' },
+          ] : [
+            { key: 'inbounds', label: '入站', count: server.inbounds?.length || 0 },
+            { key: 'outbounds', label: '出站', count: outbounds.length },
+            { key: 'rules', label: '路由', count: rules.length },
+            { key: 'traffic', label: '流量' },
+            { key: 'logs', label: '日志' },
           ]}
         />
         <div className="sd-tab-actions" ref={setTabToolbar} />
         <div className="sd-toolbar-actions">
-          {section !== 'host' && section !== 'logs' && <>
+          {section !== 'host' && section !== 'traffic' && section !== 'logs' && <>
             {server.config_dirty && (
               <Button
                 className="sd-apply-btn"

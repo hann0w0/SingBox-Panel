@@ -28,6 +28,7 @@ import { updateFailureMessage, updateRestartCompleted } from '../../../lib/maint
 import { PageHeader, Pills, Status } from '../../../components/kit/Page'
 import { RequestState } from '../../../components/RequestState'
 import type { PanelRelease } from '../../../lib/api'
+import MonitorSettingsPanel from './MonitorSettingsPanel'
 import '../../../styles/settings-user.css'
 
 // Orders vMAJOR.MINOR.PATCH tags, placing standard pre-releases (alpha/beta/rc/pre)
@@ -62,9 +63,10 @@ export function compareVersions(a: string, b: string): number {
   return ta.length === tb.length ? 0 : ta.length > tb.length ? 1 : -1
 }
 
-type SettingsView = 'version' | 'backup' | 'restore'
+type SettingsView = 'version' | 'monitor' | 'backup' | 'restore'
 const VIEWS = [
   { key: 'version', label: '版本' },
+  { key: 'monitor', label: '监控' },
   { key: 'backup', label: '备份' },
   { key: 'restore', label: '恢复' },
 ]
@@ -774,7 +776,7 @@ export default function Settings() {
       <PageHeader title="设置" />
       <Pills label="设置分类" items={VIEWS} active={view} onChange={(key) => setView(key as SettingsView)} />
       <div className="settings-view">
-        {view === 'version' ? versionView : view === 'backup' ? backupView : restoreView}
+        {view === 'version' ? versionView : view === 'monitor' ? <MonitorSettingsPanel /> : view === 'backup' ? backupView : restoreView}
       </div>
     </div>
   )

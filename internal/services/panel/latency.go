@@ -9,16 +9,63 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
 )
 
 const (
-	latencyRetention    = 31 * 24 * time.Hour
-	maxLatencyQueryRows = 20000
-	maxLatencyPoints    = 120
+	latencyRetention      = 31 * 24 * time.Hour
+	maxLatencyQueryRows   = 20000
+	maxLatencyPoints      = 120
+	hostMonitorSettingKey = "host_monitor_enabled"
 )
+
+func (a *App) hostMonitorEnabled() bool {
+	if a == nil || a.db == nil {
+		return true
+	}
+	var row model.Setting
+	if err := a.db.Where("key = ?", hostMonitorSettingKey).First(&row).Error; err != nil {
+		return true
+	}
+	return !strings.EqualFold(strings.TrimSpace(row.Value), "false")
+}
+
+func (a *App) getMonitorSettings(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"host_monitor_enabled": a.hostMonitorEnabled(),
+	})
+}
+
+type updateMonitorSettingsReq struct {
+	HostMonitorEnabled *bool `json:"host_monitor_enabled"`
+}
+
+func (a *App) updateMonitorSettings(c *gin.Context) {
+	var req updateMonitorSettingsReq
+	if err := c.ShouldBindJSON(&req); err != nil || req.HostMonitorEnabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	val := "false"
+	if *req.HostMonitorEnabled {
+		val = "true"
+	}
+	row := model.Setting{Key: hostMonitorSettingKey, Value: val}
+	if err := a.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value"}),
+	}).Create(&row).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	a.syncLatencyTasksAllOnline()
+	c.JSON(http.StatusOK, gin.H{
+		"host_monitor_enabled": *req.HostMonitorEnabled,
+	})
+}
 
 func validLatencyType(t string) bool {
 	switch t {
@@ -64,6 +111,9 @@ func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.Latency
 }
 
 func (a *App) latencySpecsForServer(serverID uint) ([]protocol.LatencyTaskSpec, error) {
+	if !a.hostMonitorEnabled() {
+		return []protocol.LatencyTaskSpec{}, nil
+	}
 	var tasks []model.LatencyTask
 	if err := a.db.Where("enabled = ?", true).Order("id ASC").Find(&tasks).Error; err != nil {
 		return nil, err

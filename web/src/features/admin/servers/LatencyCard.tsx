@@ -1,24 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
-import { Button, Form, Input, Modal, Popconfirm, Select, Switch, message } from '../../../components/kit'
-import { MODAL_MD } from '../../../components/kit/modal'
-import {
-  createLatencyTask,
-  deleteLatencyTask,
-  errMsg,
-  getServerLatency,
-  isCanceledRequest,
-  listLatencyTasks,
-  listServers,
-  updateLatencyTask,
-} from '../../../lib/api'
-import type {
-  LatencyProbeType,
-  LatencySeries,
-  LatencyTask,
-  Server,
-  TrafficRange,
-} from '../../../lib/types'
+import { Select } from '../../../components/kit'
+import { getServerLatency, isCanceledRequest } from '../../../lib/api'
+import type { LatencySeries, TrafficRange } from '../../../lib/types'
 
 const LINE_PALETTE = [
   { color: 'var(--console-ink)', dash: undefined },
@@ -26,12 +9,6 @@ const LINE_PALETTE = [
   { color: 'color-mix(in srgb, var(--console-ink) 32%, transparent)', dash: undefined },
   { color: 'var(--console-ink)', dash: '4 3' },
   { color: 'color-mix(in srgb, var(--console-ink) 55%, transparent)', dash: '4 3' },
-]
-
-const TYPE_OPTIONS: { value: LatencyProbeType; label: string }[] = [
-  { value: 'tcp', label: 'TCP' },
-  { value: 'icmp', label: 'ICMP' },
-  { value: 'http', label: 'HTTP' },
 ]
 
 const LATENCY_RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
@@ -265,33 +242,11 @@ function LatencyChart({
   )
 }
 
-export default function LatencyCard({
-  serverId,
-  manageOpen,
-  onManageClose,
-}: {
-  serverId: number
-  manageOpen: boolean
-  onManageClose: () => void
-}) {
+export default function LatencyCard({ serverId }: { serverId: number }) {
   const [range, setRange] = useState<TrafficRange>('24h')
   const [series, setSeries] = useState<LatencySeries[]>([])
   const [loading, setLoading] = useState(true)
   const [focusedTaskId, setFocusedTaskId] = useState<number | null>(null)
-
-  const [tasks, setTasks] = useState<LatencyTask[]>([])
-  const [servers, setServers] = useState<Server[]>([])
-  const [editing, setEditing] = useState<LatencyTask | null>(null)
-  const [formOpen, setFormOpen] = useState(false)
-  const [saving, setSaving] = useState(false)
-
-  const [name, setName] = useState('')
-  const [probeType, setProbeType] = useState<LatencyProbeType>('tcp')
-  const [target, setTarget] = useState('')
-  const [intervalSec, setIntervalSec] = useState('60')
-  const [allServers, setAllServers] = useState(true)
-  const [serverIDs, setServerIDs] = useState<number[]>([])
-  const [enabled, setEnabled] = useState(true)
 
   const loadSeries = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -315,121 +270,6 @@ export default function LatencyCard({
       window.clearInterval(timer)
     }
   }, [loadSeries])
-
-  const loadManageData = useCallback(async () => {
-    try {
-      const [taskList, serverList] = await Promise.all([listLatencyTasks(), listServers()])
-      setTasks(taskList)
-      setServers(serverList)
-    } catch (err) {
-      message.error(errMsg(err))
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!manageOpen) return
-    setFormOpen(false)
-    setEditing(null)
-    void loadManageData()
-  }, [manageOpen, loadManageData])
-
-  const openCreate = () => {
-    setEditing(null)
-    setName('')
-    setProbeType('tcp')
-    setTarget('')
-    setIntervalSec('60')
-    setAllServers(true)
-    setServerIDs([])
-    setEnabled(true)
-    setFormOpen(true)
-  }
-
-  const openEdit = (t: LatencyTask) => {
-    setEditing(t)
-    setName(t.name)
-    setProbeType(t.type)
-    setTarget(t.target)
-    setIntervalSec(String(t.interval_sec || 60))
-    setAllServers(t.all_servers)
-    setServerIDs(t.server_ids || [])
-    setEnabled(t.enabled)
-    setFormOpen(true)
-  }
-
-  const onSubmitTask = async () => {
-    const trimmedName = name.trim()
-    const trimmedTarget = target.trim()
-    const interval = Number(intervalSec)
-    if (!trimmedName) {
-      message.error('请输入任务名称')
-      return
-    }
-    if (!trimmedTarget) {
-      message.error('请输入监测目标')
-      return
-    }
-    if (!Number.isFinite(interval) || interval < 10 || interval > 3600) {
-      message.error('探测间隔需在 10 到 3600 秒之间')
-      return
-    }
-    setSaving(true)
-    try {
-      const payload = {
-        name: trimmedName,
-        type: probeType,
-        target: trimmedTarget,
-        interval_sec: Math.round(interval),
-        all_servers: allServers,
-        server_ids: allServers ? [] : serverIDs,
-        enabled,
-      }
-      if (editing) {
-        await updateLatencyTask(editing.id, payload)
-        message.success('监测任务已更新')
-      } else {
-        await createLatencyTask(payload)
-        message.success('监测任务已创建')
-      }
-      setFormOpen(false)
-      setEditing(null)
-      await loadManageData()
-      void loadSeries()
-    } catch (err) {
-      message.error(errMsg(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const onDeleteTask = async (id: number) => {
-    try {
-      await deleteLatencyTask(id)
-      message.success('已删除监测任务')
-      await loadManageData()
-      void loadSeries()
-    } catch (err) {
-      message.error(errMsg(err))
-    }
-  }
-
-  const onToggleTask = async (t: LatencyTask, checked: boolean) => {
-    try {
-      await updateLatencyTask(t.id, {
-        name: t.name,
-        type: t.type,
-        target: t.target,
-        interval_sec: t.interval_sec,
-        all_servers: t.all_servers,
-        server_ids: t.server_ids,
-        enabled: checked,
-      })
-      await loadManageData()
-      void loadSeries()
-    } catch (err) {
-      message.error(errMsg(err))
-    }
-  }
 
   return (
     <section className="sh-card" aria-label="延迟监测">
@@ -477,100 +317,6 @@ export default function LatencyCard({
           <LatencyChart series={series} range={range} focusedTaskId={focusedTaskId} />
         </>
       )}
-
-      <Modal
-        open={manageOpen}
-        title={formOpen ? (editing ? '编辑监控任务' : '新增监控任务') : '监控设置'}
-        width={MODAL_MD}
-        onCancel={() => {
-          if (formOpen) {
-            setFormOpen(false)
-            setEditing(null)
-          } else {
-            onManageClose()
-          }
-        }}
-        footer={
-          formOpen
-            ? [
-                <Button key="back" disabled={saving} onClick={() => { setFormOpen(false); setEditing(null) }}>
-                  返回
-                </Button>,
-                <Button key="save" type="primary" loading={saving} onClick={() => void onSubmitTask()}>
-                  保存
-                </Button>,
-              ]
-            : [
-                <Button key="add" type="primary" icon={<Plus size={14} />} onClick={openCreate}>
-                  新增任务
-                </Button>,
-              ]
-        }
-      >
-        {formOpen ? (
-          <Form layout="vertical">
-            <Form.Item label="名称">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：上海电信" />
-            </Form.Item>
-            <div className="sh-adjust-row">
-              <Form.Item label="协议">
-                <Select value={probeType} onChange={(v) => setProbeType(v as LatencyProbeType)} options={TYPE_OPTIONS} />
-              </Form.Item>
-              <Form.Item label="探测间隔（秒）">
-                <Input value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} inputMode="numeric" />
-              </Form.Item>
-            </div>
-            <Form.Item label="目标地址">
-              <Input
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder={probeType === 'tcp' ? '202.96.209.133:53' : probeType === 'icmp' ? '1.1.1.1' : 'https://www.cloudflare.com'}
-              />
-            </Form.Item>
-            <Form.Item label="适用范围">
-              <div className="sh-lat-scope">
-                <label className="sh-lat-switch">
-                  <Switch size="small" checked={allServers} onChange={setAllServers} />
-                  <span>全部服务器</span>
-                </label>
-                {!allServers && (
-                  <Select
-                    mode="multiple"
-                    value={serverIDs}
-                    onChange={(vals) => setServerIDs((vals as number[]).map(Number))}
-                    placeholder="选择服务器"
-                    options={servers.map((srv) => ({ value: srv.id, label: srv.name }))}
-                  />
-                )}
-              </div>
-            </Form.Item>
-          </Form>
-        ) : tasks.length === 0 ? (
-          <div className="sh-port-empty">暂无全局监测任务</div>
-        ) : (
-          <div className="sh-lat-task-list">
-            {tasks.map((t) => (
-              <div className="sh-lat-task-row" key={t.id}>
-                <div className="sh-lat-task-main">
-                  <div className="sh-lat-task-title">
-                    <strong>{t.name}</strong>
-                    <span className="ui-tag">{t.type.toUpperCase()}</span>
-                    <span className="sh-lat-task-meta">{t.all_servers ? '全部服务器' : `${t.server_ids?.length || 0} 台服务器`} · {t.interval_sec}s</span>
-                  </div>
-                  <div className="sh-lat-task-target">{t.target}</div>
-                </div>
-                <div className="sh-lat-task-ops">
-                  <Switch size="small" checked={t.enabled} onChange={(v) => void onToggleTask(t, v)} />
-                  <Button type="text" size="small" icon={<Pencil size={14} />} aria-label={`编辑 ${t.name}`} onClick={() => openEdit(t)} />
-                  <Popconfirm title={`删除监测任务「${t.name}」？`} onConfirm={() => void onDeleteTask(t.id)}>
-                    <Button type="text" size="small" icon={<Trash2 size={14} />} aria-label={`删除 ${t.name}`} />
-                  </Popconfirm>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Modal>
     </section>
   )
 }

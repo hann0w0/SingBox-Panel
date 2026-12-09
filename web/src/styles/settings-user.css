@@ -33,6 +33,11 @@
 .settings-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
 .settings-row-main > b { font-weight: 500; color: var(--console-ink); }
 .settings-row-meta { color: var(--console-faint); font-size: 12.5px; overflow-wrap: anywhere; }
+.settings-row-toggle { cursor: pointer; user-select: none; transition: background-color .15s ease; }
+.settings-row-toggle:hover { background: var(--console-surface); }
+.settings-row-chev { color: var(--console-faint); transition: transform .18s ease, color .15s ease; flex: none; }
+.settings-row-toggle:hover .settings-row-chev { color: var(--console-ink); }
+.settings-row-chev.is-open { transform: rotate(180deg); }
 .settings-auth { background: var(--console-surface); }
 .settings-auth-code { font-size: 15px; font-weight: 600; letter-spacing: 1.5px; color: var(--console-ink); }
 .settings-alert { margin-top: 12px; }

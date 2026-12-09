@@ -84,17 +84,19 @@
 }
 .sh-card-head h3 {
   display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 5px;
   margin: 0;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--console-ink);
   min-width: 0;
 }
 .sh-hint-icon {
-  width: 13px;
-  height: 13px;
+  display: block;
+  width: 14px;
+  height: 14px;
   color: var(--console-muted);
   cursor: help;
   flex-shrink: 0;

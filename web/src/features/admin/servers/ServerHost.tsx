@@ -453,7 +453,7 @@ export default function ServerHost({
               <div className="sh-tile-top">
                 <span className="sh-tile-k"><Cpu size={13} />CPU</span>
               </div>
-              <div className="sh-tile-v is-mono" title={cpuDisplay}>{cpuDisplay}</div>
+              <div className="sh-tile-v is-mono is-wrap" title={cpuDisplay}>{cpuDisplay}</div>
             </div>
 
             <div className="sh-tile-row sh-tile-row-2">

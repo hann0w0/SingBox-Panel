@@ -71,6 +71,7 @@ function TrafficLegend({ showAverage = false, averageLabel = '均值' }: { showA
 type TrafficChartMode = 'rate' | 'usage'
 
 function chartLabelCount(range: TrafficRange, width: number): number {
+  if (width < 420) return range === '15m' ? 3 : 4
   const compact = width < 560
   if (range === '15m') return compact ? 5 : 9
   if (range === '24h') return compact ? 6 : 12

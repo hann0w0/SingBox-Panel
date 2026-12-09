@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, Button, Input, Modal, Popconfirm, Select, Tooltip, Typography, message } from '../../../components/kit'
 import { Button as UiButton } from '../../../components/ui/button'
-import { Trash2, Download, Link, UploadCloud, FileArchive, X } from 'lucide-react'
+import { Trash2, Download, Link, UploadCloud, FileArchive, X, Tag, ArrowUpCircle, Database, Clock } from 'lucide-react'
 import { cn } from '../../../lib/util'
 import {
   listPanelReleases,
@@ -492,47 +492,53 @@ export default function Settings() {
   const versionView = (
     <RequestState loading={loading && !info} error={infoError} hasData={!!info} onRetry={() => load()}>
       {info && (
-        <div className="ui-card settings-card">
-          <dl className="ui-kv">
-            <div><dt>当前版本</dt><dd className="mono">{info.current_version}</dd></div>
-            {dockerDeployment && <div><dt>部署方式</dt><dd>Docker</dd></div>}
-            <div>
-              <dt>最新版本</dt>
-              <dd className="settings-version-latest">
-                <span className="mono">{info.latest_version || '—'}</span>
-                {info.has_update && <Status tone="warn">可更新</Status>}
-                {!info.has_update && info.latest_version && <Status tone="ok">已是最新</Status>}
-              </dd>
+        <div className="ui-card settings-card settings-ver-card">
+          <div className="settings-ver-head">
+            <b>系统版本</b>
+            <div className="settings-actions">
+              {info.has_update && <Status tone="warn">可更新</Status>}
+              {!info.has_update && info.source_has_update && <Status tone="warn">有新提交</Status>}
+              {!info.has_update && !info.source_has_update && info.latest_version && <Status tone="ok">已是最新</Status>}
+              {info.has_update && !dockerDeployment && (
+                <Button size="small" type="primary" loading={updating} disabled={!info.update_supported} title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')} onClick={() => doUpdate()}>
+                  更新到 {info.latest_version}
+                </Button>
+              )}
             </div>
-            <div><dt>数据库</dt><dd className="mono">{info.db_driver}</dd></div>
-            <div><dt>已运行</dt><dd>{formatDuration(info.uptime_seconds)}</dd></div>
-          </dl>
-          {info.source_has_update && !info.has_update && (
-            <div className="settings-card-foot">
-              <span className="settings-note">主分支已有新提交，尚无可安装的新版本；请等待下一版发布。</span>
-            </div>
-          )}
-          {(() => {
-            const note = !info.has_update && !info.latest_version ? info.latest_error : undefined
-            const showUpdate = !!info.has_update && !dockerDeployment
-            if (!note && !showUpdate) return null
-            return (
-              <div className="settings-card-foot">
-                {note && <span className="settings-note">{note}</span>}
-                {showUpdate && (
-                  <div className="settings-actions">
-                    {showUpdate && <Button type="primary" loading={updating} disabled={!info.update_supported} title={info.update_supported ? undefined : (info.update_reason || "当前环境不支持在线更新")} onClick={() => doUpdate()}>更新到 {info.latest_version}</Button>}
-                  </div>
-                )}
+          </div>
+
+          <div className="settings-ver-tiles">
+            <div className="settings-ver-tile">
+              <span className="settings-ver-tile-k"><Tag size={13} />当前版本</span>
+              <div className="settings-ver-tile-v mono">
+                {info.current_version}
+                {dockerDeployment && <span className="ui-tag">Docker</span>}
               </div>
-            )
-          })()}
+            </div>
+            <div className="settings-ver-tile">
+              <span className="settings-ver-tile-k"><ArrowUpCircle size={13} />最新版本</span>
+              <div className="settings-ver-tile-v mono">{info.latest_version || '—'}</div>
+            </div>
+            <div className="settings-ver-tile">
+              <span className="settings-ver-tile-k"><Database size={13} />数据库</span>
+              <div className="settings-ver-tile-v mono">{info.db_driver}</div>
+            </div>
+            <div className="settings-ver-tile">
+              <span className="settings-ver-tile-k"><Clock size={13} />已运行</span>
+              <div className="settings-ver-tile-v">{formatDuration(info.uptime_seconds)}</div>
+            </div>
+          </div>
+
+          {!info.has_update && !info.latest_version && info.latest_error && (
+            <div className="settings-ver-note">{info.latest_error}</div>
+          )}
+
           {dockerDeployment ? (
-            <div className="settings-card-foot">
+            <div className="settings-ver-foot">
               <Alert type="info" showIcon message="通过 Docker 更新面板" description={info.update_reason || '更新镜像并重建容器即可升级。请保留数据卷，并在升级前下载备份。'} />
             </div>
           ) : (
-            <div className="settings-card-foot settings-release-picker">
+            <div className="settings-ver-foot settings-release-picker">
               <span className="settings-release-label">安装指定版本</span>
               <div className="settings-actions">
                 <Select

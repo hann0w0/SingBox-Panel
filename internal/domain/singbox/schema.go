@@ -551,13 +551,13 @@ func InboundSchema() *JSONSchema {
 			"udp_timeout":              {Type: "string", UI: &UIMeta{Label: "UDP 超时", Group: "协议参数", Order: 11, Placeholder: "5m"}},
 		}),
 		"direct": inboundVariantWithListen(true, true, map[string]*JSONSchema{
-			"network":          {Type: "string", Enum: strEnum("", "tcp", "udp"), UI: &UIMeta{Label: "网络", Group: "协议参数", Order: 1, Widget: "select"}},
+			"network":          {Type: "string", Enum: strEnum("", "tcp", "udp"), UI: &UIMeta{Label: "网络", Placeholder: "TCP + UDP", Group: "协议参数", Order: 1, Widget: "select"}},
 			"override_address": {Type: "string", UI: &UIMeta{Label: "覆盖目标地址", Group: "协议参数", Order: 2}},
 			"override_port":    {Type: "integer", Minimum: ptrFloat(1), Maximum: ptrFloat(65535), UI: &UIMeta{Label: "覆盖目标端口", Group: "协议参数", Order: 3}},
 		}),
 		"redirect": inboundVariantWithListen(true, false, map[string]*JSONSchema{}),
 		"tproxy": inboundVariantWithListen(true, true, map[string]*JSONSchema{
-			"network": {Type: "string", Enum: strEnum("", "tcp", "udp"), UI: &UIMeta{Label: "网络", Group: "协议参数", Widget: "select"}},
+			"network": {Type: "string", Enum: strEnum("", "tcp", "udp"), UI: &UIMeta{Label: "网络", Placeholder: "TCP + UDP", Group: "协议参数", Widget: "select"}},
 		}),
 		"tuic": inboundVariantWithListen(false, true, map[string]*JSONSchema{
 			"congestion_control": {

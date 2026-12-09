@@ -303,21 +303,26 @@ export function SchemaFieldList({
 
         if (schema.enum && schema.enum.length > 0) {
           const isNumEnum = schema.type === 'integer' || schema.type === 'number'
+          const emptyLabel = schema.enum.includes('') ? ui?.placeholder : undefined
+          const options = [
+            ...(emptyLabel ? [{ value: '', label: emptyLabel }] : []),
+            ...schema.enum
+              .filter((opt) => opt !== '')
+              .map((opt) => ({
+                value: isNumEnum ? Number(opt) : String(opt),
+                label: String(opt),
+              })),
+          ]
           return (
             <Field key={key} className={ui?.full_width ? 'fm-full' : undefined}>
               <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
               <Select
                 id={fieldId}
-                allowClear
+                allowClear={!emptyLabel}
                 placeholder={ui?.placeholder}
-                value={current !== undefined && current !== '' ? (current as string | number) : undefined}
+                value={current !== undefined && current !== '' ? (current as string | number) : (emptyLabel ? '' : undefined)}
                 onChange={(val) => updateKey(key, val === undefined || val === '' ? undefined : val)}
-                options={schema.enum
-                  .filter((opt) => opt !== '')
-                  .map((opt) => ({
-                    value: isNumEnum ? Number(opt) : String(opt),
-                    label: String(opt),
-                  }))}
+                options={options}
               />
             </Field>
           )

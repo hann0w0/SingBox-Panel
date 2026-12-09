@@ -277,8 +277,9 @@ func (a *App) createServer(c *gin.Context) {
 		Region:          req.Region,
 		Remark:          req.Remark,
 		AgentToken:      randHex(24),
-		ConfigMode:      model.ConfigModeManaged,
-		TrafficResetDay: resetDay,
+		ConfigMode:          model.ConfigModeManaged,
+		TrafficResetDay:     resetDay,
+		HostTrafficResetDay: resetDay,
 	}
 	if err := a.db.Create(srv).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -360,6 +361,7 @@ func (a *App) updateServer(c *gin.Context) {
 			return
 		}
 		updates["traffic_reset_day"] = *req.TrafficResetDay
+		updates["host_traffic_reset_day"] = *req.TrafficResetDay
 	}
 	if err := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

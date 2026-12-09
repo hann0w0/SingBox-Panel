@@ -411,7 +411,9 @@ func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
 			return
 		}
 		server.HostTrafficResetDay = *req.ResetDay
+		server.TrafficResetDay = *req.ResetDay
 		updates["host_traffic_reset_day"] = server.HostTrafficResetDay
+		updates["traffic_reset_day"] = server.TrafficResetDay
 	}
 	if req.CalcMode != nil {
 		mode := strings.TrimSpace(*req.CalcMode)

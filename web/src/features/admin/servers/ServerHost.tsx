@@ -312,6 +312,7 @@ export default function ServerHost({
       )
       setHostData(updated)
       onServerPatch?.({
+        traffic_reset_day: updated.reset_day,
         host_traffic_limit: updated.limit,
         host_traffic_reset_day: updated.reset_day,
         host_traffic_calc_mode: updated.calc_mode,

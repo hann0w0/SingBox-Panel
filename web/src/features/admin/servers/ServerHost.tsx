@@ -339,9 +339,10 @@ export default function ServerHost({
 
   const cpuDisplay = useMemo(() => {
     const model = server.cpu_model?.trim()
-    const cores = server.cpu_cores ? `(${server.cpu_cores} 核)` : ''
-    if (model && cores) return `${model} ${cores}`
-    return model || cores || '—'
+    if (model && server.cpu_cores) return `${model} (${server.cpu_cores} 核)`
+    if (model) return model
+    if (server.cpu_cores) return `${server.cpu_cores} 核`
+    return '—'
   }, [server.cpu_model, server.cpu_cores])
 
   const portRows: PortRow[] = useMemo(() => {

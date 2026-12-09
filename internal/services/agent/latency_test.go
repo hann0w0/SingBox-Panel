@@ -47,6 +47,13 @@ func TestParsePingTimeMs(t *testing.T) {
 	if !ok || ms != 12.4 {
 		t.Fatalf("got ms=%v ok=%v, want 12.4 true", ms, ok)
 	}
+
+	alpineBusyBoxOut := `PING 1.1.1.1 (1.1.1.1): 56 data bytes
+64 bytes from 1.1.1.1: seq=0 ttl=57 time=14.230 ms`
+	ms, ok = parsePingTimeMs(alpineBusyBoxOut)
+	if !ok || ms != 14.23 {
+		t.Fatalf("alpine busybox got ms=%v ok=%v, want 14.23 true", ms, ok)
+	}
 }
 
 func TestIsSafeICMPHost(t *testing.T) {

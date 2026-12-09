@@ -3,11 +3,13 @@ package agent
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"strconv"
@@ -145,7 +147,7 @@ func loadStaticSysInfo(ctx context.Context) (hostname, osName, kernel, cpuModel 
 				staticSysKernel = strings.TrimSpace(out)
 			}
 		}
-		staticSysCPUModel = cpuModelName()
+		staticSysCPUModel = cpuModelName(ctx)
 		staticSysCPUCores = runtime.NumCPU()
 		staticSysVirtualization = detectVirtualization()
 	})
@@ -233,19 +235,32 @@ func detectPublicAddressFrom(ctx context.Context, endpoints []string, ipv6 bool)
 }
 
 func osPrettyName() string {
-	f, err := os.Open("/etc/os-release")
+	raw, err := os.ReadFile("/etc/os-release")
 	if err != nil {
 		return runtime.GOOS
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := sc.Text()
-		if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
-			return strings.Trim(v, `"`)
-		}
+	if name := parseOSPrettyName(string(raw)); name != "" {
+		return name
 	}
 	return runtime.GOOS
+}
+
+func parseOSPrettyName(raw string) string {
+	var fallbackName string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+			if trimmed := strings.Trim(v, `"'`); trimmed != "" {
+				return trimmed
+			}
+		}
+		if fallbackName == "" {
+			if v, ok := strings.CutPrefix(line, "NAME="); ok {
+				fallbackName = strings.Trim(v, `"'`)
+			}
+		}
+	}
+	return fallbackName
 }
 
 func loadAvg1() float64 {
@@ -357,15 +372,85 @@ func parseProcStatLine(line string) (idle, total uint64, ok bool) {
 	return idle, total, true
 }
 
-func cpuModelName() string {
-	raw, err := os.ReadFile("/proc/cpuinfo")
+func cpuModelName(ctx context.Context) string {
+	var procCPUInfo string
+	if raw, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		procCPUInfo = string(raw)
+		if model := parseCPUModelDirect(procCPUInfo); model != "" {
+			return model
+		}
+	}
+	// On ARM64 Linux (e.g. Oracle Cloud Ampere Altra), /proc/cpuinfo omits "model name".
+	// Prefer lscpu when installed (Ubuntu/Debian/RHEL), then fall back to ARM64
+	// implementer/part decoding (works on minimal Alpine Linux without lscpu).
+	if model := lscpuModelName(ctx); model != "" {
+		return model
+	}
+	if procCPUInfo != "" {
+		if model := parseARMCPUModel(procCPUInfo); model != "" {
+			return model
+		}
+	}
+	if raw, err := os.ReadFile("/proc/device-tree/model"); err == nil {
+		if model := strings.TrimSpace(strings.TrimRight(string(raw), "\x00")); model != "" {
+			return model
+		}
+	}
+	return ""
+}
+
+func lscpuModelName(ctx context.Context) string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, "lscpu")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
-	return parseCPUModel(string(raw))
+	return parseLscpuModel(string(out))
+}
+
+func parseLscpuModel(raw string) string {
+	var modelName, biosModel string
+	for _, line := range strings.Split(raw, "\n") {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.Join(strings.Fields(strings.TrimSpace(val)), " ")
+		if val == "" || val == "-" || strings.EqualFold(val, "unknown") {
+			continue
+		}
+		switch key {
+		case "bios model name":
+			if biosModel == "" {
+				biosModel = val
+			}
+		case "model name":
+			if modelName == "" {
+				modelName = val
+			}
+		}
+	}
+	if biosModel != "" {
+		return biosModel
+	}
+	return modelName
 }
 
 func parseCPUModel(raw string) string {
+	if model := parseCPUModelDirect(raw); model != "" {
+		return model
+	}
+	return parseARMCPUModel(raw)
+}
+
+func parseCPUModelDirect(raw string) string {
 	var fallback string
 	for _, line := range strings.Split(raw, "\n") {
 		key, val, ok := strings.Cut(line, ":")
@@ -387,6 +472,123 @@ func parseCPUModel(raw string) string {
 		}
 	}
 	return fallback
+}
+
+var armImplementers = map[uint64]string{
+	0x41: "ARM",
+	0x42: "Broadcom",
+	0x43: "Cavium",
+	0x44: "DEC",
+	0x46: "Fujitsu",
+	0x48: "HiSilicon",
+	0x4e: "NVIDIA",
+	0x50: "APM",
+	0x51: "Qualcomm",
+	0x53: "Samsung",
+	0x56: "Marvell",
+	0x61: "Apple",
+	0x68: "Huami",
+	0x69: "Intel",
+	0x70: "Phytium",
+	0xc0: "Ampere",
+}
+
+var armParts = map[uint64]map[uint64]string{
+	0x41: {
+		0xd03: "ARM Cortex-A53",
+		0xd04: "ARM Cortex-A35",
+		0xd05: "ARM Cortex-A55",
+		0xd07: "ARM Cortex-A57",
+		0xd08: "ARM Cortex-A72",
+		0xd09: "ARM Cortex-A73",
+		0xd0a: "ARM Cortex-A75",
+		0xd0b: "ARM Cortex-A76",
+		0xd0c: "ARM Neoverse-N1",
+		0xd0d: "ARM Cortex-A77",
+		0xd0e: "ARM Cortex-A76AE",
+		0xd40: "ARM Neoverse-V1",
+		0xd41: "ARM Cortex-A78",
+		0xd44: "ARM Cortex-X1",
+		0xd46: "ARM Cortex-A510",
+		0xd47: "ARM Cortex-A710",
+		0xd48: "ARM Cortex-X2",
+		0xd49: "ARM Neoverse-N2",
+		0xd4a: "ARM Neoverse-E1",
+		0xd4d: "ARM Cortex-A715",
+		0xd4e: "ARM Cortex-X3",
+		0xd4f: "ARM Neoverse-V2",
+	},
+	0x48: {
+		0xd01: "HiSilicon Kunpeng-920",
+		0xd02: "HiSilicon Kunpeng-930",
+	},
+	0x4e: {
+		0x003: "NVIDIA Denver",
+		0x004: "NVIDIA Carmel",
+	},
+	0x51: {
+		0x800: "Qualcomm Kryo",
+		0xc00: "Qualcomm Falkor",
+	},
+	0xc0: {
+		0xac3: "AmpereOne",
+		0xac4: "AmpereOne M",
+	},
+}
+
+func parseARMCPUModel(raw string) string {
+	var implStr, partStr string
+	for _, line := range strings.Split(raw, "\n") {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.TrimSpace(val)
+		if key == "cpu implementer" && implStr == "" {
+			implStr = val
+		} else if key == "cpu part" && partStr == "" {
+			partStr = val
+		}
+		if implStr != "" && partStr != "" {
+			break
+		}
+	}
+	if implStr == "" {
+		return ""
+	}
+	impl, err := strconv.ParseUint(implStr, 0, 64)
+	if err != nil {
+		return ""
+	}
+	var part uint64
+	hasPart := false
+	if partStr != "" {
+		if p, pErr := strconv.ParseUint(partStr, 0, 64); pErr == nil {
+			part = p
+			hasPart = true
+		}
+	}
+	if hasPart {
+		if byPart, ok := armParts[impl]; ok {
+			if name, ok := byPart[part]; ok {
+				return name
+			}
+		}
+	}
+	if vendor, ok := armImplementers[impl]; ok {
+		if impl == 0x61 {
+			return "Apple Silicon"
+		}
+		if hasPart {
+			return fmt.Sprintf("%s (0x%x)", vendor, part)
+		}
+		return vendor
+	}
+	if hasPart {
+		return fmt.Sprintf("ARM64 (0x%x/0x%x)", impl, part)
+	}
+	return ""
 }
 
 func detectVirtualization() string {

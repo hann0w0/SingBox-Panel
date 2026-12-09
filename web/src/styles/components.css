@@ -123,7 +123,8 @@ input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
 .ui-popconfirm { width: auto; min-width: 240px; padding: 0; overflow: hidden; }
 .ui-popconfirm-message { padding: 16px; font-size: 14px; }
 .ui-popconfirm-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
-.ui-table-wrapper { min-width: 0; border: 1px solid var(--console-border); border-radius: var(--app-radius); overflow: hidden; }
+.ui-table-wrapper { min-width: 0; border: 1px solid var(--console-border); border-radius: var(--app-radius); overflow: hidden; transition: border-color .15s ease; }
+.ui-table-wrapper:hover { border-color: var(--console-border-strong); }
 .ui-table-container { scrollbar-width: thin; }
 .ui-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ui-table-thead { position: sticky; top: 0; z-index: 3; background: var(--console-surface); color: var(--console-muted); }

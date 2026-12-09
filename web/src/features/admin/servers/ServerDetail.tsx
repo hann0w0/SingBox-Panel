@@ -110,14 +110,11 @@ export default function ServerDetail() {
   const [busy, setBusy] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   useEffect(() => {
-    if (parsedSid !== null && sectionParam === 'traffic') {
-      navigate(`/admin/servers/${parsedSid}`, { replace: true })
-      return
-    }
-    if (parsedSid !== null && !validSection) {
+    if (parsedSid === null) return
+    if ((hostMonitorEnabled && sectionParam === 'traffic') || (!hostMonitorEnabled && sectionParam === 'host') || !validSection) {
       navigate(`/admin/servers/${parsedSid}`, { replace: true })
     }
-  }, [parsedSid, sectionParam, validSection, navigate])
+  }, [parsedSid, hostMonitorEnabled, sectionParam, validSection, navigate])
 
   useEffect(() => {
     if (!formOpen || parsedSid === null) return

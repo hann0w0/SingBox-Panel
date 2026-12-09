@@ -185,7 +185,6 @@ export default function MonitorSettingsPanel() {
         <div className="settings-row">
           <div className="settings-row-main">
             <b>主机监控</b>
-            <span className="ui-tag">{hostEnabled ? '概览模式' : '经典流量模式'}</span>
           </div>
           <div className="settings-actions">
             <Switch

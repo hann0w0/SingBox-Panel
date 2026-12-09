@@ -107,7 +107,6 @@ describe('Settings', () => {
     vi.mocked(getMaintenanceInfo).mockRejectedValueOnce(new Error('network down'))
 
     render(<Settings />)
-    fireEvent.click(screen.getByRole('tab', { name: '版本' }))
 
     expect(await screen.findByText('加载失败')).toBeTruthy()
     expect(screen.getByText('network down')).toBeTruthy()
@@ -145,7 +144,6 @@ describe('Settings', () => {
       ] as never)
 
     render(<Settings />)
-    fireEvent.click(screen.getByRole('tab', { name: '版本' }))
 
     expect(await screen.findByText('github rate limit exceeded')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试' }))

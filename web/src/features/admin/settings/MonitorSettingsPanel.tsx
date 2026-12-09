@@ -196,95 +196,95 @@ export default function MonitorSettingsPanel() {
             />
           </div>
         </div>
-      </div>
 
-      {hostEnabled && (
-        <div className="ui-card settings-card settings-rows settings-cloud-section">
-          <div
-            className="settings-row settings-row-toggle"
-            role="button"
-            tabIndex={0}
-            aria-expanded={latencyExpanded}
-            onClick={() => setLatencyExpanded((prev) => !prev)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                setLatencyExpanded((prev) => !prev)
-              }
-            }}
-          >
-            <div className="settings-row-main">
-              <b>延迟监测</b>
-            </div>
-            <div className="settings-actions">
-              {latencyExpanded && (
-                <Button
-                  size="small"
-                  type="primary"
-                  icon={<Plus size={14} />}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    openCreate()
-                  }}
-                >
-                  新增任务
-                </Button>
-              )}
-              <ChevronDown
-                size={16}
-                className={`settings-row-chev${latencyExpanded ? ' is-open' : ''}`}
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-          {latencyExpanded && (
-            loading ? (
-              <div className="settings-row">
-                <span className="settings-note">加载中…</span>
+        {hostEnabled && (
+          <>
+            <div
+              className="settings-row settings-row-toggle"
+              role="button"
+              tabIndex={0}
+              aria-expanded={latencyExpanded}
+              onClick={() => setLatencyExpanded((prev) => !prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  setLatencyExpanded((prev) => !prev)
+                }
+              }}
+            >
+              <div className="settings-row-main">
+                <b>延迟监测</b>
               </div>
-            ) : tasks.length === 0 ? (
-              <div className="settings-row">
-                <span className="settings-note">暂无全局监测任务</span>
+              <div className="settings-actions">
+                {latencyExpanded && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<Plus size={14} />}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openCreate()
+                    }}
+                  >
+                    新增任务
+                  </Button>
+                )}
+                <ChevronDown
+                  size={16}
+                  className={`settings-row-chev${latencyExpanded ? ' is-open' : ''}`}
+                  aria-hidden="true"
+                />
               </div>
-            ) : (
-              <div className="settings-files">
-                {tasks.map((t) => (
-                  <div className="settings-file" key={t.id}>
-                    <div className="settings-file-main">
-                      <div className="sh-lat-task-title">
-                        <strong className="settings-file-name">{t.name}</strong>
-                        <span className="ui-tag">{t.type.toUpperCase()}</span>
-                        <span className="settings-row-meta">
-                          {t.all_servers ? '全部服务器' : `${t.server_ids?.length || 0} 台服务器`} · {t.interval_sec}s
-                        </span>
+            </div>
+            {latencyExpanded && (
+              loading ? (
+                <div className="settings-row">
+                  <span className="settings-note">加载中…</span>
+                </div>
+              ) : tasks.length === 0 ? (
+                <div className="settings-row">
+                  <span className="settings-note">暂无全局监测任务</span>
+                </div>
+              ) : (
+                <div className="settings-files">
+                  {tasks.map((t) => (
+                    <div className="settings-file" key={t.id}>
+                      <div className="settings-file-main">
+                        <div className="sh-lat-task-title">
+                          <strong className="settings-file-name">{t.name}</strong>
+                          <span className="ui-tag">{t.type.toUpperCase()}</span>
+                          <span className="settings-row-meta">
+                            {t.all_servers ? '全部服务器' : `${t.server_ids?.length || 0} 台服务器`} · {t.interval_sec}s
+                          </span>
+                        </div>
+                        <div className="sh-lat-task-target">{t.target}</div>
                       </div>
-                      <div className="sh-lat-task-target">{t.target}</div>
+                      <div className="sh-lat-task-ops">
+                        <Switch
+                          size="small"
+                          checked={t.enabled}
+                          aria-label={`启用 ${t.name}`}
+                          onChange={(v) => void onToggleTask(t, v)}
+                        />
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<Pencil size={14} />}
+                          aria-label={`编辑 ${t.name}`}
+                          onClick={() => openEdit(t)}
+                        />
+                        <Popconfirm title={`删除监测任务「${t.name}」？`} onConfirm={() => void onDeleteTask(t.id)}>
+                          <Button type="text" size="small" icon={<Trash2 size={14} />} aria-label={`删除 ${t.name}`} />
+                        </Popconfirm>
+                      </div>
                     </div>
-                    <div className="sh-lat-task-ops">
-                      <Switch
-                        size="small"
-                        checked={t.enabled}
-                        aria-label={`启用 ${t.name}`}
-                        onChange={(v) => void onToggleTask(t, v)}
-                      />
-                      <Button
-                        type="text"
-                        size="small"
-                        icon={<Pencil size={14} />}
-                        aria-label={`编辑 ${t.name}`}
-                        onClick={() => openEdit(t)}
-                      />
-                      <Popconfirm title={`删除监测任务「${t.name}」？`} onConfirm={() => void onDeleteTask(t.id)}>
-                        <Button type="text" size="small" icon={<Trash2 size={14} />} aria-label={`删除 ${t.name}`} />
-                      </Popconfirm>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )
-          )}
-        </div>
-      )}
+                  ))}
+                </div>
+              )
+            )}
+          </>
+        )}
+      </div>
 
       <Modal
         open={formOpen}

@@ -21,6 +21,7 @@
 
 /* ---------- Settings ---------- */
 .settings-view { margin-top: 4px; }
+.settings-general-stack { display: flex; flex-direction: column; gap: 16px; }
 .settings-card { overflow: hidden; }
 .settings-card .ui-kv dd.mono { font-size: 13px; }
 .settings-version-latest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }

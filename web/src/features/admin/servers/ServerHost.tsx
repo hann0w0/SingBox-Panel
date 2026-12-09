@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import {
   ArrowUpDown,
   Box,
@@ -11,7 +10,7 @@ import {
   Layers,
   Monitor,
   Network,
-  Settings2,
+  Settings,
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react'
@@ -110,7 +109,6 @@ function bytesToGBInput(bytes?: number): string {
 
 export default function ServerHost({
   server,
-  toolbar,
   onServerPatch,
 }: {
   server: Server
@@ -356,22 +354,12 @@ export default function ServerHost({
   const unattributedUpload = portData?.unattributed_upload ?? 0
   const unattributedDownload = portData?.unattributed_download ?? 0
 
-  const controls = (
-    <div className="tr-actions">
-      <Button size="small" icon={<Settings2 size={14} />} onClick={openConfigModal}>
-        流量设置
-      </Button>
-    </div>
-  )
-
   const quotaPct = hostData && hostData.limit > 0 ? Math.min(100, hostData.usage_percent) : 0
   const maLegendLabel = usageRange === '7d' || usageRange === '30d' ? '7 日均值' : '均值'
   const hasAdjust = (hostData?.adjust_upload ?? 0) !== 0 || (hostData?.adjust_download ?? 0) !== 0
 
   return (
     <div className="sh-page">
-      {toolbar ? createPortal(controls, toolbar) : <div className="tr-tab-toolbar">{controls}</div>}
-
       <div className="sh-meters" aria-label="服务器资源状态">
         <div className="sh-meter">
           <div className="sh-meter-head">
@@ -482,7 +470,16 @@ export default function ServerHost({
         <section className="sh-card" aria-label="网络信息">
           <div className="sh-card-head">
             <h3>网络信息</h3>
-            {hostData?.exceeded && <span className="sh-quota-badge">已超限</span>}
+            <div className="sh-card-head-ops">
+              {hostData?.exceeded && <span className="sh-quota-badge">已超限</span>}
+              <Button
+                type="text"
+                size="small"
+                icon={<Settings size={15} />}
+                aria-label="流量设置"
+                onClick={openConfigModal}
+              />
+            </div>
           </div>
           <div className="sh-tile-stack">
             <div className="sh-tile">

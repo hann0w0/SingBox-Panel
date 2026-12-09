@@ -614,13 +614,13 @@ export default function Servers() {
           <Form.Item name="name" label="名称" rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="address" label="域名" extra="仅用于导出节点与分配节点；管理员面板始终显示实际 IP。">
+          <Form.Item name="address" label="域名">
             <Input />
           </Form.Item>
           <Form.Item name="remark" label="备注">
             <Input />
           </Form.Item>
-          <Form.Item name="traffic_reset_day" label="流量重置日" extra="每月当天 UTC 00:00 重新计量；短月按月末，重置前流量不计入页面，历史记录保留。" rules={[{ required: true }]}>
+          <Form.Item name="traffic_reset_day" label="流量重置日" rules={[{ required: true }]}>
             <Select options={Array.from({ length: 31 }, (_, index) => ({ value: index + 1, label: `每月 ${index + 1} 日` }))} />
           </Form.Item>
         </Form>

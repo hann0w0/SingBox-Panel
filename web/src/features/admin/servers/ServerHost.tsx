@@ -355,7 +355,6 @@ export default function ServerHost({
   }, [portData])
   const unattributedUpload = portData?.unattributed_upload ?? 0
   const unattributedDownload = portData?.unattributed_download ?? 0
-  const portTotalBytes = (portData?.upload ?? 0) + (portData?.download ?? 0)
 
   const controls = (
     <div className="tr-actions">
@@ -554,12 +553,7 @@ export default function ServerHost({
         <div className="sh-two-col">
           <section className="sh-card tr-panel" aria-label="历史用量">
             <div className="sh-card-head">
-              <h3>
-                历史用量
-                <span className="tr-panel-note">
-                  ↓ {formatBytes(usageData?.download ?? 0)} · ↑ {formatBytes(usageData?.upload ?? 0)}
-                </span>
-              </h3>
+              <h3>历史用量</h3>
               <div className="sh-card-head-ops">
                 <div className="tr-legend">
                   <span><i className="tr-legend-download" />下载</span>
@@ -591,10 +585,7 @@ export default function ServerHost({
 
           <section className="sh-card" aria-label="端口流量">
             <div className="sh-card-head">
-              <h3>
-                端口流量
-                {portTotalBytes > 0 && <span className="tr-panel-note">合计 {formatBytes(portTotalBytes)}</span>}
-              </h3>
+              <h3>端口流量</h3>
               <div className="sh-card-head-ops">
                 <Select
                   size="small"

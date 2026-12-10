@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { Button, Grid, Segmented, Select, Table } from '../../../components/kit'
 import { RequestState } from '../../../components/RequestState'
 import { errMsg, getServerTraffic, isCanceledRequest } from '../../../lib/api'
@@ -557,7 +558,7 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
             dataSource={portRows}
             locale={{ emptyText: '暂无入站' }}
             columns={[
-              { title: '标签', dataIndex: 'tag', width: compact ? 130 : undefined, ellipsis: true, render: (v: string) => <span className="tr-tag-name">{v}</span> },
+              { title: '标签', dataIndex: 'tag', width: compact ? 130 : undefined, ellipsis: true, render: (v: string) => <Link className="tr-tag-name entity-link" to={`/admin/servers/${serverId}/inbounds`}>{v}</Link> },
               { title: '协议', dataIndex: 'type', width: compact ? 100 : 130, render: (value: string) => <ProtocolTag type={value} /> },
               { title: '端口', dataIndex: 'port', width: compact ? 76 : 100, sorter: (a, b) => a.port - b.port, render: (v: number) => <span className="mono">{v}</span> },
               { title: '下载', dataIndex: 'download', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('download'), render: (v: number) => <span className="mono">{formatBytes(v)}</span> },

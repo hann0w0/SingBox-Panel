@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { getServerLatency, isCanceledRequest } from '../../../lib/api'
 import type { LatencySeries, TrafficRange } from '../../../lib/types'
 
@@ -295,7 +296,7 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
       {loading && series.length === 0 ? (
         <div className="sh-port-empty">加载中…</div>
       ) : series.length === 0 ? (
-        <div className="sh-port-empty">暂未配置延迟监测任务</div>
+        <div className="sh-port-empty"><Link className="entity-link" to="/admin/settings">暂未配置延迟监测任务</Link></div>
       ) : (
         <>
           <div className="sh-lat-chips">

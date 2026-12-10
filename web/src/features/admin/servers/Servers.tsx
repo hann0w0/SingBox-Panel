@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Button, Dropdown, Form, Grid, Input, Modal, Select, Typography, message } from '../../../components/kit'
 import { Check, ChevronDown, Copy, Network, Pencil, ChevronsUpDown, Plus, Trash2 } from 'lucide-react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { createServer, deleteServer, errMsg, getOverview, getServersMeta, installSingbox, isCanceledRequest, updateAllAgents, updateServer, updateServerOrder } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
@@ -491,7 +491,7 @@ export default function Servers() {
         { label: '在线', value: <>{online.length}<span className="srv-stat-total"> / {servers.length}</span></> },
         { label: '下行速率', value: rate(totalDown) },
         { label: '上行速率', value: rate(totalUp) },
-        { label: '用户', value: usersTotal ?? '—' },
+        { label: '用户', value: usersTotal !== null ? <Link className="entity-link" to="/admin/users">{usersTotal}</Link> : '—' },
       ]} />
       <Pills
         label="筛选"

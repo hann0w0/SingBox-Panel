@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Alert, Form, Input, InputNumber, Modal, Segmented, Table, message } from '../../../components/kit'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
 import type { User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
@@ -170,7 +171,17 @@ function UserTraffic({ user }: { user: User }) {
               scroll={{ x: 640 }}
               locale={{ emptyText: '暂无记录' }}
               columns={[
-                { title: '主机', dataIndex: 'server_name', width: 150, ellipsis: true, render: (v: string, r) => v || (r.deleted ? <span className="faint">已删除</span> : '—') },
+                {
+                  title: '主机',
+                  dataIndex: 'server_name',
+                  width: 150,
+                  ellipsis: true,
+                  render: (v: string, r) => (
+                    v
+                      ? (!r.deleted && r.server_id ? <Link className="entity-link" to={`/admin/servers/${r.server_id}`}>{v}</Link> : v)
+                      : (r.deleted ? <span className="faint">已删除</span> : '—')
+                  ),
+                },
                 { title: '协议', dataIndex: 'type', width: 110, render: (v: string) => v ? <ProtocolTag type={v} /> : '—' },
                 { title: '端口', dataIndex: 'port', width: 80, render: (v: number, r) => v ? <span className="mono" title={r.tag}>{v}</span> : '—' },
                 { title: '下载', dataIndex: 'download', width: 100, align: 'right', sorter: (a, b) => a.download - b.download, render: (v: number) => <span className="mono">{formatBytes(v)}</span> },

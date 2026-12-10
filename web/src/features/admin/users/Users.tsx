@@ -22,9 +22,9 @@ export default function Users() {
   const userLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
   const nodeLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
   const serverLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
-  const serverNamesByUser = useMemo(() => {
+  const serverRefsByUser = useMemo(() => {
     const names = new Map(servers.map((server) => [server.id, server.name]))
-    return new Map(users.map((user) => [user.id, (user.server_ids ?? []).map((id) => names.get(id) ?? `#${id}`)]))
+    return new Map(users.map((user) => [user.id, (user.server_ids ?? []).map((id) => ({ id, name: names.get(id) ?? `#${id}` }))]))
   }, [users, servers])
   const externalGroupsByUser = useMemo(() => {
     const shared = new Map<string, number>()
@@ -154,14 +154,23 @@ export default function Users() {
       render: (_, u) => {
         // Panel nodes by server, external nodes by group; no per-node detail.
         const chips = [
-          ...(serverNamesByUser.get(u.id) ?? []).map((name) => ({ key: `s-${name}`, label: name, external: false })),
-          ...(externalGroupsByUser.get(u.id) ?? []).map(([group]) => ({ key: `g-${group}`, label: group, external: true })),
+          ...(serverRefsByUser.get(u.id) ?? []).map((srv) => ({ key: `s-${srv.id}`, label: srv.name, to: `/admin/servers/${srv.id}`, external: false })),
+          ...(externalGroupsByUser.get(u.id) ?? []).map(([group]) => ({ key: `g-${group}`, label: group, to: '/admin/external-nodes', external: true })),
         ]
         if (!chips.length) return <span className="faint">未分配</span>
         const shown = chips.slice(0, 3)
         return (
           <span className="um-chips" title={chips.map((c) => c.label).join('、')}>
-            {shown.map((c) => <span key={c.key} className={`ui-tag${c.external ? ' um-chip-ext' : ''}`}>{c.label}</span>)}
+            {shown.map((c) => (
+              <Link
+                key={c.key}
+                to={c.to}
+                className={`ui-tag ui-tag-link${c.external ? ' um-chip-ext' : ''}`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                {c.label}
+              </Link>
+            ))}
             {chips.length > shown.length && <span className="faint">+{chips.length - shown.length}</span>}
           </span>
         )

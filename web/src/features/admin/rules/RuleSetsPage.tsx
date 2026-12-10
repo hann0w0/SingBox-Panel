@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Button, Form, Grid, Input, Modal, Segmented, Table, message } from '../../../components/kit'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import {
@@ -116,12 +117,14 @@ export default function RuleSetsPage() {
   })
 
   const serverReferences = (rs: RuleSet) => {
-    const names = (rs.server_ids ?? []).map((id) => servers.find((server) => server.id === id)?.name ?? `#${id}`)
-    if (!names.length) return <span className="faint">未引用</span>
-    const visibleNames = screens.md ? names.slice(0, 3) : names
-    return <span className="nodes-ruleset-servers" title={names.join('、')}>
-      {visibleNames.map((name, index) => <span key={rs.server_ids?.[index]} className="ui-tag">{name}</span>)}
-      {names.length > visibleNames.length && <span className="faint">+{names.length - visibleNames.length}</span>}
+    const refs = (rs.server_ids ?? []).map((id) => ({ id, name: servers.find((server) => server.id === id)?.name ?? `#${id}` }))
+    if (!refs.length) return <span className="faint">未引用</span>
+    const visibleRefs = screens.md ? refs.slice(0, 3) : refs
+    return <span className="nodes-ruleset-servers" title={refs.map((r) => r.name).join('、')}>
+      {visibleRefs.map((ref) => (
+        <Link key={ref.id} className="ui-tag ui-tag-link" to={`/admin/servers/${ref.id}/rules`}>{ref.name}</Link>
+      ))}
+      {refs.length > visibleRefs.length && <span className="faint">+{refs.length - visibleRefs.length}</span>}
     </span>
   }
 

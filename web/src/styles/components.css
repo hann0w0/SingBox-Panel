@@ -184,3 +184,10 @@ input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
 .quota-bar-fill { height: 100%; border-radius: 999px; background: var(--console-ink); transition: width 0.2s ease; }
 .quota-bar.is-exceeded .quota-bar-fill { background: var(--console-error); }
 .quota-bar.is-exceeded .quota-bar-value strong { color: var(--console-error); }
+
+.entity-link { color: inherit; text-decoration: none; transition: color .12s ease; }
+.entity-link:hover { color: var(--console-accent); text-decoration: underline; text-underline-offset: 2px; }
+a.ui-tag-link { color: inherit; text-decoration: none; transition: border-color .12s ease, color .12s ease; }
+a.ui-tag-link:hover { border-color: var(--console-border-strong, var(--console-accent)); color: var(--console-accent); }
+a.sd-chip { color: inherit; text-decoration: none; transition: border-color .12s ease, color .12s ease; }
+a.sd-chip:hover { border-color: var(--console-border-strong, var(--console-accent)); color: var(--console-accent); }

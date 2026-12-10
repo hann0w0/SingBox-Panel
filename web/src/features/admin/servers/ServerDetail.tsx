@@ -23,7 +23,7 @@ import {
   Plus,
   RotateCw,
 } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   applyRawConfig,
   applyServerConfig,
@@ -977,27 +977,35 @@ export default function ServerDetail() {
   )
 
   const userLabelByAuth = new Map(routeUsers.map((u) => [u.auth_user, u.name]))
+  const userIdByAuth = new Map(routeUsers.map((u) => [u.auth_user, u.id]))
   const matchChips = (r: RouteRule) => {
     const m = r.match || {}
     const authUsers = m.auth_user?.map((v) => userLabelByAuth.get(v) || v)
+    const singleAuthUserId = m.auth_user?.length === 1 ? userIdByAuth.get(m.auth_user[0]) : undefined
     const networkValues = Array.isArray(m.network)
       ? m.network.map((v) => String(v).toUpperCase())
       : (m.network ? [String(m.network).toUpperCase()] : undefined)
-    const groups: [string, (string | number)[] | undefined][] = [
-      [m.rule_set_ip_cidr_match_source ? '来源规则集' : '规则集', m.rule_set], ['入站', m.inbound], ['域名', m.domain], ['后缀', m.domain_suffix],
-      ['用户', authUsers], ['关键词', m.domain_keyword], ['正则', m.domain_regex], ['目标 IP', m.ip_cidr], ['来源 IP', m.source_ip_cidr],
-      ['端口', m.port], ['端口范围', m.port_range], ['源端口', m.source_port], ['源端口范围', m.source_port_range],
-      ['协议', m.protocol], ['客户端', m.client], ['网络', networkValues],
-      ['进程名', m.process_name], ['进程路径', m.process_path], ['包名', m.package_name],
-      ['Clash', m.clash_mode ? [m.clash_mode] : undefined],
-      ['DNS', m.server ? [String(m.server)] : undefined],
-      ['解析策略', m.strategy ? [String(m.strategy)] : undefined],
-      ['覆盖目标', m.override_address ? [`${m.override_address}${m.override_port ? `:${m.override_port}` : ''}`] : (m.override_port ? [`:${m.override_port}`] : undefined)],
+    const groups: [string, (string | number)[] | undefined, string | undefined][] = [
+      [m.rule_set_ip_cidr_match_source ? '来源规则集' : '规则集', m.rule_set, '/admin/rules'],
+      ['入站', m.inbound, `/admin/servers/${sid}/inbounds`],
+      ['域名', m.domain, undefined], ['后缀', m.domain_suffix, undefined],
+      ['用户', authUsers, singleAuthUserId ? `/admin/users/${singleAuthUserId}` : undefined],
+      ['关键词', m.domain_keyword, undefined], ['正则', m.domain_regex, undefined], ['目标 IP', m.ip_cidr, undefined], ['来源 IP', m.source_ip_cidr, undefined],
+      ['端口', m.port, undefined], ['端口范围', m.port_range, undefined], ['源端口', m.source_port, undefined], ['源端口范围', m.source_port_range, undefined],
+      ['协议', m.protocol, undefined], ['客户端', m.client, undefined], ['网络', networkValues, undefined],
+      ['进程名', m.process_name, undefined], ['进程路径', m.process_path, undefined], ['包名', m.package_name, undefined],
+      ['Clash', m.clash_mode ? [m.clash_mode] : undefined, undefined],
+      ['DNS', m.server ? [String(m.server)] : undefined, undefined],
+      ['解析策略', m.strategy ? [String(m.strategy)] : undefined, undefined],
+      ['覆盖目标', m.override_address ? [`${m.override_address}${m.override_port ? `:${m.override_port}` : ''}`] : (m.override_port ? [`:${m.override_port}`] : undefined), undefined],
     ]
-    const chips = groups.flatMap(([label, values]) => {
+    const chips = groups.flatMap(([label, values, to]) => {
       const items = (values || []).map(String).filter(Boolean)
       if (!items.length) return []
       const preview = items.length > 3 ? `${items.slice(0, 3).join(', ')} +${items.length - 3}` : items.join(', ')
+      if (to) {
+        return [<Link key={label} className="sd-chip" to={to} title={items.join(', ')}><span>{label}</span>{preview}</Link>]
+      }
       return [<span key={label} className="sd-chip" title={items.join(', ')}><span>{label}</span>{preview}</span>]
     })
     if (m.ip_is_private) chips.push(<span key="ip_is_private" className="sd-chip"><span>目标</span>内网 IP</span>)
@@ -1029,7 +1037,14 @@ export default function ServerDetail() {
     if (act === 'hijack-dns' || v === 'hijack-dns') return 'DNS 劫持'
     if (act === 'resolve' || v === 'resolve') return 'DNS 解析'
     if (act === 'route-options' || v === 'route-options') return '路由选项'
-    return <span className="sd-rule-target"><span className="sd-rule-verb">转发</span><span className="mono">{v}</span></span>
+    return (
+      <span className="sd-rule-target">
+        <span className="sd-rule-verb">转发</span>
+        {v && v !== 'direct'
+          ? <Link className="mono entity-link" to={`/admin/servers/${sid}/outbounds`}>{v}</Link>
+          : <span className="mono">{v}</span>}
+      </span>
+    )
   }
 
   const ruleLabel = (r: RouteRule, index: number) => r.remark?.trim() || `第 ${index + 1} 条规则`

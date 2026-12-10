@@ -3,6 +3,7 @@ package panel
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
-func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbound, saved []model.RouteRule) ([]model.RouteRule, error) {
+func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbound, saved []model.RouteRule, loc *time.Location) ([]model.RouteRule, error) {
 	var forwards []model.UserForward
 	if err := db.Where("server_id = ?", serverID).Order("id").Find(&forwards).Error; err != nil {
 		return nil, err
@@ -29,6 +30,10 @@ func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbou
 			return nil, err
 		}
 	}
+	exceeded, err := exceededQuotaUsers(db, users, time.Now(), loc)
+	if err != nil {
+		return nil, err
+	}
 	usersByID := make(map[uint]model.User, len(users))
 	for _, user := range users {
 		usersByID[user.ID] = user
@@ -46,7 +51,7 @@ func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbou
 		user, userExists := usersByID[forward.UserID]
 		inbound, inboundExists := inboundsByID[forward.InboundID]
 		outbound, outboundExists := outboundsByID[forward.OutboundID]
-		if !userExists || !inboundExists || !outboundExists || !userActive(&user) || !user.ForwardingEnabled || !user.HasInbound(serverID, inbound.ID) || outbound.OwnerUserID != user.ID || outbound.ServerID != 0 {
+		if !userExists || !inboundExists || !outboundExists || !userActive(&user) || exceeded[user.ID] || !user.ForwardingEnabled || !user.HasInbound(serverID, inbound.ID) || outbound.OwnerUserID != user.ID || outbound.ServerID != 0 {
 			continue
 		}
 		var settings singbox.InboundSettings

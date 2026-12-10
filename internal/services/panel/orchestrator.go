@@ -418,7 +418,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 		if err := db.Where("server_id = ? AND enabled = ?", srv.ID, true).Order("sort, id").Find(&ruleRows).Error; err != nil {
 			return nil, fmt.Errorf("load route rules for server %d: %w", srv.ID, err)
 		}
-		ruleRows, err := materializeForwardRoutes(db, srv.ID, inbounds, ruleRows)
+		ruleRows, err := materializeForwardRoutes(db, srv.ID, inbounds, ruleRows, o.appOrFallback().location())
 		if err != nil {
 			return nil, fmt.Errorf("load forward routes for server %d: %w", srv.ID, err)
 		}

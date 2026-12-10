@@ -93,8 +93,13 @@ func (r *Reconciler) tick() {
 		u := &users[i]
 		active := u.Enabled && !u.Expired(now) && !exceeded[u.ID]
 		previous, known := r.active[u.ID]
-		if r.onAccessChange != nil && ((known && previous != active) || (!known && u.Enabled && !active && len(u.ServerIDs) > 0)) {
-			r.onAccessChange(u.ServerIDs)
+		if (known && previous != active) || (!known && u.Enabled && !active && len(u.ServerIDs) > 0) {
+			if err := queueProxyAccessSync(r.db, u.ServerIDs); err != nil {
+				log.Printf("reconciler: queue proxy access sync for user %d (%s): %v", u.ID, u.Email, err)
+			}
+			if r.onAccessChange != nil {
+				r.onAccessChange(u.ServerIDs)
+			}
 			log.Printf("reconciler: user %d (%s) proxy access changed to active=%t", u.ID, u.Email, active)
 		}
 		r.active[u.ID] = active

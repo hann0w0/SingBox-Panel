@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -255,5 +256,108 @@ func TestSubscriptionRemovalSnapshotsOutboundAndNotifiesConsumer(t *testing.T) {
 	}
 	if len(notifiedServers) != 1 || notifiedServers[0] != srv.ID {
 		t.Fatalf("expected consumer server %d to be notified, got %v", srv.ID, notifiedServers)
+	}
+}
+
+func TestReconcilerPersistsProxySyncRevisionOnExpiry(t *testing.T) {
+	db := testDB(t)
+	srv := model.Server{
+		Name:                     "managed-node",
+		Address:                  "1.2.3.4",
+		AgentToken:               "tok-rec",
+		ConfigMode:               model.ConfigModeManaged,
+		ProxySyncRevision:        1,
+		ProxySyncAppliedRevision: 1,
+	}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour)
+	u := model.User{
+		Email:      "expiring@example.com",
+		Role:       model.RoleUser,
+		Enabled:    true,
+		ServerIDs:  []uint{srv.ID},
+		ExpireAt:   &future,
+		SubToken:   "sub-rec",
+		ProxyToken: "px-rec",
+	}
+	if err := db.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	var synced []uint
+	rec := NewReconciler(db, func(ids []uint) {
+		synced = append(synced, ids...)
+	})
+	rec.tick()
+	if len(synced) != 0 {
+		t.Fatalf("expected no initial sync for active user, got %v", synced)
+	}
+
+	past := time.Now().Add(-time.Minute)
+	if err := db.Model(&u).Update("expire_at", &past).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec.tick()
+
+	var updated model.Server
+	if err := db.First(&updated, srv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.ProxySyncRevision <= updated.ProxySyncAppliedRevision {
+		t.Fatalf("expected reconciler to bump proxy_sync_revision (%d > %d) on expiry", updated.ProxySyncRevision, updated.ProxySyncAppliedRevision)
+	}
+}
+
+func TestOverQuotaUserExcludedFromForwardRoutes(t *testing.T) {
+	fixture := newForwardFixture(t)
+	forward := fixture.create(t)
+
+	// Set a small traffic limit and record hourly usage exceeding it.
+	if err := fixture.db.Model(&fixture.user).Update("traffic_limit", uint64(1000)).Error; err != nil {
+		t.Fatal(err)
+	}
+	nowBucket := time.Now().UTC().Truncate(time.Hour)
+	if err := fixture.db.Create(&model.TrafficUserHourly{
+		ServerID:  fixture.server.ID,
+		InboundID: fixture.inbound.ID,
+		UserID:    fixture.user.ID,
+		Bucket:    nowBucket,
+		Upload:    600,
+		Download:  600,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := fixture.app.orch.BuildServerConfig(&fixture.server)
+	if err != nil {
+		t.Fatalf("BuildServerConfig failed: %v", err)
+	}
+	var cfg struct {
+		Outbounds []struct {
+			Tag string `json:"tag"`
+		} `json:"outbounds"`
+		Route struct {
+			Rules []struct {
+				AuthUser []string `json:"auth_user"`
+				Outbound string   `json:"outbound"`
+			} `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	wantAuth := forwardTrafficName(&fixture.user, forward.ID)
+	for _, r := range cfg.Route.Rules {
+		for _, au := range r.AuthUser {
+			if au == wantAuth {
+				t.Fatalf("expected over-quota user's forward route %q to be omitted from rendered config", wantAuth)
+			}
+		}
+	}
+	for _, ob := range cfg.Outbounds {
+		if ob.Tag == fixture.outbound.Tag {
+			t.Fatalf("expected over-quota user's private outbound %q to be omitted when unreferenced", fixture.outbound.Tag)
+		}
 	}
 }

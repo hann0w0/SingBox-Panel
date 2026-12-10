@@ -77,7 +77,7 @@ describe('Settings', () => {
   it('selects, removes, and submits a local backup archive in the restore view', async () => {
     render(<><Settings /><DialogHost /></>)
 
-    fireEvent.click(screen.getByRole('tab', { name: '恢复' }))
+    fireEvent.click(screen.getByRole('tab', { name: '备份' }))
     const restoreBtn = screen.getByRole('button', { name: '恢复并重启' }) as HTMLButtonElement
     expect(restoreBtn.disabled).toBe(true)
 

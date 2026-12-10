@@ -64,11 +64,10 @@ export function compareVersions(a: string, b: string): number {
   return ta.length === tb.length ? 0 : ta.length > tb.length ? 1 : -1
 }
 
-type SettingsView = 'general' | 'backup' | 'restore' | 'logs'
+type SettingsView = 'general' | 'backup' | 'logs'
 const VIEWS = [
   { key: 'general', label: '通用' },
   { key: 'backup', label: '备份' },
-  { key: 'restore', label: '恢复' },
   { key: 'logs', label: '日志' },
 ]
 
@@ -617,100 +616,88 @@ export default function Settings() {
     </RequestState>
   )
 
-  const backupView = (
-    <>
-      <div className="ui-card settings-card settings-rows">
-        <div className="settings-row">
-          <div className="settings-row-main">
-            <b>本地备份</b>
+  const cloudBackupView = (
+    <div className="settings-cloud-block">
+      <RequestState loading={cloudLoading && !cloud} error={cloudLoadError} hasData={!!cloud} onRetry={() => void loadCloud()}>
+        <div className="ui-card settings-card settings-rows">
+          <div className="settings-row">
+            <div className="settings-row-main">
+              <b>OneDrive</b>
+              {cloud?.connected ? <Status tone="ok">已连接</Status> : <Status>未连接</Status>}
+              {cloud?.connected && cloud.last_sync_at && (
+                <span className="settings-row-meta">
+                  {new Date(cloud.last_sync_at).toLocaleString()}
+                </span>
+              )}
+            </div>
+            <div className="settings-actions">
+              <Button type={cloud?.connected ? 'default' : 'primary'} onClick={doConnectCloud} loading={cloudLoading}>
+                {cloud?.connected ? '重新连接' : '连接'}
+              </Button>
+              {cloud?.connected && (
+                <Button type="primary" loading={cloudSyncing} onClick={doCloudSync}>立即同步</Button>
+              )}
+            </div>
           </div>
-          <div className="settings-actions">
-            <Button icon={<Download />} loading={backing} onClick={doBackup}>下载</Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="settings-cloud-section">
-        <RequestState loading={cloudLoading && !cloud} error={cloudLoadError} hasData={!!cloud} onRetry={() => void loadCloud()}>
-          <div className="ui-card settings-card settings-rows">
-            <div className="settings-row">
+          {authPending && (
+            <div className="settings-row settings-auth">
               <div className="settings-row-main">
-                <b>OneDrive</b>
-                {cloud?.connected ? <Status tone="ok">已连接</Status> : <Status>未连接</Status>}
-                {cloud?.connected && cloud.last_sync_at && (
-                  <span className="settings-row-meta">
-                    {new Date(cloud.last_sync_at).toLocaleString()}
-                    {cloud.last_backup_name ? <> · <span className="mono">{cloud.last_backup_name}</span></> : null}
-                  </span>
-                )}
+                <b>验证码</b>
+                <Typography.Text className="settings-auth-code mono" copyable={{ text: authPending.user_code }}>{authPending.user_code}</Typography.Text>
               </div>
               <div className="settings-actions">
-                <Button type={cloud?.connected ? 'default' : 'primary'} onClick={doConnectCloud} loading={cloudLoading}>
-                  {cloud?.connected ? '重新连接' : '连接'}
-                </Button>
-                {cloud?.connected && (
-                  <Button type="primary" loading={cloudSyncing} onClick={doCloudSync}>立即同步</Button>
-                )}
+                <Button icon={<Link />} href={authLink} target="_blank" rel="noreferrer">打开授权页面</Button>
               </div>
             </div>
-            {authPending && (
-              <div className="settings-row settings-auth">
-                <div className="settings-row-main">
-                  <b>验证码</b>
-                  <Typography.Text className="settings-auth-code mono" copyable={{ text: authPending.user_code }}>{authPending.user_code}</Typography.Text>
-                </div>
-                <div className="settings-actions">
-                  <Button icon={<Link />} href={authLink} target="_blank" rel="noreferrer">打开授权页面</Button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {cloudError && <Alert className="settings-alert" type="error" showIcon message={cloudError} />}
-
-          {cloud?.connected && (
-            <section className="settings-cloud">
-              <header className="ui-section-head">
-                <h2>云端备份{cloud.files?.length ? <span className="settings-count">{cloud.files.length}</span> : null}</h2>
-              </header>
-              <div className="ui-card settings-files">
-                {(cloud.files ?? []).length === 0 ? (
-                  <div className="ui-empty">暂无云端备份</div>
-                ) : (cloud.files ?? []).map((file) => (
-                  <div className="settings-file" key={file.id}>
-                    <div className="settings-file-main">
-                      <span className="settings-file-name mono">{file.name}</span>
-                      <span className="settings-row-meta">{formatBackupSize(file.size)} · {new Date(file.lastModifiedDateTime).toLocaleString()}</span>
-                    </div>
-                    <div className="ui-row-actions">
-                      <Button type="text" size="small" loading={cloudRestoringId === file.id} disabled={restoring || (cloudRestoringId !== null && cloudRestoringId !== file.id)} onClick={() => doCloudRestore(file.id, file.name)}>恢复</Button>
-                      <Tooltip title="下载">
-                        <Button type="text" size="small" icon={<Download />} aria-label={`下载 ${file.name}`} onClick={() => doCloudDownload(file.id, file.name)} />
-                      </Tooltip>
-                      <Popconfirm
-                        title="删除这份云端备份？"
-                        okText="删除"
-                        cancelText="取消"
-                        okButtonProps={{ danger: true }}
-                        onConfirm={() => doCloudDelete(file.id)}
-                      >
-                        <Button type="text" size="small" icon={<Trash2 />} aria-label={`删除 ${file.name}`} />
-                      </Popconfirm>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
           )}
-        </RequestState>
-      </div>
-    </>
+          {cloud?.connected && (
+            <div className="settings-files">
+              {(cloud.files ?? []).length === 0 ? (
+                <div className="ui-empty">暂无云端备份</div>
+              ) : (cloud.files ?? []).map((file) => (
+                <div className="settings-file" key={file.id}>
+                  <div className="settings-file-main">
+                    <span className="settings-file-name mono">{file.name}</span>
+                    <span className="settings-row-meta">{formatBackupSize(file.size)} · {new Date(file.lastModifiedDateTime).toLocaleString()}</span>
+                  </div>
+                  <div className="ui-row-actions">
+                    <Button type="text" size="small" loading={cloudRestoringId === file.id} disabled={restoring || (cloudRestoringId !== null && cloudRestoringId !== file.id)} onClick={() => doCloudRestore(file.id, file.name)}>恢复</Button>
+                    <Tooltip title="下载">
+                      <Button type="text" size="small" icon={<Download />} aria-label={`下载 ${file.name}`} onClick={() => doCloudDownload(file.id, file.name)} />
+                    </Tooltip>
+                    <Popconfirm
+                      title="删除这份云端备份？"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => doCloudDelete(file.id)}
+                    >
+                      <Button type="text" size="small" icon={<Trash2 />} aria-label={`删除 ${file.name}`} />
+                    </Popconfirm>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {cloudError && <Alert className="settings-alert" type="error" showIcon message={cloudError} />}
+      </RequestState>
+    </div>
   )
 
   const restoreDisabled = restoring || cloudRestoringId !== null
 
-  const restoreView = (
+  const localBackupView = (
     <div className="ui-card settings-card settings-restore">
+      <div className="settings-row settings-local-head">
+        <div className="settings-row-main">
+          <b>本地备份</b>
+        </div>
+        <div className="settings-actions">
+          <Button icon={<Download />} loading={backing} onClick={doBackup}>下载</Button>
+        </div>
+      </div>
       <div className="p-5 pb-4 max-md:p-4 max-md:pb-3 space-y-3">
         <label
           htmlFor={restoreInputId}
@@ -734,7 +721,7 @@ export default function Settings() {
             selectRestoreFiles(event.dataTransfer.files)
           }}
           className={cn(
-            'flex flex-col items-center justify-center gap-1.5 rounded-[var(--app-radius)] border border-dashed px-4 py-8 text-center transition-colors',
+            'flex flex-col items-center justify-center gap-1.5 rounded-[var(--app-radius)] border border-dashed px-4 py-5 text-center transition-colors',
             'border-[var(--console-border-strong)] bg-[var(--console-surface)]',
             restoreDisabled
               ? 'cursor-not-allowed opacity-60'
@@ -806,7 +793,12 @@ export default function Settings() {
             <MonitorSettingsPanel />
             {versionView}
           </div>
-        ) : view === 'backup' ? backupView : view === 'restore' ? restoreView : <PanelLogsPanel />}
+        ) : view === 'backup' ? (
+          <div className="settings-general-stack">
+            {localBackupView}
+            {cloudBackupView}
+          </div>
+        ) : <PanelLogsPanel />}
       </div>
     </div>
   )

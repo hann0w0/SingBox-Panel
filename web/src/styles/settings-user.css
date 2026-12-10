@@ -66,6 +66,7 @@
 .settings-file .sh-lat-task-ops .ui-btn:hover { color: var(--console-ink); }
 .settings-file .ui-row-actions { flex: none; }
 .settings-restore { padding: 0; }
+.settings-local-head { border-bottom: 1px solid var(--console-border); }
 .settings-restore .settings-dragger { display: block; padding: 20px 20px 16px; }
 .settings-restore .ui-upload-wrapper .ui-upload-drag { border: 1px dashed var(--console-border-strong); border-radius: var(--app-radius); background: var(--console-surface); }
 .settings-restore .ui-upload-wrapper .ui-upload-drag:not(.ui-upload-disabled):hover { border-color: var(--console-ink); }

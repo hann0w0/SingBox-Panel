@@ -29,6 +29,7 @@ import { PageHeader, Pills, Status } from '../../../components/kit/Page'
 import { RequestState } from '../../../components/RequestState'
 import type { PanelRelease } from '../../../lib/api'
 import MonitorSettingsPanel from './MonitorSettingsPanel'
+import PanelLogsPanel from './PanelLogsPanel'
 import '../../../styles/settings-user.css'
 
 // Orders vMAJOR.MINOR.PATCH tags, placing standard pre-releases (alpha/beta/rc/pre)
@@ -63,11 +64,12 @@ export function compareVersions(a: string, b: string): number {
   return ta.length === tb.length ? 0 : ta.length > tb.length ? 1 : -1
 }
 
-type SettingsView = 'general' | 'backup' | 'restore'
+type SettingsView = 'general' | 'backup' | 'restore' | 'logs'
 const VIEWS = [
   { key: 'general', label: '通用' },
   { key: 'backup', label: '备份' },
   { key: 'restore', label: '恢复' },
+  { key: 'logs', label: '日志' },
 ]
 
 export default function Settings() {
@@ -804,7 +806,7 @@ export default function Settings() {
             <MonitorSettingsPanel />
             {versionView}
           </div>
-        ) : view === 'backup' ? backupView : restoreView}
+        ) : view === 'backup' ? backupView : view === 'restore' ? restoreView : <PanelLogsPanel />}
       </div>
     </div>
   )

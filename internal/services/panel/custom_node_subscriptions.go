@@ -205,6 +205,14 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 		}).Error; dbErr != nil {
 			return fmt.Errorf("%v; save sync error: %w", err, dbErr)
 		}
+		recordPanelEvent(m.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatSubscription,
+			Action:   "订阅同步失败",
+			Target:   source.Name,
+			Message:  "外部节点订阅更新失败",
+			Error:    message,
+		})
 		return err
 	}
 	compiledRules, err := compileNameRewriteRules(source.NameRewriteRules)
@@ -401,6 +409,24 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 	}
 	if len(staleConsumerServerIDs) > 0 && m.onServersChanged != nil {
 		m.onServersChanged(staleConsumerServerIDs)
+	}
+	if partial {
+		recordPanelEvent(m.db, model.PanelEvent{
+			Level:    panelEventLevelWarn,
+			Category: panelEventCatSubscription,
+			Action:   "订阅部分同步",
+			Target:   source.Name,
+			Message:  fmt.Sprintf("共 %d 个节点（新增 %d / 更新 %d / 删除 %d）", result.Total, result.Created, result.Updated, result.Deleted),
+			Error:    fmt.Sprintf("有 %d 个节点解析失败", result.Skipped),
+		})
+	} else if result.Created > 0 || result.Updated > 0 || result.Deleted > 0 {
+		recordPanelEvent(m.db, model.PanelEvent{
+			Level:    panelEventLevelInfo,
+			Category: panelEventCatSubscription,
+			Action:   "订阅已同步",
+			Target:   source.Name,
+			Message:  fmt.Sprintf("共 %d 个节点（新增 %d / 更新 %d / 删除 %d）", result.Total, result.Created, result.Updated, result.Deleted),
+		})
 	}
 	return result, nil
 }

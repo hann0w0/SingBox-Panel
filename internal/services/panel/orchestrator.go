@@ -857,6 +857,26 @@ func (o *Orchestrator) pushConfigSnapshotUnlocked(ctx context.Context, srv *mode
 	}
 	if err == nil {
 		o.finishConsumerRoutingSync(serverID)
+		sid := serverID
+		recordPanelEvent(o.db, model.PanelEvent{
+			Level:    panelEventLevelInfo,
+			Category: panelEventCatConfig,
+			Action:   "配置下发",
+			Target:   srv.Name,
+			ServerID: &sid,
+			Message:  "配置已应用到节点",
+		})
+	} else if !errors.Is(err, ErrAgentOffline) {
+		sid := serverID
+		recordPanelEvent(o.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatConfig,
+			Action:   "配置下发失败",
+			Target:   srv.Name,
+			ServerID: &sid,
+			Message:  "下发配置到节点失败",
+			Error:    err.Error(),
+		})
 	}
 	return err
 }
@@ -878,6 +898,16 @@ func (o *Orchestrator) applyRawConfigUnlocked(ctx context.Context, serverID uint
 	// not drop per-user traffic deltas.
 	res, err := o.hub.SendCommand(ctx, serverID, protocol.CmdApplyConfig, command)
 	if err != nil {
+		sid := serverID
+		recordPanelEvent(o.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatConfig,
+			Action:   "原始配置下发失败",
+			Target:   serverLabel(o.db, serverID),
+			ServerID: &sid,
+			Message:  "应用原始 JSON 配置失败",
+			Error:    err.Error(),
+		})
 		return res, err
 	}
 	if err := o.db.Model(&model.Server{}).Where("id = ?", serverID).Updates(map[string]any{
@@ -893,6 +923,15 @@ func (o *Orchestrator) applyRawConfigUnlocked(ctx context.Context, serverID uint
 	}
 	o.finishConsumerRoutingSync(serverID)
 	o.hub.publishConfigDirty(serverID, false)
+	sid := serverID
+	recordPanelEvent(o.db, model.PanelEvent{
+		Level:    panelEventLevelInfo,
+		Category: panelEventCatConfig,
+		Action:   "原始配置下发",
+		Target:   serverLabel(o.db, serverID),
+		ServerID: &sid,
+		Message:  "原始 JSON 配置已应用到节点",
+	})
 	return res, nil
 }
 

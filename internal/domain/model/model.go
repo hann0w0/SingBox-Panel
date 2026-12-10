@@ -698,11 +698,27 @@ type StagedRoutingRetention struct {
 	CreatedAt        time.Time `json:"created_at"`
 }
 
+// PanelEvent records a panel operation or background failure so administrators
+// can inspect what happened and why from the settings logs tab.
+type PanelEvent struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Level     string    `gorm:"size:16;not null;index" json:"level"`
+	Category  string    `gorm:"size:32;not null;index" json:"category"`
+	Action    string    `gorm:"size:64;not null" json:"action"`
+	Target    string    `gorm:"size:128" json:"target"`
+	ServerID  *uint     `gorm:"index" json:"server_id,omitempty"`
+	UserID    *uint     `gorm:"index" json:"user_id,omitempty"`
+	Actor     string    `gorm:"size:128" json:"actor"`
+	Message   string    `gorm:"size:255" json:"message"`
+	Error     string    `gorm:"type:text" json:"error,omitempty"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}
+
 // AllModels lists every entity for AutoMigrate.
 func AllModels() []any {
 	return []any{
 		&User{}, &UserNodeOrder{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
-		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &LatencyTask{}, &LatencyRecord{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{},
+		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &LatencyTask{}, &LatencyRecord{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{}, &PanelEvent{},
 	}
 }
 

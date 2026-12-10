@@ -44,6 +44,17 @@ func (a *App) installSingbox(c *gin.Context) {
 	defer cancel()
 	res, err := a.hub.SendCommand(ctx, id, protocol.CmdInstallSingbox, req)
 	if err != nil {
+		sid := id
+		recordPanelEvent(a.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatAgent,
+			Action:   "安装 / 更新 sing-box 失败",
+			Target:   serverLabel(a.db, id),
+			ServerID: &sid,
+			Actor:    a.actorLabel(c),
+			Message:  "节点执行安装命令失败",
+			Error:    err.Error(),
+		})
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "output": res.Output})
 		return
 	}
@@ -68,6 +79,16 @@ func (a *App) installSingbox(c *gin.Context) {
 	// Once installed, push the panel's config ONLY if this server has protocols
 	// configured in the panel — never overwrite an existing config with an empty one.
 	a.orch.PushConfigIfManaged(id)
+	sid := id
+	recordPanelEvent(a.db, model.PanelEvent{
+		Level:    panelEventLevelInfo,
+		Category: panelEventCatAgent,
+		Action:   "安装 / 更新 sing-box",
+		Target:   serverLabel(a.db, id),
+		ServerID: &sid,
+		Actor:    a.actorLabel(c),
+		Message:  strings.TrimSpace("sing-box " + installInfo.SingboxVersion),
+	})
 	c.JSON(http.StatusOK, gin.H{"ok": true, "output": res.Output})
 }
 
@@ -162,9 +183,30 @@ func (a *App) serviceAction(c *gin.Context) {
 	defer cancel()
 	res, err := a.hub.SendCommand(ctx, id, protocol.CmdServiceAction, protocol.ServiceActionCmd{Action: req.Action})
 	if err != nil {
+		sid := id
+		recordPanelEvent(a.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatAgent,
+			Action:   "服务操作失败",
+			Target:   serverLabel(a.db, id),
+			ServerID: &sid,
+			Actor:    a.actorLabel(c),
+			Message:  "执行 sing-box " + req.Action + " 失败",
+			Error:    err.Error(),
+		})
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "output": res.Output})
 		return
 	}
+	sid := id
+	recordPanelEvent(a.db, model.PanelEvent{
+		Level:    panelEventLevelInfo,
+		Category: panelEventCatAgent,
+		Action:   "服务操作",
+		Target:   serverLabel(a.db, id),
+		ServerID: &sid,
+		Actor:    a.actorLabel(c),
+		Message:  "执行 sing-box " + req.Action,
+	})
 	c.JSON(http.StatusOK, gin.H{"ok": true, "output": res.Output})
 }
 
@@ -199,9 +241,30 @@ func (a *App) updateAgent(c *gin.Context) {
 			})
 			return
 		}
+		sid := id
+		recordPanelEvent(a.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatAgent,
+			Action:   "更新 Agent 失败",
+			Target:   srv.Name,
+			ServerID: &sid,
+			Actor:    a.actorLabel(c),
+			Message:  "Agent 自更新失败",
+			Error:    err.Error(),
+		})
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "output": res.Output})
 		return
 	}
+	sid := id
+	recordPanelEvent(a.db, model.PanelEvent{
+		Level:    panelEventLevelInfo,
+		Category: panelEventCatAgent,
+		Action:   "更新 Agent",
+		Target:   srv.Name,
+		ServerID: &sid,
+		Actor:    a.actorLabel(c),
+		Message:  "已下发 Agent 更新",
+	})
 	c.JSON(http.StatusOK, gin.H{
 		"ok":      true,
 		"updated": agentUpdatePerformed(res.Output),

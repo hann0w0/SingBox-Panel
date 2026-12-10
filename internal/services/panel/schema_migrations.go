@@ -555,6 +555,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "global latency monitor tasks and records",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.LatencyTask{}, &model.LatencyRecord{}) },
 	},
+	{
+		version: 53,
+		name:    "panel operation and error event logs",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.PanelEvent{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -626,6 +631,7 @@ var migrationReplaySafe = map[uint]bool{
 	50: true,  // AutoMigrate adds host hardware/traffic columns and host traffic tables
 	51: true,  // AutoMigrate adds upload/download cycle adjustment columns
 	52: true,  // AutoMigrate creates latency_tasks and latency_records tables
+	53: true,  // AutoMigrate creates panel_events table
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

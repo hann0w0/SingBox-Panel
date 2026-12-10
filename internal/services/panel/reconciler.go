@@ -64,6 +64,9 @@ func (r *Reconciler) tick() {
 		if err := pruneSubscriptionFetches(r.db, now); err != nil {
 			log.Printf("reconciler: prune subscription fetches: %v", err)
 		}
+		if err := prunePanelEvents(r.db, now); err != nil {
+			log.Printf("reconciler: prune panel events: %v", err)
+		}
 	}
 	if r.flushTraffic != nil {
 		r.flushTraffic()
@@ -100,6 +103,28 @@ func (r *Reconciler) tick() {
 			if r.onAccessChange != nil {
 				r.onAccessChange(u.ServerIDs)
 			}
+			uid := u.ID
+			level := panelEventLevelInfo
+			msg := "用户访问权限已恢复"
+			if !active {
+				level = panelEventLevelWarn
+				if exceeded[u.ID] {
+					msg = "用户流量超额，已暂停节点凭证"
+				} else if u.Expired(now) {
+					msg = "用户已到期，已暂停节点凭证"
+				} else {
+					msg = "用户已停用，已暂停节点凭证"
+				}
+			}
+			recordPanelEvent(r.db, model.PanelEvent{
+				Level:    level,
+				Category: panelEventCatUser,
+				Action:   "用户凭证变更",
+				Target:   u.Email,
+				UserID:   &uid,
+				Actor:    "系统",
+				Message:  msg,
+			})
 			log.Printf("reconciler: user %d (%s) proxy access changed to active=%t", u.ID, u.Email, active)
 		}
 		r.active[u.ID] = active

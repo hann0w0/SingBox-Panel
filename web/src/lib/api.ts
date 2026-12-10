@@ -839,3 +839,26 @@ export const restoreOneDriveBackup = (id: string) =>
 
 export const deleteOneDriveBackup = (id: string) =>
   http.delete<{ ok: boolean }>(`/api/admin/maintenance/onedrive/backups/${encodeURIComponent(id)}`).then((r) => r.data)
+
+export interface PanelEvent {
+  id: number
+  level: 'info' | 'warn' | 'error'
+  category: string
+  action: string
+  target: string
+  server_id?: number
+  user_id?: number
+  actor: string
+  message: string
+  error?: string
+  created_at: string
+}
+
+export const listPanelEvents = (
+  params: { level?: string; category?: string; q?: string; offset?: number; limit?: number } = {},
+  signal?: AbortSignal,
+) =>
+  http.get<{ events: PanelEvent[]; has_more: boolean }>('/api/admin/events', { params, signal }).then((r) => r.data)
+
+export const clearPanelEvents = () =>
+  http.delete<{ ok: boolean }>('/api/admin/events').then((r) => r.data)

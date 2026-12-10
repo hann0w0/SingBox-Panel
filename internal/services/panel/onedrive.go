@@ -1059,12 +1059,21 @@ func (a *App) syncOneDriveBackupLocked() (string, error) {
 }
 
 func (a *App) recordOneDriveSyncFailure(attemptedAt time.Time, syncErr error) {
+	sanitized := sanitizeHTTPError(syncErr).Error()
+	recordPanelEvent(a.db, model.PanelEvent{
+		Level:    panelEventLevelError,
+		Category: panelEventCatBackup,
+		Action:   "OneDrive 备份失败",
+		Target:   "OneDrive",
+		Message:  "云端备份同步失败",
+		Error:    sanitized,
+	})
 	if err := a.mutateOneDriveSettings(func(settings *oneDriveSettings) error {
 		settings.LastAttemptAt = &attemptedAt
 		if settings.FailedAttempts < 32 {
 			settings.FailedAttempts++
 		}
-		settings.LastError = sanitizeHTTPError(syncErr).Error()
+		settings.LastError = sanitized
 		return nil
 	}); err != nil {
 		log.Printf("保存 OneDrive 失败状态失败: %v", err)

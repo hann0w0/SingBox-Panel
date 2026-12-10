@@ -341,6 +341,9 @@ func (a *App) routes() *gin.Engine {
 		admin.DELETE("/custom-node-subscriptions/:id", a.deleteCustomNodeSubscription)
 		admin.POST("/custom-node-subscriptions/:id/sync", a.syncCustomNodeSubscription)
 
+		admin.GET("/events", a.listPanelEvents)
+		admin.DELETE("/events", a.clearPanelEvents)
+
 		// Panel maintenance: report/update the panel's own version and export
 		// a full data backup (SQLite DB + jwt_secret) for migration.
 		admin.GET("/maintenance/info", a.maintenanceInfo)

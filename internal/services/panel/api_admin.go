@@ -468,10 +468,23 @@ func (a *App) deleteServer(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	var consumerServerIDs []uint
 	if len(inboundIDs) > 0 {
 		if err := tx.Model(&model.Outbound{}).
 			Where("server_id <> ? AND source_kind = ? AND source_id IN ?", id, model.OutboundSourceInbound, inboundIDs).
+			Pluck("server_id", &consumerServerIDs).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if err := tx.Model(&model.Outbound{}).
+			Where("server_id <> ? AND source_kind = ? AND source_id IN ?", id, model.OutboundSourceInbound, inboundIDs).
 			Updates(map[string]any{"source_kind": "", "source_id": 0}).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if err := bumpManagedConfigRevision(tx, consumerServerIDs); err != nil {
 			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -508,6 +521,11 @@ func (a *App) deleteServer(c *gin.Context) {
 		return
 	}
 	if err := removeServerUserAssignments(tx, id, inboundIDs); err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := pruneServerFromLatencyTasks(tx, id); err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -563,4 +581,30 @@ func (a *App) deleteServer(c *gin.Context) {
 	a.logSessionsMu.Unlock()
 	unlockLogs()
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func pruneServerFromLatencyTasks(tx *gorm.DB, serverID uint) error {
+	var tasks []model.LatencyTask
+	if err := tx.Find(&tasks).Error; err != nil {
+		return err
+	}
+	for i := range tasks {
+		t := &tasks[i]
+		filtered := make([]uint, 0, len(t.ServerIDs))
+		changed := false
+		for _, sid := range t.ServerIDs {
+			if sid == serverID {
+				changed = true
+				continue
+			}
+			filtered = append(filtered, sid)
+		}
+		if changed {
+			t.ServerIDs = filtered
+			if err := tx.Model(t).Select("ServerIDs").Updates(t).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

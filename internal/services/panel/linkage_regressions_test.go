@@ -361,3 +361,78 @@ func TestOverQuotaUserExcludedFromForwardRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestDisableInboundCleansUpUserForwards(t *testing.T) {
+	fixture := newForwardFixture(t)
+	_ = fixture.create(t)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.PUT("/servers/:id/inbounds/:inboundID", fixture.app.updateInbound)
+
+	disabled := false
+	rec := doTestJSON(t, router, http.MethodPut, fmt.Sprintf("/servers/%d/inbounds/%d", fixture.server.ID, fixture.inbound.ID), map[string]any{
+		"enabled": disabled,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 disabling inbound, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var count int64
+	if err := fixture.db.Model(&model.UserForward{}).Where("inbound_id = ?", fixture.inbound.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected UserForward rows to be cleaned up when inbound is disabled, got %d", count)
+	}
+}
+
+func TestDeleteServerPrunesLatencyTasksAndMarksConsumersDirty(t *testing.T) {
+	db := testDB(t)
+	app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.DELETE("/servers/:id", app.deleteServer)
+
+	src := model.Server{Name: "src", Address: "1.1.1.1", AgentToken: "tok-src", ConfigMode: model.ConfigModeManaged}
+	dst := model.Server{Name: "dst", Address: "2.2.2.2", AgentToken: "tok-dst", ConfigMode: model.ConfigModeManaged, ConfigRevision: 1, ConfigAppliedRevision: 1}
+	if err := db.Create(&src).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&dst).Error; err != nil {
+		t.Fatal(err)
+	}
+	ib := model.Inbound{ServerID: src.ID, Tag: "in-1", Type: model.InboundVLESS, ListenPort: 443, Enabled: true}
+	if err := db.Create(&ib).Error; err != nil {
+		t.Fatal(err)
+	}
+	ob := model.Outbound{ServerID: dst.ID, Tag: "to-src", Type: "vless", SourceKind: model.OutboundSourceInbound, SourceID: ib.ID}
+	if err := db.Create(&ob).Error; err != nil {
+		t.Fatal(err)
+	}
+	task := model.LatencyTask{Name: "probe", Type: model.LatencyTypeTCP, Target: "1.1.1.1:443", IntervalSec: 60, AllServers: false, ServerIDs: []uint{src.ID, dst.ID}, Enabled: true}
+	if err := db.Select("*").Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doTestJSON(t, router, http.MethodDelete, fmt.Sprintf("/servers/%d", src.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting server, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var updatedTask model.LatencyTask
+	if err := db.First(&updatedTask, task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(updatedTask.ServerIDs) != 1 || updatedTask.ServerIDs[0] != dst.ID {
+		t.Fatalf("expected deleted server %d pruned from latency task, got %v", src.ID, updatedTask.ServerIDs)
+	}
+
+	var updatedDst model.Server
+	if err := db.First(&updatedDst, dst.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updatedDst.ConfigRevision <= updatedDst.ConfigAppliedRevision {
+		t.Fatalf("expected consumer server config_revision (%d) > config_applied_revision (%d)", updatedDst.ConfigRevision, updatedDst.ConfigAppliedRevision)
+	}
+}

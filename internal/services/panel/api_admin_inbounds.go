@@ -339,6 +339,19 @@ func (a *App) updateInbound(c *gin.Context) {
 			return
 		}
 	}
+	if !ib.Enabled || !nextSettings.UseMultiUser(string(ib.Type)) {
+		var forwards []model.UserForward
+		if err := tx.Where("inbound_id = ?", ib.ID).Find(&forwards).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if err := deleteForwardState(tx, forwards); err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
 	if err := tx.Save(&ib).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -388,6 +401,7 @@ func (a *App) updateInboundSubscriptionServer(c *gin.Context, ib *model.Inbound,
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	a.reconcileNodeConsumers(ib.ServerID)
 	c.JSON(http.StatusOK, gin.H{"inbound": ib})
 }
 

@@ -83,6 +83,9 @@ a { color: inherit; }
 .ui-pill-count { color: var(--console-faint); font-variant-numeric: tabular-nums; }
 .ui-pill.is-active .ui-pill-count { color: var(--console-muted); }
 .ui-pills-actions { display: flex; align-items: center; gap: 8px; }
+.ui-pills-actions :is(.ui-btn, .ui-select-selector, .ui-input-affix-wrapper, .ui-input) { box-sizing: border-box; height: var(--app-control-h); min-height: var(--app-control-h); }
+.ui-pills-actions .ui-input-affix-wrapper input.ui-input { height: 100%; min-height: 0; }
+.ui-pills-actions .ui-select-selector { padding-top: 4px; padding-bottom: 4px; }
 .ui-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--console-muted); white-space: nowrap; }
 .ui-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--console-faint); }
 .ui-status.is-ok { color: var(--console-ink); }

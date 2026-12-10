@@ -118,3 +118,68 @@ func TestOutboundDetourRenameCascadesAndDeleteBlocks(t *testing.T) {
 		t.Fatalf("expected 200 deleting unreferenced outbound, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestSharedRuleSetEditAndDeleteTrackConfigRevision(t *testing.T) {
+	db := testDB(t)
+	app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.PUT("/rulesets/:rulesetID", app.updateSharedRuleSet)
+	router.DELETE("/rulesets/:rulesetID", app.deleteSharedRuleSet)
+
+	srv := model.Server{
+		Name:                  "offline-node",
+		Address:               "1.2.3.4",
+		AgentToken:            "tok-rs",
+		ConfigMode:            model.ConfigModeManaged,
+		ConfigRevision:        2,
+		ConfigAppliedRevision: 2,
+	}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	rs := model.RuleSet{
+		Tag:    "geoip-cn",
+		Type:   "remote",
+		Format: "binary",
+		URL:    "https://example.com/geoip-cn.srs",
+	}
+	if err := db.Create(&rs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ServerRuleSet{ServerID: srv.ID, RuleSetID: rs.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doTestJSON(t, router, http.MethodPut, fmt.Sprintf("/rulesets/%d", rs.ID), map[string]any{
+		"tag":    "geoip-cn",
+		"type":   "remote",
+		"format": "binary",
+		"url":    "https://example.com/geoip-cn-v2.srs",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 updating shared ruleset, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var updated model.Server
+	if err := db.First(&updated, srv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.ConfigRevision <= updated.ConfigAppliedRevision {
+		t.Fatalf("expected config_revision (%d) > config_applied_revision (%d) after updating shared ruleset on offline server", updated.ConfigRevision, updated.ConfigAppliedRevision)
+	}
+
+	// Simulate applied, then delete shared ruleset and verify revision bumps again.
+	if err := db.Model(&updated).Update("config_applied_revision", updated.ConfigRevision).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec = doTestJSON(t, router, http.MethodDelete, fmt.Sprintf("/rulesets/%d", rs.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting shared ruleset, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := db.First(&updated, srv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.ConfigRevision <= updated.ConfigAppliedRevision {
+		t.Fatalf("expected config_revision (%d) > config_applied_revision (%d) after deleting shared ruleset on offline server", updated.ConfigRevision, updated.ConfigAppliedRevision)
+	}
+}

@@ -1033,6 +1033,15 @@ func (a *App) updateSharedRuleSet(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	affectedServerIDs := make([]uint, 0, len(assignments))
+	for _, assignment := range assignments {
+		affectedServerIDs = append(affectedServerIDs, assignment.ServerID)
+	}
+	if err := bumpManagedConfigRevision(tx, affectedServerIDs); err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	if err := tx.Commit().Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -1084,6 +1093,13 @@ func (a *App) deleteSharedRuleSet(c *gin.Context) {
 			return err
 		}
 		if err := tx.Where("rule_set_id = ?", rs.ID).Delete(&model.ServerRuleSet{}).Error; err != nil {
+			return err
+		}
+		affectedServerIDs := make([]uint, 0, len(assignments))
+		for _, assignment := range assignments {
+			affectedServerIDs = append(affectedServerIDs, assignment.ServerID)
+		}
+		if err := bumpManagedConfigRevision(tx, affectedServerIDs); err != nil {
 			return err
 		}
 		return tx.Delete(&rs).Error
@@ -1184,6 +1200,16 @@ func (a *App) setLogLevel(c *gin.Context) {
 		return
 	}
 	a.applyConfigAndRespond(c, id, gin.H{"ok": true, "log_level": level})
+}
+
+func bumpManagedConfigRevision(tx *gorm.DB, serverIDs []uint) error {
+	ids := normalizedIDs(serverIDs)
+	if len(ids) == 0 {
+		return nil
+	}
+	return tx.Model(&model.Server{}).
+		Where("id IN ? AND (config_mode <> ? OR config_mode IS NULL OR raw_config IS NULL)", ids, model.ConfigModeRaw).
+		Update("config_revision", gorm.Expr("config_revision + 1")).Error
 }
 
 func serverManagedDetourReferenced(db *gorm.DB, serverID uint, tag string, excludeOutboundID uint) (bool, error) {

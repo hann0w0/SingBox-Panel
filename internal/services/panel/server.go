@@ -130,6 +130,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	// state (source inbound, external node, or their removal).
 	orch.app = a
 	a.customSubscriptions.onNodesChanged = a.pushCustomNodeConsumers
+	a.customSubscriptions.onServersChanged = a.pushManagedServers
 	hub.AfterDisconnect = a.clearLogStreamActive
 	hub.AfterRegister = func(serverID uint) {
 		// onRegister runs in the Agent read pump. Every command that waits for a

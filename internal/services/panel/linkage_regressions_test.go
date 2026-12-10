@@ -2,10 +2,12 @@ package panel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -181,5 +183,77 @@ func TestSharedRuleSetEditAndDeleteTrackConfigRevision(t *testing.T) {
 	}
 	if updated.ConfigRevision <= updated.ConfigAppliedRevision {
 		t.Fatalf("expected config_revision (%d) > config_applied_revision (%d) after deleting shared ruleset on offline server", updated.ConfigRevision, updated.ConfigAppliedRevision)
+	}
+}
+
+func TestSubscriptionRemovalSnapshotsOutboundAndNotifiesConsumer(t *testing.T) {
+	db := testDB(t)
+	srv := model.Server{Name: "consumer", Address: "1.2.3.4", AgentToken: "tok-sub", ConfigMode: model.ConfigModeManaged}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	sub := model.CustomNodeSubscription{
+		Name: "provider",
+		URL:  "https://example.com/sub",
+	}
+	if err := db.Create(&sub).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Node has been updated on a previous sync to port 4444, while outbound still holds old creation-time port 1080 + local detour.
+	node := model.CustomNode{
+		Name:            "HK-1",
+		SourceName:      "HK-1",
+		Link:            "socks5://user:pass@new.example.com:4444#HK-1",
+		SubscriptionID:  &sub.ID,
+		SubscriptionKey: "key-hk-1",
+	}
+	if err := db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	ob := model.Outbound{
+		ServerID:   srv.ID,
+		Tag:        "hk-out",
+		Type:       "socks",
+		SourceKind: model.OutboundSourceCustomNode,
+		SourceID:   node.ID,
+		Settings:   model.JSONText(`{"server":"old.example.com","server_port":1080,"detour":"front-proxy"}`),
+	}
+	if err := db.Create(&ob).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := newCustomNodeSubscriptionManager(db)
+	// Upstream now only has a different node, removing HK-1.
+	mgr.fetch = func(_ context.Context, _ *url.URL) ([]byte, error) {
+		return []byte("socks5://user:pass@jp.example.com:5555#JP-1\n"), nil
+	}
+	var notifiedServers []uint
+	mgr.onServersChanged = func(ids []uint) {
+		notifiedServers = append(notifiedServers, ids...)
+	}
+
+	if _, err := mgr.sync(context.Background(), sub.ID); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	var updated model.Outbound
+	if err := db.First(&updated, ob.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.SourceKind != "" || updated.SourceID != 0 {
+		t.Fatalf("expected outbound to be detached, got kind=%q id=%d", updated.SourceKind, updated.SourceID)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(updated.Settings, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["server"] != "new.example.com" || settings["server_port"] != float64(4444) {
+		t.Fatalf("expected outbound to keep last known-good snapshot (new.example.com:4444), got %v", settings)
+	}
+	if settings["detour"] != "front-proxy" {
+		t.Fatalf("expected local detour to be preserved, got %v", settings["detour"])
+	}
+	if len(notifiedServers) != 1 || notifiedServers[0] != srv.ID {
+		t.Fatalf("expected consumer server %d to be notified, got %v", srv.ID, notifiedServers)
 	}
 }

@@ -25,10 +25,11 @@ const (
 )
 
 type customNodeSubscriptionManager struct {
-	db             *gorm.DB
-	locks          *keyedMutex[uint]
-	audienceMu     sync.Mutex
-	onNodesChanged func(nodeIDs []uint)
+	db               *gorm.DB
+	locks            *keyedMutex[uint]
+	audienceMu       sync.Mutex
+	onNodesChanged   func(nodeIDs []uint)
+	onServersChanged func(serverIDs []uint)
 	// syncSource overrides the per-source sync in tests; nil means m.sync.
 	syncSource func(ctx context.Context, id uint) error
 	fetch      func(context.Context, *url.URL) ([]byte, error)
@@ -57,7 +58,17 @@ func (a *App) subscriptionManager() *customNodeSubscriptionManager {
 	}
 	m := newCustomNodeSubscriptionManager(a.db)
 	m.onNodesChanged = a.pushCustomNodeConsumers
+	m.onServersChanged = a.pushManagedServers
 	return m
+}
+
+func (a *App) pushManagedServers(serverIDs []uint) {
+	if a == nil || a.orch == nil {
+		return
+	}
+	for _, serverID := range normalizedIDs(serverIDs) {
+		a.orch.PushConfigIfManaged(serverID)
+	}
 }
 
 func normalizeCustomNodeSubscriptionInterval(minutes int) int {
@@ -274,6 +285,7 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 	}
 	partial := len(parsed.Skipped) > 0
 	var changedNodeIDs []uint
+	var staleConsumerServerIDs []uint
 	unlockAudience := m.lockAudience()
 	defer unlockAudience()
 	err = m.db.Transaction(func(tx *gorm.DB) error {
@@ -331,6 +343,7 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 		// renamed node from all previous refreshes.
 		retained := 0
 		var staleIDs []uint
+		staleByID := make(map[uint]*model.CustomNode)
 		for _, stale := range byKey {
 			sourceName := stale.SourceName
 			if sourceName == "" {
@@ -341,21 +354,21 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 				continue
 			}
 			staleIDs = append(staleIDs, stale.ID)
+			staleByID[stale.ID] = stale
 			if err := tx.Delete(stale).Error; err != nil {
 				return err
 			}
 			if err := deleteUserNodeOrderRefs(tx, userNodeTypeCustom, []uint{stale.ID}); err != nil {
 				return err
 			}
-			changedNodeIDs = append(changedNodeIDs, stale.ID)
 			result.Deleted++
 		}
 		if len(staleIDs) > 0 {
-			if err := tx.Model(&model.Outbound{}).
-				Where("source_kind = ? AND source_id IN ?", model.OutboundSourceCustomNode, staleIDs).
-				Updates(map[string]any{"source_kind": "", "source_id": 0}).Error; err != nil {
+			consumers, err := freezeStaleCustomNodeOutbounds(tx, staleByID, staleIDs)
+			if err != nil {
 				return err
 			}
+			staleConsumerServerIDs = consumers
 		}
 		var actualVisible int64
 		if err := tx.Model(&model.CustomNode{}).
@@ -386,7 +399,66 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 	if len(changedNodeIDs) > 0 && m.onNodesChanged != nil {
 		m.onNodesChanged(changedNodeIDs)
 	}
+	if len(staleConsumerServerIDs) > 0 && m.onServersChanged != nil {
+		m.onServersChanged(staleConsumerServerIDs)
+	}
 	return result, nil
+}
+
+// freezeStaleCustomNodeOutbounds detaches outbounds referencing deleted
+// subscription nodes while snapshotting each node's last known-good connection
+// parameters (preserving local outbound options like detour) so they do not
+// silently revert to stale creation-time settings.
+func freezeStaleCustomNodeOutbounds(tx *gorm.DB, staleByID map[uint]*model.CustomNode, staleIDs []uint) ([]uint, error) {
+	var outbounds []model.Outbound
+	if err := tx.Where("source_kind = ? AND source_id IN ?", model.OutboundSourceCustomNode, staleIDs).Find(&outbounds).Error; err != nil {
+		return nil, err
+	}
+	var consumerServerIDs []uint
+	for i := range outbounds {
+		ob := &outbounds[i]
+		if ob.ServerID != 0 {
+			consumerServerIDs = append(consumerServerIDs, ob.ServerID)
+		}
+		updates := map[string]any{
+			"source_kind": "",
+			"source_id":   0,
+		}
+		if stale := staleByID[ob.SourceID]; stale != nil {
+			if n, ok := (*App)(nil).customNodeToNode(stale); ok {
+				if body, err := outboundFromClientNode(n.clientNode()); err == nil {
+					mergedSettings := mergeLocalOutboundFields(json.RawMessage(ob.Settings), body.Settings)
+					updates["type"] = body.Type
+					updates["settings"] = model.JSONText(mergedSettings)
+				}
+			}
+		}
+		if err := tx.Model(&model.Outbound{}).Where("id = ?", ob.ID).Updates(updates).Error; err != nil {
+			return nil, err
+		}
+	}
+	return normalizedIDs(consumerServerIDs), nil
+}
+
+func mergeLocalOutboundFields(existing, next json.RawMessage) json.RawMessage {
+	var oldMap map[string]any
+	if len(existing) == 0 || json.Unmarshal(existing, &oldMap) != nil {
+		return next
+	}
+	detour, ok := oldMap["detour"].(string)
+	if !ok || strings.TrimSpace(detour) == "" {
+		return next
+	}
+	var nextMap map[string]any
+	if len(next) == 0 || json.Unmarshal(next, &nextMap) != nil || nextMap == nil {
+		return next
+	}
+	nextMap["detour"] = detour
+	out, err := json.Marshal(nextMap)
+	if err != nil {
+		return next
+	}
+	return out
 }
 
 // customNodeAudience is the assignment portion of a CustomNode.  Keeping it

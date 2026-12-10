@@ -174,7 +174,10 @@ input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
 /* User traffic quota bar */
 .quota-card { padding: 14px 16px; }
 .quota-bar { display: flex; flex-direction: column; gap: 8px; }
-.sub-usage .quota-bar { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--console-border); }
+.sub-usage .quota-bar { padding: 16px 20px 14px; margin-bottom: 0; border-bottom: 1px solid var(--console-border); }
+@media (max-width: 767px) {
+  .sub-usage .quota-bar { padding: 12px 14px; }
+}
 .quota-bar-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 12px; }
 .quota-bar-value { font-size: 14px; color: var(--console-ink); font-variant-numeric: tabular-nums; }
 .quota-bar-value strong { font-weight: 600; }

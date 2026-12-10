@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Form,
+  Grid,
   Input,
   Modal,
   Popconfirm,
@@ -84,6 +85,7 @@ const DETAIL_SECTIONS = ['host', 'inbounds', 'outbounds', 'rules', 'traffic', 'l
 type DetailSection = typeof DETAIL_SECTIONS[number]
 
 export default function ServerDetail() {
+  const screens = Grid.useBreakpoint()
   const { id, section: sectionParam } = useParams()
   const navigate = useNavigate()
   const hostMonitorEnabled = useHostMonitorEnabled()
@@ -866,7 +868,7 @@ export default function ServerDetail() {
     </span>
   )
 
-  const inboundTable = (
+  const inboundTable = screens.md ? (
     <Table
       rowKey="id"
       scroll={{ x: 640 }}
@@ -923,9 +925,34 @@ export default function ServerDetail() {
         { title: '', width: 88, align: 'right', render: (_, ib: Inbound) => rowActions(() => { setEditing(ib); setFormOpen(true) }, () => onDeleteInbound(ib), `入站 ${ib.tag}`) },
       ]}
     />
+  ) : (
+    <div className="ui-card sd-m-list">
+      {(server.inbounds || []).length === 0 ? <div className="ui-empty">暂无入站</div> : (server.inbounds || []).map((ib) => (
+        <div key={ib.id} className={`sd-m-row${ib.enabled === false ? ' is-disabled' : ''}`}>
+          <div className="sd-m-head">
+            <span className="sd-strong">{ib.tag}</span>
+            <ProtocolTag type={ib.type} />
+            <div className="sd-m-actions">
+              <Switch
+                size="small"
+                checked={ib.enabled !== false}
+                disabled={!!busy || pageLoading}
+                aria-label={`启用入站 ${ib.tag}`}
+                onChange={(checked) => void onToggleInbound(ib, checked)}
+              />
+              {rowActions(() => { setEditing(ib); setFormOpen(true) }, () => onDeleteInbound(ib), `入站 ${ib.tag}`)}
+            </div>
+          </div>
+          <div className="sd-m-meta">
+            <span className="mono">{ib.settings?.client_port && ib.settings.client_port !== ib.listen_port ? `${ib.settings.client_port} / ${ib.listen_port}` : (ib.listen_port > 0 ? `:${ib.listen_port}` : '—')}</span>
+            <span>{ib.settings?.multi_user ? '多用户' : '单用户'}</span>
+          </div>
+        </div>
+      ))}
+    </div>
   )
 
-  const outboundTable = (
+  const outboundTable = screens.md ? (
     <Table
       rowKey="id"
       tableLayout="fixed"
@@ -974,6 +1001,33 @@ export default function ServerDetail() {
         { title: '', width: 88, align: 'right', render: (_, o: Outbound) => rowActions(() => { setObEditing(o); setObOpen(true) }, () => onDeleteOutbound(o), `出站 ${o.tag}`) },
       ]}
     />
+  ) : (
+    <div className="ui-card sd-m-list">
+      {outbounds.length === 0 ? <div className="ui-empty">暂无出站</div> : outbounds.map((o) => {
+        const t = obTests[o.id]
+        const isTesting = testing.has(o.id)
+        return (
+          <div key={o.id} className="sd-m-row">
+            <div className="sd-m-head">
+              <span className="sd-strong">{o.tag}</span>
+              <ProtocolTag type={o.type} />
+              <div className="sd-m-actions">
+                <Button size="small" type="text" icon={<RotateCw />} loading={isTesting} onClick={() => void runTest(o)} aria-label={`测试 ${o.tag} 连通性`} />
+                {rowActions(() => { setObEditing(o); setObOpen(true) }, () => onDeleteOutbound(o), `出站 ${o.tag}`)}
+              </div>
+            </div>
+            <div className="sd-m-meta">
+              <span className="mono sd-m-addr">{formatHostPort(o.settings?.server, o.settings?.server_port, '—')}</span>
+              {isTesting
+                ? <span className="faint">测试中…</span>
+                : t
+                  ? (t.ok ? <Status tone="ok">{t.latency_ms} ms</Status> : t.inconclusive ? <StatusDetail tone="warn" label="仅解析" detail={t.note} /> : <StatusDetail tone="error" label="不通" detail={t.error} />)
+                  : null}
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 
   const userLabelByAuth = new Map(routeUsers.map((u) => [u.auth_user, u.name]))
@@ -1060,45 +1114,69 @@ export default function ServerDetail() {
           action={<Button size="small" type="text" onClick={loadRouteUsers}>重试</Button>}
         />
       )}
-      <Table
-        rowKey="id"
-        scroll={{ x: 640 }}
-        dataSource={rules}
-        locale={{ emptyText: '暂无规则' }}
-        rowClassName={(r: RouteRule, index) => ruleReorder.rowClassName(index, r.enabled ? '' : 'is-disabled')}
-        onRow={(_, index) => ruleReorder.onRow(index!)}
-        columns={[
-          {
-            title: '',
-            width: 72,
-            render: (_, __, index) => (
-              <span className="sd-rule-order">
-                <button {...ruleReorder.dragHandleProps(index, `调整第 ${index + 1} 条规则顺序`, 'rule-sort-help')}>
-                  <ChevronsUpDown />
-                </button>
+      {screens.md ? (
+        <Table
+          rowKey="id"
+          scroll={{ x: 640 }}
+          dataSource={rules}
+          locale={{ emptyText: '暂无规则' }}
+          rowClassName={(r: RouteRule, index) => ruleReorder.rowClassName(index, r.enabled ? '' : 'is-disabled')}
+          onRow={(_, index) => ruleReorder.onRow(index!)}
+          columns={[
+            {
+              title: '',
+              width: 72,
+              render: (_, __, index) => (
+                <span className="sd-rule-order">
+                  <button {...ruleReorder.dragHandleProps(index, `调整第 ${index + 1} 条规则顺序`, 'rule-sort-help')}>
+                    <ChevronsUpDown />
+                  </button>
+                  <span className="sd-rule-idx">#{index + 1}</span>
+                </span>
+              ),
+            },
+            { title: '匹配', render: (_, r: RouteRule) => <span className="sd-chips">{matchChips(r)}</span> },
+            { title: '执行', width: 176, render: (_, r: RouteRule) => ruleTarget(r) },
+            {
+              title: '启用',
+              dataIndex: 'enabled',
+              width: 72,
+              render: (v: boolean, r: RouteRule, index: number) => (
+                <Switch
+                  size="small"
+                  checked={v}
+                  disabled={busy === `rule-toggle-${r.id}`}
+                  aria-label={`启用 ${ruleLabel(r, index)}`}
+                  onChange={(checked) => void onToggleRule(r, checked)}
+                />
+              ),
+            },
+            { title: '', width: 88, align: 'right', render: (_, r: RouteRule, index: number) => rowActions(() => { setRuleEditing(r); setRuleOpen(true) }, () => onDeleteRule(r), ruleLabel(r, index)) },
+          ]}
+        />
+      ) : (
+        <div className="ui-card sd-m-list">
+          {rules.length === 0 ? <div className="ui-empty">暂无规则</div> : rules.map((r, index) => (
+            <div key={r.id} className={`sd-m-row${r.enabled ? '' : ' is-disabled'}`}>
+              <div className="sd-m-head">
                 <span className="sd-rule-idx">#{index + 1}</span>
-              </span>
-            ),
-          },
-          { title: '匹配', render: (_, r: RouteRule) => <span className="sd-chips">{matchChips(r)}</span> },
-          { title: '执行', width: 176, render: (_, r: RouteRule) => ruleTarget(r) },
-          {
-            title: '启用',
-            dataIndex: 'enabled',
-            width: 72,
-            render: (v: boolean, r: RouteRule, index: number) => (
-              <Switch
-                size="small"
-                checked={v}
-                disabled={busy === `rule-toggle-${r.id}`}
-                aria-label={`启用 ${ruleLabel(r, index)}`}
-                onChange={(checked) => void onToggleRule(r, checked)}
-              />
-            ),
-          },
-          { title: '', width: 88, align: 'right', render: (_, r: RouteRule, index: number) => rowActions(() => { setRuleEditing(r); setRuleOpen(true) }, () => onDeleteRule(r), ruleLabel(r, index)) },
-        ]}
-      />
+                {ruleTarget(r)}
+                <div className="sd-m-actions">
+                  <Switch
+                    size="small"
+                    checked={r.enabled}
+                    disabled={busy === `rule-toggle-${r.id}`}
+                    aria-label={`启用 ${ruleLabel(r, index)}`}
+                    onChange={(checked) => void onToggleRule(r, checked)}
+                  />
+                  {rowActions(() => { setRuleEditing(r); setRuleOpen(true) }, () => onDeleteRule(r), ruleLabel(r, index))}
+                </div>
+              </div>
+              <div className="sd-chips">{matchChips(r)}</div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="sd-final">
         <span>其余流量（兜底）</span>
         <Select

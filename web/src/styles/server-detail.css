@@ -31,7 +31,7 @@
 .sd-test .ui-btn { color: var(--console-faint); }
 .sd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .sd-chip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--console-border); border-radius: 6px; font-family: var(--app-mono); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.sd-chip > span { font-family: var(--app-font); color: var(--console-faint); }
+.sd-chip > span { font-family: var(--app-font); color: var(--console-faint); white-space: nowrap; flex: none; }
 .sd-drag.rule-drag-handle { width: 20px; height: 28px; border-radius: 4px; background: transparent; color: var(--console-faint); opacity: .45; }
 .sd-page :is(.ui-table-tbody > tr:hover) .sd-drag.rule-drag-handle,
 .sd-drag.rule-drag-handle:hover:not(:disabled),
@@ -56,3 +56,12 @@
   .sd-tab-actions .lg-filter-select,
   .sd-tab-actions .lg-search { flex: 1 1 0; width: auto; max-width: none; }
 }
+.sd-m-list { overflow: hidden; }
+.sd-m-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.sd-m-row + .sd-m-row { border-top: 1px solid var(--console-border); }
+.sd-m-row.is-disabled { opacity: .6; }
+.sd-m-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sd-m-head > .sd-strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-m-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.sd-m-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--console-muted); min-width: 0; }
+.sd-m-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

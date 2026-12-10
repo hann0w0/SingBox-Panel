@@ -98,8 +98,9 @@
 .sub-node:focus-visible { box-shadow: inset 0 0 0 2px var(--console-focus); }
 .sub-node-main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .sub-node-name { font-weight: 500; color: var(--console-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub-node-meta { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--console-muted); font-size: 12.5px; min-width: 0; }
-.sub-node-meta .mono { color: var(--console-faint); overflow-wrap: anywhere; }
+.sub-node-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: 0 10px; color: var(--console-muted); font-size: 12.5px; min-width: 0; }
+.sub-node-meta > span:first-child:not(.mono) { flex: none; }
+.sub-node-meta .mono { color: var(--console-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .sub-node-type { flex: none; }
 .sub-node-chev { flex: none; color: var(--console-faint); font-size: 11px; }
 .sub-detail { display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }

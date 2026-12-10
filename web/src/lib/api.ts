@@ -190,8 +190,11 @@ export const getSubscriptionSync = (signal?: AbortSignal) =>
   http.get<SubscriptionSyncResult>('/api/user/subscription-sync', { signal }).then((r) => r.data)
 export const getAdminUserSubscriptionSync = (userId: number, signal?: AbortSignal) =>
   http.get<SubscriptionSyncResult>(`/api/admin/users/${userId}/subscription-sync`, { signal }).then((r) => r.data)
+export interface AdminPrivateOutbound {
+  id: number
+}
 export const getAdminUserOutbounds = (userId: number, signal?: AbortSignal) =>
-  http.get<{ outbounds: UserPrivateOutbound[] }>(`/api/admin/users/${userId}/outbounds`, { signal }).then((r) => r.data.outbounds)
+  http.get<{ outbounds: AdminPrivateOutbound[] }>(`/api/admin/users/${userId}/outbounds`, { signal }).then((r) => r.data.outbounds)
 export const deleteAdminUserOutbound = (userId: number, outboundId: number) =>
   http.delete<{ ok: boolean }>(`/api/admin/users/${userId}/outbounds/${outboundId}`).then((r) => r.data)
 export const getAdminUserForwards = (userId: number, signal?: AbortSignal) =>

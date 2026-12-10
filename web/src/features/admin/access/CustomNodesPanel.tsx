@@ -3,6 +3,7 @@ import {
   AutoComplete,
   Button,
   Form,
+  Grid,
   Input,
   InputNumber,
   Modal,
@@ -131,6 +132,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
   error?: string | null
   onNodesChange: () => void
 }) {
+  const screens = Grid.useBreakpoint()
   const [nodeOpen, setNodeOpen] = useState(false)
   const [nodeSaving, setNodeSaving] = useState(false)
   const [editingNode, setEditingNode] = useState<CustomNode | null>(null)
@@ -755,24 +757,56 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
         </RequestState>
       ) : (
         <RequestState loading={loading} error={error} hasData={nodes.length > 0} empty={!loading && !error && nodes.length === 0} emptyDescription="暂无节点" onRetry={onNodesChange}>
-          <Table<CustomNode>
-            rowKey="id"
-            className="um-table"
-            dataSource={filteredNodes}
-            virtual={filteredNodes.length > 20}
-            tableLayout="fixed"
-            scroll={{ x: 900, y: filteredNodes.length > 20 ? 560 : undefined }}
-            columns={nodeColumns}
-            onRow={(node) => ({
-              className: 'um-clickable-row',
-              onClick: (event) => {
-                const target = event.target as HTMLElement
-                if (target.closest('.custom-node-row-action, button, input')) return
-                openDetailNode(node)
-              },
-            })}
-            locale={{ emptyText: nodeSearch.trim() || selectedGroup ? '没有匹配的节点' : '暂无节点' }}
-          />
+          {screens.md ? (
+            <Table<CustomNode>
+              rowKey="id"
+              className="um-table"
+              dataSource={filteredNodes}
+              virtual={filteredNodes.length > 20}
+              tableLayout="fixed"
+              scroll={{ x: 900, y: filteredNodes.length > 20 ? 560 : undefined }}
+              columns={nodeColumns}
+              onRow={(node) => ({
+                className: 'um-clickable-row',
+                onClick: (event) => {
+                  const target = event.target as HTMLElement
+                  if (target.closest('.custom-node-row-action, button, input')) return
+                  openDetailNode(node)
+                },
+              })}
+              locale={{ emptyText: nodeSearch.trim() || selectedGroup ? '没有匹配的节点' : '暂无节点' }}
+            />
+          ) : (
+            <div className="ui-card um-node-m-list">
+              {filteredNodes.length === 0 ? (
+                <div className="ui-empty">{nodeSearch.trim() || selectedGroup ? '没有匹配的节点' : '暂无节点'}</div>
+              ) : filteredNodes.map((n) => {
+                const key = n.link && n.link.trim() ? protocolOf(n.link) : n.protocol
+                const address = nodeAddress(n)
+                return (
+                  <div key={n.id} className="um-node-m-row" onClick={(event) => {
+                    const target = event.target as HTMLElement
+                    if (target.closest('.custom-node-row-action, button, input')) return
+                    openDetailNode(n)
+                  }}>
+                    <div className="um-node-m-head">
+                      <span className="um-strong um-node-m-name">{n.name || '未命名节点'}</span>
+                      <span className="ui-tag">{nodeTypeLabel[key] || key || '-'}</span>
+                      <span className="ui-row-actions custom-node-row-action um-node-m-actions">
+                        <Button size="small" type="text" icon={<Eye />} title="详情" aria-label={`查看 ${n.name || '节点'}`} onClick={() => openDetailNode(n)} />
+                        <Button size="small" type="text" icon={<Pencil />} disabled={!!n.subscription_id} title={n.subscription_id ? '由外部订阅托管，无法直接编辑' : '编辑'} aria-label={`编辑 ${n.name || '节点'}`} onClick={() => openNodeEdit(n)} />
+                        <Button size="small" type="text" icon={<Trash2 />} title="删除" aria-label={`删除 ${n.name || '节点'}`} onClick={() => removeNode(n)} />
+                      </span>
+                    </div>
+                    <div className="um-node-m-meta">
+                      <span>{n.group?.trim() || '未分组'}</span>
+                      {address ? <span className="mono um-node-m-addr">{address}</span> : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </RequestState>
       )}
 

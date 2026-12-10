@@ -5,14 +5,13 @@ import {
   deleteAdminUserForward, deleteAdminUserOutbound, deleteUser, errMsg,
   getAdminUserForwards, getAdminUserOutbounds, getUser, resetSub, resetUserTraffic,
 } from '../../../lib/api'
-import type { SubscriptionSyncResult, UserForward, UserPrivateOutbound } from '../../../lib/api'
+import type { AdminPrivateOutbound, SubscriptionSyncResult, UserForward } from '../../../lib/api'
 import { RequestState } from '../../../components/RequestState'
 import { useAuth } from '../../../lib/store'
 import type { User } from '../../../lib/types'
-import { Button, Modal, Table, message } from '../../../components/kit'
+import { Button, Modal, message } from '../../../components/kit'
 import { PageHeader, Section } from '../../../components/kit/Page'
 import { MODAL_SM } from '../../../components/kit/modal'
-import { ProtocolTag } from '../servers/ServerTraffic'
 import { UserAccessEditor } from '../access/Access'
 import { SubscriptionLinks } from '../../user/SubscriptionLinks'
 import { SubscriptionSyncStatus } from '../../user/SubscriptionSyncStatus'
@@ -27,7 +26,7 @@ function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }
   reloadKey: number
   onChanged: () => void
 }) {
-  const [outbounds, setOutbounds] = useState<UserPrivateOutbound[]>([])
+  const [outbounds, setOutbounds] = useState<AdminPrivateOutbound[]>([])
   const [forwards, setForwards] = useState<UserForward[]>([])
   const [loaded, setLoaded] = useState(false)
   const [seq, setSeq] = useState(0)
@@ -67,9 +66,9 @@ function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }
     },
   })
 
-  const removeOutbound = (ob: UserPrivateOutbound) => Modal.confirm({
+  const removeOutbound = (ob: AdminPrivateOutbound) => Modal.confirm({
     title: '删除私有出站',
-    content: `确认删除私有出站「${ob.tag}」？`,
+    content: `确认删除私有出站 #${ob.id}？`,
     okText: '删除',
     okType: 'danger',
     onOk: async () => {
@@ -83,63 +82,34 @@ function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }
     <Section title="私有出站与转发">
       <div className="um-forwarding-stack">
         {forwards.length > 0 && (
-          <Table<UserForward>
-            size="small"
-            rowKey="id"
-            dataSource={forwards}
-            columns={[
-              {
-                title: '入口节点',
-                key: 'entry',
-                render: (_, f) => (
-                  <Link className="entity-link" to={`/admin/servers/${f.server_id}/inbounds`}>
+          <div className="ui-card um-fwd-card">
+            {forwards.map((f) => (
+              <div key={f.id} className="um-fwd-row">
+                <div className="um-fwd-main">
+                  <Link className="entity-link um-strong" to={`/admin/servers/${f.server_id}/inbounds`}>
                     {f.server_name} / <span className="mono">{f.inbound_tag}</span>
                   </Link>
-                ),
-              },
-              {
-                title: '落地出站',
-                dataIndex: 'outbound_tag',
-                render: (v: string) => <span className="mono">{v}</span>,
-              },
-              {
-                title: '状态',
-                dataIndex: 'enabled',
-                width: 84,
-                render: (v: boolean) => v ? <span className="ui-tag">生效</span> : <span className="faint">未生效</span>,
-              },
-              {
-                title: '',
-                key: 'actions',
-                width: 48,
-                align: 'right',
-                render: (_, f) => (
-                  <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除转发 ${f.node_name || f.id}`} onClick={() => removeForward(f)} />
-                ),
-              },
-            ]}
-          />
+                  <span className="um-fwd-meta">
+                    <span className="mono">→ {f.outbound_tag}</span>
+                    {f.enabled ? <span className="ui-tag">生效</span> : <span className="faint">未生效</span>}
+                  </span>
+                </div>
+                <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除转发 ${f.node_name || f.id}`} onClick={() => removeForward(f)} />
+              </div>
+            ))}
+          </div>
         )}
         {outbounds.length > 0 && (
-          <Table<UserPrivateOutbound>
-            size="small"
-            rowKey="id"
-            dataSource={outbounds}
-            columns={[
-              { title: '私有出站', dataIndex: 'tag', render: (v: string) => <span className="mono">{v}</span> },
-              { title: '协议', dataIndex: 'type', width: 110, render: (v: string) => <ProtocolTag type={v} /> },
-              { title: '备注', dataIndex: 'remark', render: (v: string) => v || <span className="faint">—</span> },
-              {
-                title: '',
-                key: 'actions',
-                width: 48,
-                align: 'right',
-                render: (_, ob) => (
-                  <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除私有出站 ${ob.tag}`} onClick={() => removeOutbound(ob)} />
-                ),
-              },
-            ]}
-          />
+          <div className="ui-card um-fwd-card">
+            {outbounds.map((ob) => (
+              <div key={ob.id} className="um-fwd-row">
+                <div className="um-fwd-main">
+                  <span className="mono um-strong">私有出站 #{ob.id}</span>
+                </div>
+                <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除私有出站 #${ob.id}`} onClick={() => removeOutbound(ob)} />
+              </div>
+            ))}
+          </div>
         )}
         {forwards.length === 0 && outbounds.length === 0 && (
           <div className="ui-card" style={{ padding: '14px 16px', fontSize: 13, color: 'var(--console-muted)' }}>

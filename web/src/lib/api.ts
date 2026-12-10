@@ -188,6 +188,16 @@ export interface SubscriptionSyncResult {
 }
 export const getSubscriptionSync = (signal?: AbortSignal) =>
   http.get<SubscriptionSyncResult>('/api/user/subscription-sync', { signal }).then((r) => r.data)
+export const getAdminUserSubscriptionSync = (userId: number, signal?: AbortSignal) =>
+  http.get<SubscriptionSyncResult>(`/api/admin/users/${userId}/subscription-sync`, { signal }).then((r) => r.data)
+export const getAdminUserOutbounds = (userId: number, signal?: AbortSignal) =>
+  http.get<{ outbounds: UserPrivateOutbound[] }>(`/api/admin/users/${userId}/outbounds`, { signal }).then((r) => r.data.outbounds)
+export const deleteAdminUserOutbound = (userId: number, outboundId: number) =>
+  http.delete<{ ok: boolean }>(`/api/admin/users/${userId}/outbounds/${outboundId}`).then((r) => r.data)
+export const getAdminUserForwards = (userId: number, signal?: AbortSignal) =>
+  http.get<{ forwards: UserForward[] }>(`/api/admin/users/${userId}/forwards`, { signal }).then((r) => r.data.forwards)
+export const deleteAdminUserForward = (userId: number, forwardId: number) =>
+  http.delete<ConfigApplyResult>(`/api/admin/users/${userId}/forwards/${forwardId}`).then((r) => r.data)
 
 export const resetSub = () =>
   http.post<{ subscription_url: string; sync: SubscriptionSyncResult }>('/api/user/reset-sub').then((r) => r.data)

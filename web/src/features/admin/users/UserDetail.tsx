@@ -1,26 +1,162 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useBeforeUnload, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, History, Pencil, Trash2 } from 'lucide-react'
-import { deleteUser, errMsg, getUser, resetSub, resetUserTraffic } from '../../../lib/api'
-import type { SubscriptionSyncResult } from '../../../lib/api'
+import {
+  deleteAdminUserForward, deleteAdminUserOutbound, deleteUser, errMsg,
+  getAdminUserForwards, getAdminUserOutbounds, getUser, resetSub, resetUserTraffic,
+} from '../../../lib/api'
+import type { SubscriptionSyncResult, UserForward, UserPrivateOutbound } from '../../../lib/api'
 import { RequestState } from '../../../components/RequestState'
 import { useAuth } from '../../../lib/store'
 import type { User } from '../../../lib/types'
-import { Button, Modal, message } from '../../../components/kit'
+import { Button, Modal, Table, message } from '../../../components/kit'
 import { PageHeader, Section } from '../../../components/kit/Page'
 import { MODAL_SM } from '../../../components/kit/modal'
+import { ProtocolTag } from '../servers/ServerTraffic'
 import { UserAccessEditor } from '../access/Access'
 import { SubscriptionLinks } from '../../user/SubscriptionLinks'
 import { SubscriptionSyncStatus } from '../../user/SubscriptionSyncStatus'
 import { SubscriptionHistory, UserAccountDialog } from './UserDialogs'
 import { TrafficQuotaBar } from '../../../components/TrafficQuotaBar'
+import { showConfigApplyResult } from '../../../lib/configApply'
 import '../../../styles/users.css'
+
+function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }: {
+  userId: number
+  forwardingEnabled: boolean
+  reloadKey: number
+  onChanged: () => void
+}) {
+  const [outbounds, setOutbounds] = useState<UserPrivateOutbound[]>([])
+  const [forwards, setForwards] = useState<UserForward[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [seq, setSeq] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([
+      getAdminUserOutbounds(userId, controller.signal),
+      getAdminUserForwards(userId, controller.signal),
+    ])
+      .then(([obs, fwds]) => {
+        if (controller.signal.aborted) return
+        setOutbounds(obs)
+        setForwards(fwds)
+        setLoaded(true)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoaded(true)
+      })
+    return () => controller.abort()
+  }, [userId, reloadKey, seq])
+
+  if (!loaded || (!forwardingEnabled && outbounds.length === 0 && forwards.length === 0)) {
+    return null
+  }
+
+  const removeForward = (f: UserForward) => Modal.confirm({
+    title: '删除转发',
+    content: `确认删除「${f.node_name || `${f.server_name} → ${f.outbound_tag}`}」？`,
+    okText: '删除',
+    okType: 'danger',
+    onOk: async () => {
+      const res = await deleteAdminUserForward(userId, f.id)
+      showConfigApplyResult(res, '已删除转发')
+      setSeq((n) => n + 1)
+      onChanged()
+    },
+  })
+
+  const removeOutbound = (ob: UserPrivateOutbound) => Modal.confirm({
+    title: '删除私有出站',
+    content: `确认删除私有出站「${ob.tag}」？`,
+    okText: '删除',
+    okType: 'danger',
+    onOk: async () => {
+      await deleteAdminUserOutbound(userId, ob.id)
+      message.success('已删除私有出站')
+      setSeq((n) => n + 1)
+    },
+  })
+
+  return (
+    <Section title="私有出站与转发">
+      <div className="um-forwarding-stack">
+        {forwards.length > 0 && (
+          <Table<UserForward>
+            size="small"
+            rowKey="id"
+            dataSource={forwards}
+            columns={[
+              {
+                title: '入口节点',
+                key: 'entry',
+                render: (_, f) => (
+                  <Link className="entity-link" to={`/admin/servers/${f.server_id}/inbounds`}>
+                    {f.server_name} / <span className="mono">{f.inbound_tag}</span>
+                  </Link>
+                ),
+              },
+              {
+                title: '落地出站',
+                dataIndex: 'outbound_tag',
+                render: (v: string) => <span className="mono">{v}</span>,
+              },
+              {
+                title: '状态',
+                dataIndex: 'enabled',
+                width: 84,
+                render: (v: boolean) => v ? <span className="ui-tag">生效</span> : <span className="faint">未生效</span>,
+              },
+              {
+                title: '',
+                key: 'actions',
+                width: 48,
+                align: 'right',
+                render: (_, f) => (
+                  <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除转发 ${f.node_name || f.id}`} onClick={() => removeForward(f)} />
+                ),
+              },
+            ]}
+          />
+        )}
+        {outbounds.length > 0 && (
+          <Table<UserPrivateOutbound>
+            size="small"
+            rowKey="id"
+            dataSource={outbounds}
+            columns={[
+              { title: '私有出站', dataIndex: 'tag', render: (v: string) => <span className="mono">{v}</span> },
+              { title: '协议', dataIndex: 'type', width: 110, render: (v: string) => <ProtocolTag type={v} /> },
+              { title: '备注', dataIndex: 'remark', render: (v: string) => v || <span className="faint">—</span> },
+              {
+                title: '',
+                key: 'actions',
+                width: 48,
+                align: 'right',
+                render: (_, ob) => (
+                  <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除私有出站 ${ob.tag}`} onClick={() => removeOutbound(ob)} />
+                ),
+              },
+            ]}
+          />
+        )}
+        {forwards.length === 0 && outbounds.length === 0 && (
+          <div className="ui-card" style={{ padding: '14px 16px', fontSize: 13, color: 'var(--console-muted)' }}>
+            暂无私有出站或转发
+          </div>
+        )}
+      </div>
+    </Section>
+  )
+}
 
 function Detail({ id }: { id: number }) {
   const navigate = useNavigate()
   const currentUser = useAuth((state) => state.user)
   const [data, setData] = useState<{ user: User; subscription_url: string } | null>(null)
   const [resetSync, setResetSync] = useState<SubscriptionSyncResult>()
+  const [syncSeq, setSyncSeq] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
@@ -64,11 +200,13 @@ function Detail({ id }: { id: number }) {
       const result = await resetSub()
       setData((current) => current ? { ...current, subscription_url: result.subscription_url } : current)
       setResetSync(result.sync)
+      setSyncSeq((n) => n + 1)
       message.success('订阅链接已重置，请更新客户端订阅')
     },
   })
   const savedAccount = (user: User) => {
     setData((current) => current ? { ...current, user: { ...current.user, ...user, traffic_quota: user.traffic_quota ?? null } } : current)
+    setSyncSeq((n) => n + 1)
     // Editing another user must never replace the administrator's session.
     if (currentUser?.id === user.id) useAuth.getState().setUser(user)
   }
@@ -106,9 +244,19 @@ function Detail({ id }: { id: number }) {
         )}
         <Section title="订阅链接" actions={currentUser?.id === id ? <Button size="small" type="text" onClick={resetOwnSubscription}>重置链接</Button> : undefined}>
           <SubscriptionLinks url={data.subscription_url} pending={draft.dirty} />
-          {currentUser?.id === id && <SubscriptionSyncStatus key={data.subscription_url} initial={resetSync} />}
+          <SubscriptionSyncStatus
+            key={`${id}-${data.subscription_url}-${syncSeq}`}
+            userId={currentUser?.id === id ? undefined : id}
+            initial={currentUser?.id === id ? resetSync : undefined}
+          />
         </Section>
         <Section title="节点分配"><UserAccessEditor userId={id} onStateChange={setDraft} /></Section>
+        <UserForwardingPanel
+          userId={id}
+          forwardingEnabled={Boolean(data.user.forwarding_enabled)}
+          reloadKey={syncSeq}
+          onChanged={() => setSyncSeq((n) => n + 1)}
+        />
         {editing && <UserAccountDialog user={data.user} onClose={() => setEditing(false)} onSaved={savedAccount} />}
         <SubscriptionHistory user={data.user} open={historyOpen} onClose={() => setHistoryOpen(false)} />
       </>}

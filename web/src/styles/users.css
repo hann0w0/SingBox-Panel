@@ -199,3 +199,4 @@
 .um-quota-cycle { flex: 1 1 auto; min-width: 0; }
 .um-quota-day { flex: 0 0 116px; }
 .um-quota-exceeded, .um-quota-exceeded small { color: var(--console-error); }
+.um-forwarding-stack { display: flex; flex-direction: column; gap: 12px; }

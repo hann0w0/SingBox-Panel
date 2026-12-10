@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getSubscriptionSync } from '../../lib/api'
+import { getAdminUserSubscriptionSync, getSubscriptionSync } from '../../lib/api'
 import type { SubscriptionSyncResult } from '../../lib/api'
 import { Alert, Button } from '../../components/kit'
 
@@ -7,7 +7,7 @@ const BASE_POLL_MS = 5000
 const MAX_POLL_MS = 30000
 const MAX_CONSECUTIVE_FAILURES = 6
 
-export function SubscriptionSyncStatus({ initial }: { initial?: SubscriptionSyncResult }) {
+export function SubscriptionSyncStatus({ initial, userId }: { initial?: SubscriptionSyncResult; userId?: number }) {
   const [status, setStatus] = useState(initial)
   const [unavailable, setUnavailable] = useState(false)
   const [exhausted, setExhausted] = useState(false)
@@ -41,7 +41,9 @@ export function SubscriptionSyncStatus({ initial }: { initial?: SubscriptionSync
       if (controller.signal.aborted || finished) return
       clearTimer()
       try {
-        const next = await getSubscriptionSync(controller.signal)
+        const next = userId !== undefined
+          ? await getAdminUserSubscriptionSync(userId, controller.signal)
+          : await getSubscriptionSync(controller.signal)
         if (controller.signal.aborted) return
         failures = 0
         setStatus(next)
@@ -84,7 +86,7 @@ export function SubscriptionSyncStatus({ initial }: { initial?: SubscriptionSync
         document.removeEventListener('visibilitychange', onVisibility)
       }
     }
-  }, [retrySeq])
+  }, [retrySeq, userId])
 
   if (!unavailable && (!status || status.apply_state === 'applied')) return null
   const failed = status?.apply_state === 'failed'

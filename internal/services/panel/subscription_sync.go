@@ -92,9 +92,25 @@ func readSubscriptionSyncStatus(db *gorm.DB, serverIDs []uint) (subscriptionSync
 }
 
 func (a *App) handleSubscriptionSync(c *gin.Context) {
+	a.writeSubscriptionSyncForUser(c, currentUID(c), false)
+}
+
+func (a *App) handleAdminUserSubscriptionSync(c *gin.Context) {
+	uid, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	a.writeSubscriptionSyncForUser(c, uid, true)
+}
+
+func (a *App) writeSubscriptionSyncForUser(c *gin.Context, uid uint, adminView bool) {
 	c.Header("Cache-Control", "private, no-store")
 	var user model.User
-	if err := a.db.First(&user, currentUID(c)).Error; err != nil {
+	if err := a.db.First(&user, uid).Error; err != nil {
+		if adminView && err == gorm.ErrRecordNotFound {
+			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+			return
+		}
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "暂时无法读取同步状态"})
 		return
 	}

@@ -436,3 +436,58 @@ func TestDeleteServerPrunesLatencyTasksAndMarksConsumersDirty(t *testing.T) {
 		t.Fatalf("expected consumer server config_revision (%d) > config_applied_revision (%d)", updatedDst.ConfigRevision, updatedDst.ConfigAppliedRevision)
 	}
 }
+
+func TestAdminCanInspectUserSyncAndForwards(t *testing.T) {
+	fixture := newForwardFixture(t)
+	forward := fixture.create(t)
+	if err := fixture.db.Model(&fixture.server).Updates(map[string]any{
+		"proxy_sync_revision":         3,
+		"proxy_sync_applied_revision": 2,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/admin/users/:id/subscription-sync", fixture.app.handleAdminUserSubscriptionSync)
+	router.GET("/admin/users/:id/forwards", fixture.app.listAdminUserForwards)
+	router.DELETE("/admin/users/:id/forwards/:forwardID", fixture.app.deleteAdminUserForward)
+
+	rec := doTestJSON(t, router, http.MethodGet, fmt.Sprintf("/admin/users/%d/subscription-sync", fixture.user.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 getting admin user sync status, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var syncStatus subscriptionSyncStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &syncStatus); err != nil {
+		t.Fatal(err)
+	}
+	if syncStatus.PendingServers != 1 || syncStatus.ApplyState != ConfigPending {
+		t.Fatalf("expected pending sync status, got %+v", syncStatus)
+	}
+
+	rec = doTestJSON(t, router, http.MethodGet, fmt.Sprintf("/admin/users/%d/forwards", fixture.user.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 listing admin user forwards, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Forwards []UserForward `json:"forwards"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Forwards) != 1 || listResp.Forwards[0].ID != forward.ID {
+		t.Fatalf("expected 1 forward with ID %d, got %+v", forward.ID, listResp.Forwards)
+	}
+
+	rec = doTestJSON(t, router, http.MethodDelete, fmt.Sprintf("/admin/users/%d/forwards/%d", fixture.user.ID, forward.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting admin user forward, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var remaining int64
+	if err := fixture.db.Model(&model.UserForward{}).Where("id = ?", forward.ID).Count(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("expected forward to be deleted, got %d", remaining)
+	}
+}

@@ -673,6 +673,23 @@ func (a *App) listUserForwards(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"forwards": []UserForward{}})
 		return
 	}
+	a.writeForwardsForUser(c, &u)
+}
+
+func (a *App) listAdminUserForwards(c *gin.Context) {
+	uid, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	var u model.User
+	if err := a.db.First(&u, uid).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	a.writeForwardsForUser(c, &u)
+}
+
+func (a *App) writeForwardsForUser(c *gin.Context, u *model.User) {
 	var rows []model.UserForward
 	if err := a.db.Where("user_id = ?", u.ID).Order("id").Find(&rows).Error; err != nil {
 		log.Printf("list user forwards: %v", err)
@@ -1000,8 +1017,24 @@ func (a *App) deleteUserForward(c *gin.Context) {
 	if !ok {
 		return
 	}
+	a.deleteForwardForUser(c, currentUID(c), rid)
+}
+
+func (a *App) deleteAdminUserForward(c *gin.Context) {
+	uid, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	rid, ok := uintParam(c, "forwardID")
+	if !ok {
+		return
+	}
+	a.deleteForwardForUser(c, uid, rid)
+}
+
+func (a *App) deleteForwardForUser(c *gin.Context, uid, rid uint) {
 	var forward model.UserForward
-	if err := a.db.Where("id = ? AND user_id = ?", rid, currentUID(c)).First(&forward).Error; err != nil {
+	if err := a.db.Where("id = ? AND user_id = ?", rid, uid).First(&forward).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "转发不存在"})
 		return
 	}
@@ -1009,7 +1042,7 @@ func (a *App) deleteUserForward(c *gin.Context) {
 	defer unlockOperation()
 	a.userAccessMu.Lock()
 	err := a.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND user_id = ?", rid, currentUID(c)).First(&forward).Error; err != nil {
+		if err := tx.Where("id = ? AND user_id = ?", rid, uid).First(&forward).Error; err != nil {
 			return err
 		}
 		if err := deleteForwardState(tx, []model.UserForward{forward}); err != nil {

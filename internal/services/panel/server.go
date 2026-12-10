@@ -318,9 +318,12 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/users/:id/sub-fetch-location", a.userSubscriptionIPLocation)
 		admin.GET("/users/:id/traffic", a.userTraffic)
 		admin.POST("/users/:id/reset-traffic", a.resetUserTraffic)
+		admin.GET("/users/:id/subscription-sync", a.handleAdminUserSubscriptionSync)
 		admin.GET("/users/:id/outbounds", a.listAdminUserOutbounds)
 		admin.POST("/users/:id/outbounds", a.createAdminUserOutbound)
 		admin.DELETE("/users/:id/outbounds/:outboundID", a.deleteAdminUserOutbound)
+		admin.GET("/users/:id/forwards", a.listAdminUserForwards)
+		admin.DELETE("/users/:id/forwards/:forwardID", a.deleteAdminUserForward)
 		admin.PUT("/users/:id/access", a.updateUserAccess)
 		admin.DELETE("/users/:id", a.deleteUser)
 

@@ -1,0 +1,120 @@
+package panel
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/hann0w0/singbox-panel/internal/domain/model"
+)
+
+func doTestJSON(t *testing.T, router *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestOutboundDetourRenameCascadesAndDeleteBlocks(t *testing.T) {
+	db := testDB(t)
+	app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.PUT("/servers/:id/outbounds/:outboundID", app.updateOutbound)
+	router.DELETE("/servers/:id/outbounds/:outboundID", app.deleteOutbound)
+
+	srv := model.Server{Name: "node-detour", Address: "1.2.3.4", AgentToken: "tok-detour", ConfigMode: model.ConfigModeManaged}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	base := model.Outbound{
+		ServerID: srv.ID,
+		Tag:      "hk-exit",
+		Type:     "socks",
+		Settings: model.JSONText(`{"server":"10.0.0.1","server_port":1080}`),
+	}
+	if err := db.Create(&base).Error; err != nil {
+		t.Fatal(err)
+	}
+	chained := model.Outbound{
+		ServerID: srv.ID,
+		Tag:      "us-via-hk",
+		Type:     "socks",
+		Settings: model.JSONText(`{"server":"10.0.0.2","server_port":1080,"detour":"hk-exit"}`),
+	}
+	if err := db.Create(&chained).Error; err != nil {
+		t.Fatal(err)
+	}
+	ib := model.Inbound{
+		ServerID:   srv.ID,
+		Tag:        "stls-in",
+		Type:       model.InboundShadowTLS,
+		ListenPort: 8443,
+		Enabled:    true,
+		Settings:   model.JSONText(`{"shadowtls_version":3,"shadowtls_handshake":"example.com","shadowtls_handshake_port":443,"raw":{"handshake":{"server":"example.com","server_port":443,"detour":"hk-exit"}}}`),
+	}
+	if err := db.Create(&ib).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting base while referenced by detour must return 409 Conflict.
+	rec := doTestJSON(t, router, http.MethodDelete, fmt.Sprintf("/servers/%d/outbounds/%d", srv.ID, base.ID), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting outbound referenced by detour, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Renaming base must cascade into both chained outbound detour and inbound handshake.detour.
+	rec = doTestJSON(t, router, http.MethodPut, fmt.Sprintf("/servers/%d/outbounds/%d", srv.ID, base.ID), map[string]any{
+		"tag":      "hk-exit-v2",
+		"type":     "socks",
+		"settings": map[string]any{"server": "10.0.0.1", "server_port": 1080},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 renaming outbound, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var updatedChained model.Outbound
+	if err := db.First(&updatedChained, chained.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var chainedSettings map[string]any
+	if err := json.Unmarshal(updatedChained.Settings, &chainedSettings); err != nil {
+		t.Fatal(err)
+	}
+	if chainedSettings["detour"] != "hk-exit-v2" {
+		t.Fatalf("expected chained outbound detour to cascade to hk-exit-v2, got %v", chainedSettings["detour"])
+	}
+
+	var updatedInbound model.Inbound
+	if err := db.First(&updatedInbound, ib.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !jsonHasKeyValue(updatedInbound.Settings, "detour", "hk-exit-v2") {
+		t.Fatalf("expected inbound handshake detour to cascade to hk-exit-v2, got %s", string(updatedInbound.Settings))
+	}
+
+	// After clearing both detours, deletion should succeed.
+	if err := db.Model(&chained).Update("settings", model.JSONText(`{"server":"10.0.0.2","server_port":1080}`)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&ib).Update("settings", model.JSONText(`{"shadowtls_version":3,"shadowtls_handshake":"example.com","shadowtls_handshake_port":443}`)).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec = doTestJSON(t, router, http.MethodDelete, fmt.Sprintf("/servers/%d/outbounds/%d", srv.ID, base.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting unreferenced outbound, got %d: %s", rec.Code, rec.Body.String())
+	}
+}

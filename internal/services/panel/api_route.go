@@ -251,6 +251,11 @@ func (a *App) updateOutbound(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		if err := renameManagedDetourRefs(tx, sid, oldTag, ob.Tag, ob.ID); err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	if err := tx.Save(&ob).Error; err != nil {
 		tx.Rollback()
@@ -310,6 +315,13 @@ func (a *App) deleteOutbound(c *gin.Context) {
 	}
 	if ruleCount > 0 || finalCount > 0 || ruleSetCount > 0 {
 		c.JSON(http.StatusConflict, gin.H{"error": "该出站仍被分流规则、final 或规则集下载引用，请先修改引用"})
+		return
+	}
+	if detourReferenced, err := serverManagedDetourReferenced(a.db, sid, ob.Tag, ob.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	} else if detourReferenced {
+		c.JSON(http.StatusConflict, gin.H{"error": "该出站仍被其它入站或出站的 detour 引用，请先修改引用"})
 		return
 	}
 	for _, key := range []string{"outbound", "detour", "download_detour"} {
@@ -1172,4 +1184,135 @@ func (a *App) setLogLevel(c *gin.Context) {
 		return
 	}
 	a.applyConfigAndRespond(c, id, gin.H{"ok": true, "log_level": level})
+}
+
+func serverManagedDetourReferenced(db *gorm.DB, serverID uint, tag string, excludeOutboundID uint) (bool, error) {
+	if tag == "" {
+		return false, nil
+	}
+	var outbounds []model.Outbound
+	if err := db.Select("id", "settings").Where("server_id = ? AND id <> ?", serverID, excludeOutboundID).Find(&outbounds).Error; err != nil {
+		return false, err
+	}
+	for _, ob := range outbounds {
+		if jsonHasKeyValue(ob.Settings, "detour", tag) {
+			return true, nil
+		}
+	}
+	var inbounds []model.Inbound
+	if err := db.Select("id", "settings").Where("server_id = ?", serverID).Find(&inbounds).Error; err != nil {
+		return false, err
+	}
+	for _, ib := range inbounds {
+		if jsonHasKeyValue(ib.Settings, "detour", tag) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func renameManagedDetourRefs(tx *gorm.DB, serverID uint, oldTag, newTag string, excludeOutboundID uint) error {
+	if oldTag == "" || oldTag == newTag {
+		return nil
+	}
+	var outbounds []model.Outbound
+	if err := tx.Select("id", "settings").Where("server_id = ? AND id <> ?", serverID, excludeOutboundID).Find(&outbounds).Error; err != nil {
+		return err
+	}
+	for _, ob := range outbounds {
+		updated, changed, err := jsonReplaceKeyValue(ob.Settings, "detour", oldTag, newTag)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := tx.Model(&model.Outbound{}).Where("id = ?", ob.ID).Update("settings", model.JSONText(updated)).Error; err != nil {
+				return err
+			}
+		}
+	}
+	var inbounds []model.Inbound
+	if err := tx.Select("id", "settings").Where("server_id = ?", serverID).Find(&inbounds).Error; err != nil {
+		return err
+	}
+	for _, ib := range inbounds {
+		updated, changed, err := jsonReplaceKeyValue(ib.Settings, "detour", oldTag, newTag)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", ib.ID).Update("settings", model.JSONText(updated)).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func jsonHasKeyValue(raw []byte, key, value string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return false
+	}
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		switch node := v.(type) {
+		case map[string]any:
+			if s, ok := node[key].(string); ok && s == value {
+				return true
+			}
+			for _, child := range node {
+				if walk(child) {
+					return true
+				}
+			}
+		case []any:
+			for _, item := range node {
+				if walk(item) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(parsed)
+}
+
+func jsonReplaceKeyValue(raw []byte, key, oldVal, newVal string) ([]byte, bool, error) {
+	if len(raw) == 0 {
+		return raw, false, nil
+	}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return raw, false, nil
+	}
+	changed := false
+	var walk func(v any)
+	walk = func(v any) {
+		switch node := v.(type) {
+		case map[string]any:
+			if s, ok := node[key].(string); ok && s == oldVal {
+				node[key] = newVal
+				changed = true
+			}
+			for _, child := range node {
+				walk(child)
+			}
+		case []any:
+			for _, item := range node {
+				walk(item)
+			}
+		}
+	}
+	walk(parsed)
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := json.Marshal(parsed)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
 }

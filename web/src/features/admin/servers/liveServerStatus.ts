@@ -13,7 +13,15 @@ export interface ServerLiveStatus {
   disk_used?: number
   disk_total?: number
   uptime?: number
+  config_dirty?: boolean
+  agent_version?: string
+  agent_has_update?: boolean
+  agent_latest_version?: string
+  singbox_installed?: boolean
+  singbox_version?: string
   singbox_active?: boolean
+  singbox_has_update?: boolean
+  singbox_latest_version?: string
   traffic_available?: boolean
   traffic_upload_rate?: number
   traffic_download_rate?: number
@@ -70,7 +78,15 @@ export function mergeServerLiveStatus(server: Server, patch: ServerLiveStatus): 
   if (typeof patch.disk_used === 'number' && Number.isFinite(patch.disk_used)) next.disk_used = patch.disk_used
   if (typeof patch.disk_total === 'number' && Number.isFinite(patch.disk_total)) next.disk_total = patch.disk_total
   if (typeof patch.uptime === 'number' && Number.isFinite(patch.uptime)) next.uptime = patch.uptime
+  if (typeof patch.config_dirty === 'boolean') next.config_dirty = patch.config_dirty
+  if (typeof patch.agent_version === 'string') next.agent_version = patch.agent_version
+  if (typeof patch.agent_has_update === 'boolean') next.agent_has_update = patch.agent_has_update
+  if (typeof patch.agent_latest_version === 'string') next.agent_latest_version = patch.agent_latest_version
+  if (typeof patch.singbox_installed === 'boolean') next.singbox_installed = patch.singbox_installed
+  if (typeof patch.singbox_version === 'string') next.singbox_version = patch.singbox_version
   if (typeof patch.singbox_active === 'boolean') next.singbox_active = patch.singbox_active
+  if (typeof patch.singbox_has_update === 'boolean') next.singbox_has_update = patch.singbox_has_update
+  if (typeof patch.singbox_latest_version === 'string') next.singbox_latest_version = patch.singbox_latest_version
   if (typeof patch.traffic_available === 'boolean') next.traffic_available = patch.traffic_available
   if (typeof patch.traffic_upload_rate === 'number' && Number.isFinite(patch.traffic_upload_rate)) next.traffic_upload_rate = patch.traffic_upload_rate
   if (typeof patch.traffic_download_rate === 'number' && Number.isFinite(patch.traffic_download_rate)) next.traffic_download_rate = patch.traffic_download_rate

@@ -46,6 +46,7 @@ type Hub struct {
 	AfterStatsCapabilityChange func(serverID uint)
 	AfterAddressChange         func(serverID uint)
 	AfterDisconnect            func(serverID uint)
+	LatestAgentVersion         func() string
 }
 
 // NewHub builds a Hub bound to a database.
@@ -643,6 +644,10 @@ func (h *Hub) onRegister(ac *agentConn, e protocol.RegisterEvt) {
 		updates["virtualization"] = e.Virtualization
 	}
 	h.db.Model(&model.Server{}).Where("id = ?", serverID).Updates(updates)
+	agentVer := e.AgentVersion
+	sbInstalled := e.SingboxInstalled
+	sbVer := e.SingboxVersion
+	h.publishServerVersions(serverID, &agentVer, &sbInstalled, &sbVer, nil)
 	fallbackIP := e.PublicIP
 	if fallbackIP == "" && e.PublicIPv4 == nil {
 		fallbackIP = ac.remoteIP
@@ -749,6 +754,67 @@ func (h *Hub) onHeartbeat(ac *agentConn, e protocol.HeartbeatEvt) {
 		status.TrafficAvailable = &available
 		status.TrafficUploadRate = &up
 		status.TrafficDownloadRate = &down
+	}
+	if e.SingboxVersion != "" {
+		installed := true
+		ver := e.SingboxVersion
+		status.SingboxInstalled = &installed
+		status.SingboxVersion = &ver
+		hasUp, latest := checkSingboxUpdate(ver, cachedLatestSingboxReleases())
+		status.SingboxHasUpdate = &hasUp
+		status.SingboxLatestVersion = &latest
+	}
+	h.live.publishServerStatus(status)
+}
+
+func (h *Hub) publishConfigDirty(serverID uint, dirty bool) {
+	if h == nil || h.live == nil || serverID == 0 {
+		return
+	}
+	h.live.publishServerStatus(serverLiveStatus{
+		ServerID:    serverID,
+		ConfigDirty: &dirty,
+	})
+}
+
+func (h *Hub) publishServerVersions(serverID uint, agentVersion *string, singboxInstalled *bool, singboxVersion *string, singboxActive *bool) {
+	if h == nil || h.live == nil || serverID == 0 {
+		return
+	}
+	status := serverLiveStatus{
+		ServerID:         serverID,
+		AgentVersion:     agentVersion,
+		SingboxInstalled: singboxInstalled,
+		SingboxVersion:   singboxVersion,
+		SingboxActive:    singboxActive,
+	}
+	if agentVersion != nil && h.LatestAgentVersion != nil {
+		latestAgent := h.LatestAgentVersion()
+		hasUp := agentHasUpdate(*agentVersion, latestAgent)
+		status.AgentHasUpdate = &hasUp
+		if hasUp {
+			status.AgentLatestVersion = &latestAgent
+		} else {
+			empty := ""
+			status.AgentLatestVersion = &empty
+		}
+	}
+	if singboxInstalled != nil || singboxVersion != nil {
+		installed := singboxInstalled != nil && *singboxInstalled
+		ver := ""
+		if singboxVersion != nil {
+			ver = *singboxVersion
+		}
+		if installed && ver != "" {
+			hasUp, latest := checkSingboxUpdate(ver, cachedLatestSingboxReleases())
+			status.SingboxHasUpdate = &hasUp
+			status.SingboxLatestVersion = &latest
+		} else {
+			noUp := false
+			empty := ""
+			status.SingboxHasUpdate = &noUp
+			status.SingboxLatestVersion = &empty
+		}
 	}
 	h.live.publishServerStatus(status)
 }

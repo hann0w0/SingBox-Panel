@@ -34,7 +34,15 @@ type serverLiveStatus struct {
 	DiskUsed                *uint64  `json:"disk_used,omitempty"`
 	DiskTotal               *uint64  `json:"disk_total,omitempty"`
 	Uptime                  *int64   `json:"uptime,omitempty"`
+	ConfigDirty             *bool    `json:"config_dirty,omitempty"`
+	AgentVersion            *string  `json:"agent_version,omitempty"`
+	AgentHasUpdate          *bool    `json:"agent_has_update,omitempty"`
+	AgentLatestVersion      *string  `json:"agent_latest_version,omitempty"`
+	SingboxInstalled        *bool    `json:"singbox_installed,omitempty"`
+	SingboxVersion          *string  `json:"singbox_version,omitempty"`
 	SingboxActive           *bool    `json:"singbox_active,omitempty"`
+	SingboxHasUpdate        *bool    `json:"singbox_has_update,omitempty"`
+	SingboxLatestVersion    *string  `json:"singbox_latest_version,omitempty"`
 	TrafficAvailable        *bool    `json:"traffic_available,omitempty"`
 	TrafficUploadRate       *uint64  `json:"traffic_upload_rate,omitempty"`
 	TrafficDownloadRate     *uint64  `json:"traffic_download_rate,omitempty"`
@@ -140,8 +148,32 @@ func mergeServerLiveStatus(dst *serverLiveStatus, src serverLiveStatus) {
 	if src.Uptime != nil {
 		dst.Uptime = src.Uptime
 	}
+	if src.ConfigDirty != nil {
+		dst.ConfigDirty = src.ConfigDirty
+	}
+	if src.AgentVersion != nil {
+		dst.AgentVersion = src.AgentVersion
+	}
+	if src.AgentHasUpdate != nil {
+		dst.AgentHasUpdate = src.AgentHasUpdate
+	}
+	if src.AgentLatestVersion != nil {
+		dst.AgentLatestVersion = src.AgentLatestVersion
+	}
+	if src.SingboxInstalled != nil {
+		dst.SingboxInstalled = src.SingboxInstalled
+	}
+	if src.SingboxVersion != nil {
+		dst.SingboxVersion = src.SingboxVersion
+	}
 	if src.SingboxActive != nil {
 		dst.SingboxActive = src.SingboxActive
+	}
+	if src.SingboxHasUpdate != nil {
+		dst.SingboxHasUpdate = src.SingboxHasUpdate
+	}
+	if src.SingboxLatestVersion != nil {
+		dst.SingboxLatestVersion = src.SingboxLatestVersion
 	}
 	if src.TrafficAvailable != nil {
 		dst.TrafficAvailable = src.TrafficAvailable

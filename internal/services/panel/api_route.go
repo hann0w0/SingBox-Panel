@@ -1046,6 +1046,9 @@ func (a *App) updateSharedRuleSet(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	for _, sid := range normalizedIDs(affectedServerIDs) {
+		a.hub.publishConfigDirty(sid, true)
+	}
 	if a.orch != nil {
 		for _, assignment := range assignments {
 			a.orch.PushConfigIfManaged(assignment.ServerID)
@@ -1116,6 +1119,7 @@ func (a *App) deleteSharedRuleSet(c *gin.Context) {
 	}
 	if a.orch != nil {
 		for _, assignment := range assignments {
+			a.hub.publishConfigDirty(assignment.ServerID, true)
 			a.orch.PushConfigIfManaged(assignment.ServerID)
 		}
 	}

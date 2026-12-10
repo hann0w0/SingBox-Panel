@@ -491,3 +491,49 @@ func TestAdminCanInspectUserSyncAndForwards(t *testing.T) {
 		t.Fatalf("expected forward to be deleted, got %d", remaining)
 	}
 }
+
+func TestLiveHubPublishesConfigDirtyAndVersions(t *testing.T) {
+	db := testDB(t)
+	hub := NewHub(db)
+	hub.LatestAgentVersion = func() string { return "1.0.26" }
+
+	sub, _ := hub.live.subscribe(7)
+	defer hub.live.unsubscribe(7, sub)
+
+	hub.publishConfigDirty(7, true)
+	select {
+	case evt := <-sub.ch:
+		status, ok := evt.Data.(serverLiveStatus)
+		if !ok || status.ConfigDirty == nil || !*status.ConfigDirty {
+			t.Fatalf("expected config_dirty=true event, got %#v", evt.Data)
+		}
+	default:
+		t.Fatal("expected config_dirty SSE event")
+	}
+
+	agentVer := "1.0.25"
+	sbInstalled := true
+	sbVer := "1.12.0"
+	hub.publishServerVersions(7, &agentVer, &sbInstalled, &sbVer, nil)
+	select {
+	case evt := <-sub.ch:
+		status, ok := evt.Data.(serverLiveStatus)
+		if !ok {
+			t.Fatalf("unexpected event data %T", evt.Data)
+		}
+		if status.AgentVersion == nil || *status.AgentVersion != "1.0.25" {
+			t.Fatalf("expected agent_version=1.0.25, got %v", status.AgentVersion)
+		}
+		if status.AgentHasUpdate == nil || !*status.AgentHasUpdate {
+			t.Fatalf("expected agent_has_update=true, got %v", status.AgentHasUpdate)
+		}
+		if status.SingboxInstalled == nil || !*status.SingboxInstalled {
+			t.Fatalf("expected singbox_installed=true, got %v", status.SingboxInstalled)
+		}
+		if status.SingboxVersion == nil || *status.SingboxVersion != "1.12.0" {
+			t.Fatalf("expected singbox_version=1.12.0, got %v", status.SingboxVersion)
+		}
+	default:
+		t.Fatal("expected version SSE event")
+	}
+}

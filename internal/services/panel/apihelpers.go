@@ -85,6 +85,7 @@ func (a *App) stageConfigAndRespond(c *gin.Context, serverID uint, payload gin.H
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	a.hub.publishConfigDirty(serverID, true)
 	if payload == nil {
 		payload = gin.H{}
 	}
@@ -105,7 +106,9 @@ func (a *App) applyConfigAndRespond(c *gin.Context, serverID uint, payload gin.H
 	}
 	var srv model.Server
 	if err := a.db.Select("config_revision", "config_applied_revision").First(&srv, serverID).Error; err == nil {
-		payload["config_dirty"] = srv.ConfigRevision > srv.ConfigAppliedRevision
+		dirty := srv.ConfigRevision > srv.ConfigAppliedRevision
+		payload["config_dirty"] = dirty
+		a.hub.publishConfigDirty(serverID, dirty)
 	}
 	c.JSON(http.StatusOK, payload)
 }

@@ -62,6 +62,8 @@ func (a *App) installSingbox(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新节点 Sing-box 版本失败"})
 			return
 		}
+		installed := true
+		a.hub.publishServerVersions(id, nil, &installed, &ver, nil)
 	}
 	// Once installed, push the panel's config ONLY if this server has protocols
 	// configured in the panel — never overwrite an existing config with an empty one.
@@ -103,6 +105,10 @@ func (a *App) uninstallSingbox(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "output": res.Output})
 		return
 	}
+	installed := false
+	emptyVer := ""
+	active := false
+	a.hub.publishServerVersions(id, nil, &installed, &emptyVer, &active)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "output": res.Output})
 }
 

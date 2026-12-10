@@ -53,6 +53,14 @@ func invalidateSingboxReleaseCache() {
 	sbReleaseCacheTime = time.Time{}
 }
 
+// cachedLatestSingboxReleases returns the in-memory cached release snapshot
+// without triggering a network request (safe for hot paths like SSE/heartbeats).
+func cachedLatestSingboxReleases() SingboxLatestReleases {
+	sbReleaseMutex.RLock()
+	defer sbReleaseMutex.RUnlock()
+	return sbReleaseCache
+}
+
 func getLatestSingboxReleases() SingboxLatestReleases {
 	sbReleaseMutex.RLock()
 	if (time.Since(sbReleaseCacheTime) < singboxReleaseCacheTTL && (sbReleaseCache.Stable != "" || sbReleaseCache.Beta != "")) ||

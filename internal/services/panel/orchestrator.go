@@ -850,6 +850,10 @@ func (o *Orchestrator) pushConfigSnapshotUnlocked(ctx context.Context, srv *mode
 			Updates(updates).Error; saveErr != nil {
 			return fmt.Errorf("record applied configuration revision: %w", saveErr)
 		}
+		var current model.Server
+		if o.db.Select("config_revision", "config_applied_revision").First(&current, serverID).Error == nil {
+			o.hub.publishConfigDirty(serverID, current.ConfigRevision > current.ConfigAppliedRevision)
+		}
 	}
 	if err == nil {
 		o.finishConsumerRoutingSync(serverID)
@@ -888,6 +892,7 @@ func (o *Orchestrator) applyRawConfigUnlocked(ctx context.Context, serverID uint
 		return res, err
 	}
 	o.finishConsumerRoutingSync(serverID)
+	o.hub.publishConfigDirty(serverID, false)
 	return res, nil
 }
 
@@ -998,6 +1003,7 @@ func (o *Orchestrator) SwitchToManagedConfig(ctx context.Context, serverID uint)
 			return err
 		}
 	}
+	o.hub.publishConfigDirty(serverID, false)
 	if old.ProxySyncRevision > old.ProxySyncAppliedRevision {
 		if saveErr := o.db.Model(&model.Server{}).
 			Where("id = ? AND proxy_sync_revision = ?", serverID, old.ProxySyncRevision).

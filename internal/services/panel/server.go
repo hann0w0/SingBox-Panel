@@ -132,6 +132,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	a.customSubscriptions.onNodesChanged = a.pushCustomNodeConsumers
 	a.customSubscriptions.onServersChanged = a.pushManagedServers
 	hub.AfterDisconnect = a.clearLogStreamActive
+	hub.LatestAgentVersion = a.latestAgentVersion
 	hub.AfterRegister = func(serverID uint) {
 		// onRegister runs in the Agent read pump. Every command that waits for a
 		// result must run asynchronously so that pump can receive the response.

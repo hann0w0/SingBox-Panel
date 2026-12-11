@@ -247,12 +247,16 @@
   position: relative;
   display: inline-flex;
   align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.sh-rate-up, .sh-rate-down { white-space: nowrap; }
 .sh-rate-up { color: var(--console-upload); }
 .sh-rate-down { color: var(--console-download); }
 
@@ -433,7 +437,14 @@
   .sh-tile { padding: 9px 10px; gap: 4px; }
   .sh-tile-v { font-size: 12.5px; }
   .sh-tile-v.is-lg { font-size: 14px; }
-  .sh-rate-pair { font-size: 12px; gap: 6px; }
+  .sh-rate-pair {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    font-size: 12px;
+    line-height: 1.35;
+  }
   .sh-port-table th:nth-child(3),
   .sh-port-table td:nth-child(3),
   .sh-port-table th:nth-child(4),

@@ -9,6 +9,7 @@ import { RequestState } from '../../../components/RequestState'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { PageHeader, Pills, Stats, Status } from '../../../components/kit/Page'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
+import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
 import { applyServerLiveStatuses, parseServerLiveStatuses } from './liveServerStatus'
 import '../../../styles/servers.css'
 import { MODAL_MD, MODAL_SM } from '../../../components/kit/modal'
@@ -250,7 +251,10 @@ export default function Servers() {
         }
       })
       .catch((e) => {
-        if (generation === loadRef.current.generation && !controller.signal.aborted && !isCanceledRequest(e)) setLoadError(errMsg(e))
+        if (generation === loadRef.current.generation && !controller.signal.aborted && !isCanceledRequest(e)) {
+          if (quiet && typeof document !== 'undefined' && document.hidden) return
+          setLoadError(errMsg(e))
+        }
       })
       .finally(() => {
         if (generation === loadRef.current.generation) {
@@ -278,17 +282,18 @@ export default function Servers() {
 
   useEffect(() => {
     load()
-    // Live rates, load, memory and online state stream over SSE; keep a slow
-    // background sync for user counts, versions and added/removed servers.
-    const timer = window.setInterval(() => {
-      if (pointerDragRef.current === null && !sortingRef.current) load(true)
-    }, 60000)
     return () => {
-      window.clearInterval(timer)
       loadRef.current.generation++
       loadRef.current.controller?.abort()
     }
   }, [])
+
+  // Live rates, load, memory and online state stream over SSE; keep a slow
+  // background sync for user counts, versions and added/removed servers, and
+  // immediately refresh when returning to the foreground or coming back online.
+  useForegroundInterval(() => {
+    if (pointerDragRef.current === null && !sortingRef.current) load(true)
+  }, 60000)
 
   const openCreate = () => {
     setEditing(null)

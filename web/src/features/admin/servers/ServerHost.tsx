@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpDown,
   Box,
@@ -34,6 +34,7 @@ import type {
   TrafficSeries,
 } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
+import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
 import { ProtocolTag, TrafficTrend } from './ServerTraffic'
 import LatencyCard from './LatencyCard'
 import '../../../styles/server-host.css'
@@ -158,14 +159,20 @@ export default function ServerHost({
   const [adjustUpGB, setAdjustUpGB] = useState('')
   const [adjustDownGB, setAdjustDownGB] = useState('')
 
-  const loadHost = useCallback(async (signal?: AbortSignal) => {
-    setError(null)
+  const hostCtrlRef = useRef<AbortController | null>(null)
+  const usageCtrlRef = useRef<AbortController | null>(null)
+  const portsCtrlRef = useRef<AbortController | null>(null)
+
+  const loadHost = useCallback(async (signal?: AbortSignal, quiet = false) => {
+    if (!quiet) setError(null)
     try {
       const nextHost = await getServerHostTraffic(server.id, '24h', signal)
       if (signal?.aborted) return
+      setError(null)
       setHostData(nextHost)
     } catch (err) {
       if (isCanceledRequest(err)) return
+      if (quiet && typeof document !== 'undefined' && document.hidden) return
       setError(errMsg(err))
     } finally {
       if (!signal?.aborted) setLoading(false)
@@ -195,33 +202,45 @@ export default function ServerHost({
   useEffect(() => {
     setLoading(true)
     const controller = new AbortController()
+    hostCtrlRef.current = controller
     void loadHost(controller.signal)
-    const timer = window.setInterval(() => void loadHost(controller.signal), 15000)
     return () => {
       controller.abort()
-      window.clearInterval(timer)
+      if (hostCtrlRef.current === controller) hostCtrlRef.current = null
     }
   }, [loadHost])
 
   useEffect(() => {
     const controller = new AbortController()
+    usageCtrlRef.current = controller
     void loadUsage(controller.signal)
-    const timer = window.setInterval(() => void loadUsage(controller.signal), 30000)
     return () => {
       controller.abort()
-      window.clearInterval(timer)
+      if (usageCtrlRef.current === controller) usageCtrlRef.current = null
     }
   }, [loadUsage])
 
   useEffect(() => {
     const controller = new AbortController()
+    portsCtrlRef.current = controller
     void loadPorts(controller.signal)
-    const timer = window.setInterval(() => void loadPorts(controller.signal), 30000)
     return () => {
       controller.abort()
-      window.clearInterval(timer)
+      if (portsCtrlRef.current === controller) portsCtrlRef.current = null
     }
   }, [loadPorts])
+
+  useForegroundInterval(() => {
+    if (hostCtrlRef.current) void loadHost(hostCtrlRef.current.signal, true)
+  }, 15000)
+
+  useForegroundInterval(() => {
+    if (usageCtrlRef.current) void loadUsage(usageCtrlRef.current.signal)
+  }, 30000)
+
+  useForegroundInterval(() => {
+    if (portsCtrlRef.current) void loadPorts(portsCtrlRef.current.signal)
+  }, 30000)
 
   const liveHostDown = server.host_traffic_download_rate ?? hostData?.download_rate ?? 0
   const liveHostUp = server.host_traffic_upload_rate ?? hostData?.upload_rate ?? 0

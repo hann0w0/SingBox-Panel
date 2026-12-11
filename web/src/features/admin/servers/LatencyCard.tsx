@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getServerLatency, isCanceledRequest } from '../../../lib/api'
 import type { LatencySeries, TrafficRange } from '../../../lib/types'
+import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
 
 const LINE_PALETTE = [
   { color: 'var(--console-ink)', dash: undefined },
@@ -260,16 +261,22 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
     }
   }, [serverId, range])
 
+  const ctrlRef = useRef<AbortController | null>(null)
+
   useEffect(() => {
     setLoading(true)
     const controller = new AbortController()
+    ctrlRef.current = controller
     void loadSeries(controller.signal)
-    const timer = window.setInterval(() => void loadSeries(controller.signal), 30000)
     return () => {
       controller.abort()
-      window.clearInterval(timer)
+      if (ctrlRef.current === controller) ctrlRef.current = null
     }
   }, [loadSeries])
+
+  useForegroundInterval(() => {
+    if (ctrlRef.current) void loadSeries(ctrlRef.current.signal)
+  }, 30000)
 
   return (
     <section className="sh-card" aria-label="延迟监测">

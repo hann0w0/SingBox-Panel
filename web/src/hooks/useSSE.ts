@@ -220,6 +220,7 @@ export function useSSE(
 
     connect()
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', onVisibility)
     const unsubscribeAuth = useAuth.subscribe((state, prev) => {
       if (!stopped && state.token && state.token !== prev.token) {
         clearRetry()
@@ -233,6 +234,7 @@ export function useSSE(
       unsubscribeAuth()
       clearRetry()
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onVisibility)
       closeActiveConnection()
     }
   }, [url, enabled])

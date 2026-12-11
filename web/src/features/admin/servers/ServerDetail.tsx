@@ -1204,6 +1204,7 @@ export default function ServerDetail() {
         server={server}
         toolbar={tabToolbar}
         onServerPatch={(patch) => setServer((prev) => (prev ? { ...prev, ...patch } : prev))}
+        onInstallSingbox={() => setInstallOpen(true)}
       />
     ),
     traffic: (

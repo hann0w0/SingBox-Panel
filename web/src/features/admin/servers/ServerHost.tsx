@@ -5,6 +5,7 @@ import {
   Calendar,
   Clock,
   Cpu,
+  Download,
   Gauge,
   Info,
   Layers,
@@ -139,10 +140,12 @@ function MiniRangeSwitch({
 export default function ServerHost({
   server,
   onServerPatch,
+  onInstallSingbox,
 }: {
   server: Server
   toolbar?: HTMLElement | null
   onServerPatch?: (patch: Partial<Server>) => void
+  onInstallSingbox?: () => void
 }) {
   const [usageRange, setUsageRange] = useState<TrafficRange>('24h')
   const [portRange, setPortRange] = useState<TrafficRange>('24h')
@@ -567,6 +570,54 @@ export default function ServerHost({
         </section>
       </div>
 
+      <div className="sh-two-col">
+        <section className="sh-card" aria-label="sing-box">
+          <div className="sh-card-head">
+            <h3>sing-box</h3>
+            <div className="sh-card-head-ops">
+              {server.singbox_installed && (
+                <Status tone={server.online && server.singbox_active ? 'ok' : 'off'}>
+                  {server.online && server.singbox_active ? '运行中' : '已停止'}
+                </Status>
+              )}
+              {onInstallSingbox && (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<Download size={15} />}
+                  title={server.singbox_installed ? '安装 / 升级 sing-box' : '安装 sing-box'}
+                  aria-label={server.singbox_installed ? '安装 / 升级 sing-box' : '安装 sing-box'}
+                  onClick={onInstallSingbox}
+                />
+              )}
+            </div>
+          </div>
+          <div className="sh-tile-stack">
+            <div className="sh-tile">
+              <div className="sh-tile-top">
+                <span className="sh-tile-k"><Package size={13} />版本</span>
+              </div>
+              <div className="sh-tile-v is-mono">
+                {server.singbox_installed ? (server.singbox_version || '—') : '未安装'}
+                {server.singbox_has_update && server.singbox_latest_version && (
+                  <span className="sh-tile-v-sub">↑ {server.singbox_latest_version}</span>
+                )}
+              </div>
+            </div>
+            <div className="sh-tile">
+              <div className="sh-tile-top">
+                <span className="sh-tile-k"><Clock size={13} />运行时长</span>
+              </div>
+              <div className="sh-tile-v">
+                {server.online && server.singbox_active && server.singbox_uptime ? formatUptime(server.singbox_uptime) : '—'}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <LatencyCard serverId={server.id} />
+      </div>
+
       <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void loadHost()}>
         <div className="sh-two-col">
           <section className="sh-card tr-panel" aria-label="历史用量">
@@ -655,42 +706,6 @@ export default function ServerHost({
           </section>
         </div>
       </RequestState>
-
-      <div className="sh-two-col">
-        <section className="sh-card" aria-label="sing-box">
-          <div className="sh-card-head">
-            <h3>sing-box</h3>
-            <div className="sh-card-head-ops">
-              <Status tone={!server.singbox_installed ? 'off' : server.online && server.singbox_active ? 'ok' : 'off'}>
-                {!server.singbox_installed ? '未安装' : server.online && server.singbox_active ? '运行中' : '已停止'}
-              </Status>
-            </div>
-          </div>
-          <div className="sh-tile-stack">
-            <div className="sh-tile">
-              <div className="sh-tile-top">
-                <span className="sh-tile-k"><Package size={13} />版本</span>
-              </div>
-              <div className="sh-tile-v is-mono">
-                {server.singbox_installed ? (server.singbox_version || '—') : '未安装'}
-                {server.singbox_has_update && server.singbox_latest_version && (
-                  <span className="sh-tile-v-sub">↑ {server.singbox_latest_version}</span>
-                )}
-              </div>
-            </div>
-            <div className="sh-tile">
-              <div className="sh-tile-top">
-                <span className="sh-tile-k"><Clock size={13} />运行时长</span>
-              </div>
-              <div className="sh-tile-v">
-                {server.online && server.singbox_active && server.singbox_uptime ? formatUptime(server.singbox_uptime) : '—'}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <LatencyCard serverId={server.id} />
-      </div>
 
       <Modal
         open={cfgOpen}

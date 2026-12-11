@@ -560,6 +560,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "panel operation and error event logs",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.PanelEvent{}) },
 	},
+	{
+		version: 54,
+		name:    "server sing-box process uptime",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.Server{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -632,6 +637,7 @@ var migrationReplaySafe = map[uint]bool{
 	51: true,  // AutoMigrate adds upload/download cycle adjustment columns
 	52: true,  // AutoMigrate creates latency_tasks and latency_records tables
 	53: true,  // AutoMigrate creates panel_events table
+	54: true,  // AutoMigrate adds server singbox_uptime column with default zero
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

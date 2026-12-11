@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Activity,
   ArrowUpDown,
   Box,
   Calendar,
+  Check,
   Clock,
+  Copy,
   Cpu,
   Download,
   Gauge,
+  Globe,
   Info,
   Layers,
   Monitor,
@@ -35,7 +39,7 @@ import type {
   TrafficRange,
   TrafficSeries,
 } from '../../../lib/types'
-import { formatBytes } from '../../../lib/util'
+import { copyToClipboard, formatBytes } from '../../../lib/util'
 import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
 import { ProtocolTag, TrafficTrend } from './ServerTraffic'
 import LatencyCard from './LatencyCard'
@@ -162,6 +166,19 @@ export default function ServerHost({
   const [calcMode, setCalcMode] = useState<HostTrafficCalcMode>('both')
   const [adjustUpGB, setAdjustUpGB] = useState('')
   const [adjustDownGB, setAdjustDownGB] = useState('')
+  const [copiedField, setCopiedField] = useState<string | null>(null)
+
+  const copyTileValue = useCallback((field: string, value: string) => {
+    void copyToClipboard(value)
+      .then(() => {
+        setCopiedField(field)
+        message.success('已复制')
+        window.setTimeout(() => {
+          setCopiedField((cur) => (cur === field ? null : cur))
+        }, 1500)
+      })
+      .catch(() => message.error('复制失败'))
+  }, [])
 
   const hostCtrlRef = useRef<AbortController | null>(null)
   const usageCtrlRef = useRef<AbortController | null>(null)
@@ -570,9 +587,9 @@ export default function ServerHost({
       </div>
 
       <div className="sh-two-col">
-        <section className="sh-card" aria-label="sing-box">
+        <section className="sh-card" aria-label="节点信息">
           <div className="sh-card-head">
-            <h3>sing-box</h3>
+            <h3>节点信息</h3>
             <div className="sh-card-head-ops">
               {onInstallSingbox && (
                 <Button
@@ -587,30 +604,115 @@ export default function ServerHost({
             </div>
           </div>
           <div className="sh-tile-stack">
-            <div className="sh-tile">
-              <div className="sh-tile-top">
-                <span className="sh-tile-k"><Package size={13} />版本</span>
+            <div className="sh-tile-row sh-tile-row-2">
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Package size={13} />sing-box</span>
+                </div>
+                <div className="sh-tile-v is-mono">
+                  {server.singbox_installed ? (server.singbox_version || '—') : '未安装'}
+                  {server.singbox_has_update && server.singbox_latest_version && (
+                    <span className="sh-tile-v-sub">↑ {server.singbox_latest_version}</span>
+                  )}
+                </div>
               </div>
-              <div className="sh-tile-v is-mono">
-                {server.singbox_installed ? (server.singbox_version || '—') : '未安装'}
-                {server.singbox_has_update && server.singbox_latest_version && (
-                  <span className="sh-tile-v-sub">↑ {server.singbox_latest_version}</span>
-                )}
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Clock size={13} />运行时长</span>
+                </div>
+                <div className="sh-tile-v">
+                  {!server.singbox_installed
+                    ? '—'
+                    : !server.online || !server.singbox_active
+                      ? '已停止'
+                      : server.singbox_uptime
+                        ? formatUptime(server.singbox_uptime)
+                        : '运行中'}
+                </div>
               </div>
             </div>
-            <div className="sh-tile">
-              <div className="sh-tile-top">
-                <span className="sh-tile-k"><Clock size={13} />运行时长</span>
+
+            <div className="sh-tile-row sh-tile-row-2">
+              <div className="sh-tile">
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Activity size={13} />Agent</span>
+                </div>
+                <div className="sh-tile-v is-mono">
+                  {server.agent_version || '—'}
+                  {server.online && server.agent_has_update && server.agent_latest_version && (
+                    <span className="sh-tile-v-sub">↑ {server.agent_latest_version}</span>
+                  )}
+                </div>
               </div>
-              <div className="sh-tile-v">
-                {!server.singbox_installed
-                  ? '—'
-                  : !server.online || !server.singbox_active
-                    ? '已停止'
-                    : server.singbox_uptime
-                      ? formatUptime(server.singbox_uptime)
-                      : '运行中'}
-              </div>
+              {server.address?.trim() ? (
+                <button
+                  type="button"
+                  className="sh-tile is-copyable"
+                  title={`复制域名：${server.address.trim()}`}
+                  aria-label={`复制域名 ${server.address.trim()}`}
+                  onClick={() => copyTileValue('domain', server.address.trim())}
+                >
+                  <div className="sh-tile-top">
+                    <span className="sh-tile-k"><Globe size={13} />域名</span>
+                    {copiedField === 'domain' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
+                  </div>
+                  <div className="sh-tile-v is-mono">{server.address.trim()}</div>
+                </button>
+              ) : (
+                <div className="sh-tile">
+                  <div className="sh-tile-top">
+                    <span className="sh-tile-k"><Globe size={13} />域名</span>
+                  </div>
+                  <div className="sh-tile-v is-mono">—</div>
+                </div>
+              )}
+            </div>
+
+            <div className="sh-tile-row sh-tile-row-2">
+              {server.public_ip?.trim() ? (
+                <button
+                  type="button"
+                  className="sh-tile is-copyable"
+                  title={`复制 IPv4：${server.public_ip.trim()}`}
+                  aria-label={`复制 IPv4 ${server.public_ip.trim()}`}
+                  onClick={() => copyTileValue('ipv4', server.public_ip.trim())}
+                >
+                  <div className="sh-tile-top">
+                    <span className="sh-tile-k"><Network size={13} />IPv4</span>
+                    {copiedField === 'ipv4' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
+                  </div>
+                  <div className="sh-tile-v is-mono">{server.public_ip.trim()}</div>
+                </button>
+              ) : (
+                <div className="sh-tile">
+                  <div className="sh-tile-top">
+                    <span className="sh-tile-k"><Network size={13} />IPv4</span>
+                  </div>
+                  <div className="sh-tile-v is-mono">—</div>
+                </div>
+              )}
+              {server.public_ipv6?.trim() ? (
+                <button
+                  type="button"
+                  className="sh-tile is-copyable"
+                  title={`复制 IPv6：${server.public_ipv6.trim()}`}
+                  aria-label={`复制 IPv6 ${server.public_ipv6.trim()}`}
+                  onClick={() => copyTileValue('ipv6', (server.public_ipv6 || '').trim())}
+                >
+                  <div className="sh-tile-top">
+                    <span className="sh-tile-k"><Network size={13} />IPv6</span>
+                    {copiedField === 'ipv6' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
+                  </div>
+                  <div className="sh-tile-v is-mono">{server.public_ipv6.trim()}</div>
+                </button>
+              ) : (
+                <div className="sh-tile">
+                  <div className="sh-tile-top">
+                    <span className="sh-tile-k"><Network size={13} />IPv6</span>
+                  </div>
+                  <div className="sh-tile-v is-mono">—</div>
+                </div>
+              )}
             </div>
           </div>
         </section>

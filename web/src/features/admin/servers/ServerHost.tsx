@@ -29,7 +29,6 @@ import type {
   HostTrafficCalcMode,
   HostTrafficSeries,
   Server,
-  TrafficPoint,
   TrafficPortSeries,
   TrafficRange,
   TrafficSeries,
@@ -150,8 +149,6 @@ export default function ServerHost({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const [hostLivePoints, setHostLivePoints] = useState<TrafficPoint[]>([])
-
   const [cfgOpen, setCfgOpen] = useState(false)
   const [cfgSaving, setCfgSaving] = useState(false)
   const [limitVal, setLimitVal] = useState('')
@@ -228,27 +225,6 @@ export default function ServerHost({
 
   const liveHostDown = server.host_traffic_download_rate ?? hostData?.download_rate ?? 0
   const liveHostUp = server.host_traffic_upload_rate ?? hostData?.upload_rate ?? 0
-
-  useEffect(() => {
-    setHostLivePoints([])
-  }, [server.id])
-
-  useEffect(() => {
-    const pushPoint = () => {
-      const nowISO = new Date().toISOString()
-      setHostLivePoints((prev) => {
-        const pt: TrafficPoint = {
-          time: nowISO, upload: 0, download: 0,
-          upload_rate: liveHostUp, download_rate: liveHostDown,
-          tcp_connections: 0, udp_connections: 0,
-        }
-        return prev.length >= 60 ? [...prev.slice(prev.length - 59), pt] : [...prev, pt]
-      })
-    }
-    pushPoint()
-    const timer = window.setInterval(pushPoint, 3000)
-    return () => window.clearInterval(timer)
-  }, [liveHostUp, liveHostDown])
 
   const openConfigModal = useCallback(() => {
     const curLimit = hostData?.limit ?? server.host_traffic_limit ?? 0
@@ -659,20 +635,7 @@ export default function ServerHost({
         </div>
       </RequestState>
 
-      <div className="sh-two-col">
-        <section className="sh-card tr-panel" aria-label="实时速度">
-          <div className="sh-card-head">
-            <h3>实时速度</h3>
-            <div className="tr-legend">
-              <span><i className="tr-legend-download" />下载</span>
-              <span><i className="tr-legend-upload" />上传</span>
-            </div>
-          </div>
-          <TrafficTrend points={hostLivePoints} range="15m" stepSeconds={3} mode="rate" />
-        </section>
-
-        <LatencyCard serverId={server.id} />
-      </div>
+      <LatencyCard serverId={server.id} />
 
       <Modal
         open={cfgOpen}

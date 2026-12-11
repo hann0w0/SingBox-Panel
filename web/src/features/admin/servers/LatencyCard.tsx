@@ -106,7 +106,7 @@ function LatencyChart({
       y: top + chartH * r,
       label: `${Math.round(maxMs * (1 - r))} ms`,
     }))
-    const xCount = width < 380 ? 3 : 5
+    const xCount = width < 380 ? 3 : width > 720 ? 7 : 5
     const xLabels = Array.from({ length: xCount }, (_, i) => {
       const ratio = i / Math.max(1, xCount - 1)
       const ts = minT + (maxT - minT) * ratio

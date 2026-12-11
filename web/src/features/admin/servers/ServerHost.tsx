@@ -940,7 +940,6 @@ export default function ServerHost({
               value={domainVal}
               onChange={(e) => setDomainVal(e.target.value)}
               placeholder="留空则使用服务器公网 IP"
-              autoFocus
             />
           </Form.Item>
         </Form>

@@ -42,6 +42,11 @@ type ModalProps = {
   closable?: boolean
   keyboard?: boolean
 }
+function isTouchOrMobile(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(max-width: 767px)').matches
+}
+
 function ModalRoot({
   open,
   title,
@@ -97,8 +102,15 @@ function ModalRoot({
         style={{ width, ...style }}
         showCloseButton={closable && !busy}
         aria-describedby={undefined}
-        onOpenAutoFocus={() => {
+        onOpenAutoFocus={(event) => {
           opener.current = document.activeElement as HTMLElement
+          if (isTouchOrMobile()) {
+            // Prevent opening the virtual keyboard automatically on touch/mobile
+            // devices when the first focusable control is an input; keep focus
+            // on the dialog container for accessibility and Escape handling.
+            event.preventDefault()
+            ;(event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true })
+          }
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

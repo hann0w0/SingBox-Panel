@@ -180,7 +180,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
   padding: 10px 12px;
   border-radius: calc(var(--app-radius) - 2px);
@@ -460,19 +460,21 @@
   .sh-meter-val { font-size: 18px; }
   .sh-meter-sub { font-size: 11px; }
   .sh-card { padding: 14px; }
-  .sh-card-head { margin-bottom: 10px; }
+  .sh-card-head { margin-bottom: 10px; flex-wrap: wrap; row-gap: 6px; }
   .sh-tile-stack { gap: 8px; }
   .sh-tile-row { gap: 8px; }
+  .sh-tile-row.sh-m-stack { grid-template-columns: 1fr; }
   .sh-tile { padding: 9px 10px; gap: 4px; }
   .sh-tile-v { font-size: 12.5px; }
   .sh-tile-v.is-lg { font-size: 14px; }
   .sh-rate-pair {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    font-size: 12px;
-    line-height: 1.35;
+    display: inline-flex;
+    flex-direction: row;
+    align-items: baseline;
+    flex-wrap: nowrap;
+    gap: 12px;
+    font-size: 12.5px;
+    line-height: 1.4;
   }
   .sh-port-table th:nth-child(3),
   .sh-port-table td:nth-child(3),

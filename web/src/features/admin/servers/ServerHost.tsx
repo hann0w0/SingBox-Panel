@@ -618,7 +618,7 @@ export default function ServerHost({
               </div>
             </div>
 
-            <div className="sh-tile-row sh-tile-row-2">
+            <div className="sh-tile-row sh-tile-row-2 sh-m-stack">
               <div className="sh-tile">
                 <div className="sh-tile-top">
                   <span className="sh-tile-k"><Gauge size={13} />网络速率</span>
@@ -738,7 +738,7 @@ export default function ServerHost({
               </div>
             </div>
 
-            <div className="sh-tile-row sh-tile-row-2">
+            <div className="sh-tile-row sh-tile-row-2 sh-m-stack">
               <div className="sh-tile">
                 <div className="sh-tile-top">
                   <span className="sh-tile-k"><Activity size={13} />Agent</span>
@@ -789,7 +789,7 @@ export default function ServerHost({
               </div>
             </div>
 
-            <div className="sh-tile-row sh-tile-row-2">
+            <div className="sh-tile-row sh-tile-row-2 sh-m-stack">
               {server.public_ip?.trim() ? (
                 <button
                   type="button"

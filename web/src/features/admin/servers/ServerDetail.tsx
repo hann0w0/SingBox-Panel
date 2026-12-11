@@ -23,6 +23,7 @@ import {
   ChevronsUpDown,
   Plus,
   RotateCw,
+  Terminal,
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -1250,6 +1251,11 @@ export default function ServerDetail() {
         />
         <div className="sd-tab-actions" ref={setTabToolbar} />
         <div className="sd-toolbar-actions">
+          {section === 'host' && !server.online && (
+            <Button size="small" icon={<Terminal />} onClick={() => showInstallCmd()}>
+              安装命令
+            </Button>
+          )}
           {section !== 'host' && section !== 'traffic' && section !== 'logs' && <>
             {server.config_dirty && (
               <Button

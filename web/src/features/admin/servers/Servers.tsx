@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Button, Dropdown, Form, Grid, Input, Modal, Select, Typography, message } from '../../../components/kit'
-import { Check, ChevronDown, Copy, Network, Pencil, ChevronsUpDown, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Network, Pencil, ChevronsUpDown, Plus, Terminal, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { createServer, deleteServer, errMsg, getOverview, getServersMeta, installSingbox, isCanceledRequest, updateAllAgents, updateServer, updateServerOrder } from '../../../lib/api'
+import { createServer, deleteServer, errMsg, getOverview, getServer, getServersMeta, installSingbox, isCanceledRequest, updateAllAgents, updateServer, updateServerOrder } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
 import { RequestState } from '../../../components/RequestState'
@@ -107,6 +107,7 @@ export default function Servers() {
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [installLoadingID, setInstallLoadingID] = useState<number | null>(null)
   const [updatingAll, setUpdatingAll] = useState(false)
   const [updatingSingbox, setUpdatingSingbox] = useState(false)
   const [singboxModalOpen, setSingboxModalOpen] = useState(false)
@@ -309,6 +310,37 @@ export default function Servers() {
     setOpen(true)
   }
 
+  const showInstallCommandModal = (installCommand: string) => {
+    Modal.success({
+      title: '在服务器上以 root 执行',
+      width: MODAL_MD,
+      content: (
+        <div>
+          <Typography.Paragraph copyable={{ text: installCommand }} code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+            {installCommand}
+          </Typography.Paragraph>
+        </div>
+      ),
+    })
+  }
+
+  const openInstallCommand = async (s: Server) => {
+    if (installLoadingID !== null) return
+    setInstallLoadingID(s.id)
+    try {
+      const { install_command } = await getServer(s.id)
+      if (!install_command) {
+        message.error('暂时无法生成安装命令，请稍后重试')
+        return
+      }
+      showInstallCommandModal(install_command)
+    } catch (e) {
+      message.error(errMsg(e))
+    } finally {
+      setInstallLoadingID(null)
+    }
+  }
+
   const onSubmit = async () => {
     if (submitLock.current) return
     submitLock.current = true
@@ -326,17 +358,7 @@ export default function Servers() {
       setOpen(false)
       form.resetFields()
       load()
-      Modal.success({
-        title: '在服务器上以 root 执行',
-        width: MODAL_MD,
-        content: (
-          <div>
-            <Typography.Paragraph copyable={{ text: install_command }} code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-              {install_command}
-            </Typography.Paragraph>
-          </div>
-        ),
-      })
+      showInstallCommandModal(install_command)
     } catch (e) {
       if (e && typeof e === 'object' && 'errorFields' in e) return
       message.error(errMsg(e))
@@ -595,6 +617,17 @@ export default function Servers() {
                 <span className="faint">↑ {s.online && s.traffic_available ? rate(s.traffic_upload_rate ?? 0) : '—'}</span>
               </div>
               <div className="ui-row-actions">
+                {!s.online && (
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Terminal />}
+                    title="安装命令"
+                    aria-label={`安装命令 ${s.name}`}
+                    loading={installLoadingID === s.id}
+                    onClick={() => void openInstallCommand(s)}
+                  />
+                )}
                 <ServerNetworkButton server={s} />
                 <Button size="small" type="text" icon={<Pencil />} aria-label={`编辑 ${s.name}`} onClick={() => openEdit(s)} />
                 <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除 ${s.name}`} onClick={() => onDelete(s)} />

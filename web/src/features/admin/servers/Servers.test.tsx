@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import { createServer, deleteServer, getOverview, getServersMeta, updateServer } from '../../../lib/api'
+import { createServer, deleteServer, getOverview, getServer, getServersMeta, updateServer } from '../../../lib/api'
 import { copyToClipboard } from '../../../lib/util'
 import type { Server } from '../../../lib/types'
 import { DialogHost, Modal } from '../../../components/kit/dialogs'
@@ -12,7 +12,7 @@ import { ServerOverviewCard } from './ServerOverviewCard'
 
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', () => ({
-  createServer: vi.fn(), deleteServer: vi.fn(), updateServer: vi.fn(), getServersMeta: vi.fn(), getOverview: vi.fn(),
+  createServer: vi.fn(), deleteServer: vi.fn(), updateServer: vi.fn(), getServer: vi.fn(), getServersMeta: vi.fn(), getOverview: vi.fn(),
   errMsg: (error: Error) => error.message, isCanceledRequest: () => false,
 }))
 vi.mock('../../../lib/util', async (original) => ({
@@ -46,6 +46,7 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
   }))
   vi.mocked(getServersMeta).mockResolvedValue(metadata([server]))
+  vi.mocked(getServer).mockResolvedValue({ server, install_command: 'curl -fsSL https://panel.example.com/api/agent/install.sh | sh -s -- --code fresh123', public_url: '' })
   vi.mocked(getOverview).mockResolvedValue({ users_total: 0 } as Awaited<ReturnType<typeof getOverview>>)
   vi.mocked(updateServer).mockResolvedValue({ ok: true })
   vi.mocked(createServer).mockResolvedValue({ server, install_command: 'install-agent', public_url: '' })
@@ -222,5 +223,15 @@ describe('server remarks', () => {
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toContain('删除失败：节点繁忙')
     expect(errorToast).not.toHaveBeenCalled()
+  })
+
+  it('offers a direct install command button on offline server rows', async () => {
+    render(<MemoryRouter><Servers /><DialogHost /></MemoryRouter>)
+    await screen.findByText('Frankfurt')
+
+    fireEvent.click(screen.getByRole('button', { name: '安装命令 Frankfurt' }))
+    await waitFor(() => expect(getServer).toHaveBeenCalledWith(2))
+    expect(await screen.findByText('在服务器上以 root 执行')).toBeTruthy()
+    expect(screen.getByText(/--code fresh123/)).toBeTruthy()
   })
 })

@@ -17,7 +17,6 @@ import {
   Terminal,
 } from 'lucide-react'
 import { Button, Form, Input, Modal, Select, message } from '../../../components/kit'
-import { Status } from '../../../components/kit/Page'
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
@@ -575,11 +574,6 @@ export default function ServerHost({
           <div className="sh-card-head">
             <h3>sing-box</h3>
             <div className="sh-card-head-ops">
-              {server.singbox_installed && (
-                <Status tone={server.online && server.singbox_active ? 'ok' : 'off'}>
-                  {server.online && server.singbox_active ? '运行中' : '已停止'}
-                </Status>
-              )}
               {onInstallSingbox && (
                 <Button
                   type="text"
@@ -609,7 +603,13 @@ export default function ServerHost({
                 <span className="sh-tile-k"><Clock size={13} />运行时长</span>
               </div>
               <div className="sh-tile-v">
-                {server.online && server.singbox_active && server.singbox_uptime ? formatUptime(server.singbox_uptime) : '—'}
+                {!server.singbox_installed
+                  ? '—'
+                  : !server.online || !server.singbox_active
+                    ? '已停止'
+                    : server.singbox_uptime
+                      ? formatUptime(server.singbox_uptime)
+                      : '运行中'}
               </div>
             </div>
           </div>

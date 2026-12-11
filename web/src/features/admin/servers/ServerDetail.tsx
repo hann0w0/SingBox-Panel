@@ -610,6 +610,7 @@ export default function ServerDetail() {
             singbox_installed: false,
             singbox_active: false,
             singbox_version: '',
+            singbox_uptime: 0,
           } : current)
           message.success('sing-box 已卸载，配置和面板数据已保留')
         } catch (e) {

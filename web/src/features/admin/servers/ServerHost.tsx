@@ -10,11 +10,13 @@ import {
   Layers,
   Monitor,
   Network,
+  Package,
   Settings,
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react'
 import { Button, Form, Input, Modal, Select, message } from '../../../components/kit'
+import { Status } from '../../../components/kit/Page'
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { RequestState } from '../../../components/RequestState'
@@ -564,6 +566,38 @@ export default function ServerHost({
           </div>
         </section>
       </div>
+
+      <section className="sh-card" aria-label="sing-box">
+        <div className="sh-card-head">
+          <h3>sing-box</h3>
+          <div className="sh-card-head-ops">
+            <Status tone={!server.singbox_installed ? 'off' : server.online && server.singbox_active ? 'ok' : 'off'}>
+              {!server.singbox_installed ? '未安装' : server.online && server.singbox_active ? '运行中' : '已停止'}
+            </Status>
+          </div>
+        </div>
+        <div className="sh-tile-row sh-tile-row-2">
+          <div className="sh-tile">
+            <div className="sh-tile-top">
+              <span className="sh-tile-k"><Package size={13} />版本</span>
+            </div>
+            <div className="sh-tile-v is-mono">
+              {server.singbox_installed ? (server.singbox_version || '—') : '未安装'}
+              {server.singbox_has_update && server.singbox_latest_version && (
+                <span className="sh-tile-v-sub">↑ {server.singbox_latest_version}</span>
+              )}
+            </div>
+          </div>
+          <div className="sh-tile">
+            <div className="sh-tile-top">
+              <span className="sh-tile-k"><Clock size={13} />运行时长</span>
+            </div>
+            <div className="sh-tile-v">
+              {server.online && server.singbox_active && server.singbox_uptime ? formatUptime(server.singbox_uptime) : '—'}
+            </div>
+          </div>
+        </div>
+      </section>
 
       <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void loadHost()}>
         <div className="sh-two-col">

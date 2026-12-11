@@ -41,6 +41,7 @@ type serverLiveStatus struct {
 	SingboxInstalled        *bool    `json:"singbox_installed,omitempty"`
 	SingboxVersion          *string  `json:"singbox_version,omitempty"`
 	SingboxActive           *bool    `json:"singbox_active,omitempty"`
+	SingboxUptime           *int64   `json:"singbox_uptime,omitempty"`
 	SingboxHasUpdate        *bool    `json:"singbox_has_update,omitempty"`
 	SingboxLatestVersion    *string  `json:"singbox_latest_version,omitempty"`
 	TrafficAvailable        *bool    `json:"traffic_available,omitempty"`
@@ -168,6 +169,9 @@ func mergeServerLiveStatus(dst *serverLiveStatus, src serverLiveStatus) {
 	}
 	if src.SingboxActive != nil {
 		dst.SingboxActive = src.SingboxActive
+	}
+	if src.SingboxUptime != nil {
+		dst.SingboxUptime = src.SingboxUptime
 	}
 	if src.SingboxHasUpdate != nil {
 		dst.SingboxHasUpdate = src.SingboxHasUpdate

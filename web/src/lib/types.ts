@@ -78,6 +78,7 @@ export interface Server {
   singbox_installed: boolean
   singbox_version: string
   singbox_active: boolean
+  singbox_uptime?: number
   singbox_has_update?: boolean
   singbox_latest_version?: string
   uptime: number

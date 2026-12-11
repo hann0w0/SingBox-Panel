@@ -122,6 +122,7 @@ func (a *App) uninstallSingbox(c *gin.Context) {
 		"singbox_installed": false,
 		"singbox_version":   "",
 		"singbox_active":    false,
+		"singbox_uptime":    0,
 	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "output": res.Output})
 		return

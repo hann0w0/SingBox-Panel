@@ -20,6 +20,7 @@ export interface ServerLiveStatus {
   singbox_installed?: boolean
   singbox_version?: string
   singbox_active?: boolean
+  singbox_uptime?: number
   singbox_has_update?: boolean
   singbox_latest_version?: string
   traffic_available?: boolean
@@ -85,6 +86,7 @@ export function mergeServerLiveStatus(server: Server, patch: ServerLiveStatus): 
   if (typeof patch.singbox_installed === 'boolean') next.singbox_installed = patch.singbox_installed
   if (typeof patch.singbox_version === 'string') next.singbox_version = patch.singbox_version
   if (typeof patch.singbox_active === 'boolean') next.singbox_active = patch.singbox_active
+  if (typeof patch.singbox_uptime === 'number' && Number.isFinite(patch.singbox_uptime)) next.singbox_uptime = patch.singbox_uptime
   if (typeof patch.singbox_has_update === 'boolean') next.singbox_has_update = patch.singbox_has_update
   if (typeof patch.singbox_latest_version === 'string') next.singbox_latest_version = patch.singbox_latest_version
   if (typeof patch.traffic_available === 'boolean') next.traffic_available = patch.traffic_available

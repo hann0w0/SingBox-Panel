@@ -225,6 +225,7 @@ type Server struct {
 	SingboxInstalled     bool       `json:"singbox_installed"`
 	SingboxVersion       string     `gorm:"size:32" json:"singbox_version"`
 	SingboxActive        bool       `json:"singbox_active"`
+	SingboxUptime        int64      `gorm:"not null;default:0" json:"singbox_uptime"`
 	SingboxHasUpdate     bool       `gorm:"-" json:"singbox_has_update,omitempty"`
 	SingboxLatestVersion string     `gorm:"-" json:"singbox_latest_version,omitempty"`
 	Uptime               int64      `json:"uptime"`

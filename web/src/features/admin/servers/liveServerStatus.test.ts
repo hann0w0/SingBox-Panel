@@ -29,6 +29,7 @@ describe('mergeServerLiveStatus', () => {
       agent_latest_version: '',
       singbox_installed: true,
       singbox_version: '1.12.0',
+      singbox_uptime: 7200,
       singbox_has_update: false,
       singbox_latest_version: '',
     })
@@ -38,6 +39,7 @@ describe('mergeServerLiveStatus', () => {
     expect(next.agent_has_update).toBe(false)
     expect(next.agent_latest_version).toBe('')
     expect(next.singbox_version).toBe('1.12.0')
+    expect(next.singbox_uptime).toBe(7200)
     expect(next.singbox_has_update).toBe(false)
     expect(next.load1).toBe(0.1)
     expect(next.online).toBe(true)

@@ -666,6 +666,10 @@ func (h *Hub) onHeartbeat(ac *agentConn, e protocol.HeartbeatEvt) {
 	}
 	serverID := ac.serverID
 	now := time.Now()
+	singboxUptime := e.SingboxUptime
+	if !e.SingboxActive || singboxUptime < 0 {
+		singboxUptime = 0
+	}
 	updates := map[string]any{
 		"online":         true,
 		"last_seen":      &now,
@@ -674,6 +678,7 @@ func (h *Hub) onHeartbeat(ac *agentConn, e protocol.HeartbeatEvt) {
 		"mem_total":      e.MemTotal,
 		"uptime":         e.Uptime,
 		"singbox_active": e.SingboxActive,
+		"singbox_uptime": singboxUptime,
 	}
 	if e.CPUPercent > 0 || e.DiskTotal > 0 || e.SwapTotal > 0 {
 		updates["cpu_percent"] = e.CPUPercent
@@ -720,6 +725,7 @@ func (h *Hub) onHeartbeat(ac *agentConn, e protocol.HeartbeatEvt) {
 		MemTotal:      &memTotal,
 		Uptime:        &uptime,
 		SingboxActive: &active,
+		SingboxUptime: &singboxUptime,
 	}
 	if e.CPUPercent > 0 || e.DiskTotal > 0 || e.SwapTotal > 0 {
 		cpu := e.CPUPercent

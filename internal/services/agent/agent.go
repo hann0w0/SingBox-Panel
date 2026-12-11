@@ -242,6 +242,11 @@ func (a *Agent) heartbeat() protocol.HeartbeatEvt {
 	si := CollectSysInfo(ctx)
 	_, ver := DetectVersion(ctx)
 	addresses := a.publicAddresses(ctx, false)
+	singboxActive := ServiceActive(ctx)
+	var singboxUptime int64
+	if singboxActive {
+		singboxUptime = ServiceUptime(ctx)
+	}
 	event := protocol.HeartbeatEvt{
 		PublicIPv4:     addresses.IPv4,
 		PublicIPv6:     addresses.IPv6,
@@ -255,8 +260,9 @@ func (a *Agent) heartbeat() protocol.HeartbeatEvt {
 		DiskUsed:       si.DiskUsed,
 		DiskTotal:      si.DiskTotal,
 		Uptime:         si.Uptime,
-		SingboxActive:  ServiceActive(ctx),
+		SingboxActive:  singboxActive,
 		SingboxVersion: ver,
+		SingboxUptime:  singboxUptime,
 		Traffic:        a.traffic.summarySnapshot(),
 	}
 	return event

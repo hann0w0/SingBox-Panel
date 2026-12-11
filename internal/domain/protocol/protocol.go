@@ -204,6 +204,7 @@ type HeartbeatEvt struct {
 	Uptime         int64            `json:"uptime"`
 	SingboxActive  bool             `json:"singbox_active"`
 	SingboxVersion string           `json:"singbox_version,omitempty"`
+	SingboxUptime  int64            `json:"singbox_uptime,omitempty"`
 	Traffic        *TrafficSnapshot `json:"traffic,omitempty"`
 }
 

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Button, Dropdown, Form, Grid, Input, Modal, Select, Typography, message } from '../../../components/kit'
-import { Check, ChevronDown, Copy, Network, Pencil, ChevronsUpDown, Plus, Terminal, Trash2 } from 'lucide-react'
+import { ChevronDown, Pencil, ChevronsUpDown, Plus, Terminal, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { createServer, deleteServer, errMsg, getOverview, getServer, getServersMeta, installSingbox, isCanceledRequest, updateAllAgents, updateServer, updateServerOrder } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
-import { copyToClipboard, formatBytes } from '../../../lib/util'
+import { formatBytes } from '../../../lib/util'
 import { RequestState } from '../../../components/RequestState'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { PageHeader, Pills, Stats, Status } from '../../../components/kit/Page'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
 import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
@@ -16,86 +15,6 @@ import { MODAL_MD, MODAL_SM } from '../../../components/kit/modal'
 import { InstallSingboxModal } from './ServerDialogs'
 
 const rate = (n: number) => `${formatBytes(n)}/s`
-type AddressRow = { label: string; value: string; copy: string }
-
-/** Real reported addresses plus the export-only domain, for the network popover. */
-function addressRows(server: Server): AddressRow[] {
-  const rows: AddressRow[] = []
-  for (const [label, value, family] of [
-    ['IPv4', server.public_ip, 'v4'],
-    ['IPv6', server.public_ipv6, 'v6'],
-  ] as const) {
-    const address = value?.trim()
-    if (address) rows.push({ label, value: address, copy: address })
-  }
-  const domain = server.address?.trim()
-  if (domain) rows.push({ label: '域名', value: domain, copy: domain })
-  return rows
-}
-
-function addressKind(server: Server) {
-  const v4 = !!server.public_ip?.trim()
-  const v6 = !!server.public_ipv6?.trim()
-  if (v4 && v6) return '双栈'
-  if (v4) return '仅 IPv4'
-  if (v6) return '仅 IPv6'
-  return '无地址'
-}
-
-function ServerNetworkButton({ server }: { server: Server }) {
-  const rows = addressRows(server)
-  const [copied, setCopied] = useState('')
-
-  const copy = (label: string, text: string) => {
-    void copyToClipboard(text)
-      .then(() => { setCopied(label); message.success(`${label} 已复制`) })
-      .catch(() => message.error('复制失败'))
-  }
-
-  const copyAll = () => {
-    const payload = rows.map((row) => `${row.label}: ${row.copy}`).join('\n')
-    if (payload) copy('全部地址', payload)
-  }
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          size="small"
-          type="text"
-          className="srv-net-trigger"
-          aria-label={`${server.name} 的网络地址`}
-          icon={<Network />}
-        />
-      </PopoverTrigger>
-      <PopoverContent align="end" side="bottom" className="ui-popover srv-net-popover">
-        <div className="srv-net-head">
-          <strong>{server.name}</strong>
-          <span className="ui-tag">{addressKind(server)}</span>
-        </div>
-        {rows.length === 0 && <p className="srv-net-empty">尚未上报地址</p>}
-        {rows.map((row) => (
-          <div className="srv-net-row" key={row.label}>
-            <span className="srv-net-label">{row.label}</span>
-            <span className="srv-net-value mono" title={row.copy}>{row.value}</span>
-            <button
-              type="button"
-              className="srv-net-copy"
-              title={`复制 ${row.label}`}
-              aria-label={`复制 ${server.name} ${row.label}`}
-              onClick={() => copy(row.label, row.copy)}
-            >
-              {copied === row.label ? <Check size={14} /> : <Copy size={14} />}
-            </button>
-          </div>
-        ))}
-        {rows.length > 1 && (
-          <Button size="small" className="srv-net-copyall" icon={<Copy />} onClick={copyAll}>复制全部地址</Button>
-        )}
-      </PopoverContent>
-    </Popover>
-  )
-}
 
 export default function Servers() {
   const nav = useNavigate()
@@ -628,7 +547,6 @@ export default function Servers() {
                     onClick={() => void openInstallCommand(s)}
                   />
                 )}
-                <ServerNetworkButton server={s} />
                 <Button size="small" type="text" icon={<Pencil />} aria-label={`编辑 ${s.name}`} onClick={() => openEdit(s)} />
                 <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除 ${s.name}`} onClick={() => onDelete(s)} />
               </div>

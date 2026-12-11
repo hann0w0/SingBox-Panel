@@ -4,9 +4,7 @@ import {
   ArrowUpDown,
   Box,
   Calendar,
-  Check,
   Clock,
-  Copy,
   Cpu,
   Download,
   Eye,
@@ -18,6 +16,7 @@ import {
   Monitor,
   Network,
   Package,
+  Pencil,
   RotateCw,
   Settings,
   SlidersHorizontal,
@@ -32,6 +31,7 @@ import {
   getServerHostTraffic,
   getServerTraffic,
   isCanceledRequest,
+  updateServer,
   updateServerHostTrafficConfig,
 } from '../../../lib/api'
 import type {
@@ -204,8 +204,10 @@ export default function ServerHost({
   const [calcMode, setCalcMode] = useState<HostTrafficCalcMode>('both')
   const [adjustUpGB, setAdjustUpGB] = useState('')
   const [adjustDownGB, setAdjustDownGB] = useState('')
-  const [copiedField, setCopiedField] = useState<string | null>(null)
   const [maskAddr, setMaskAddr] = useState<boolean>(readMaskedAddrPref)
+  const [domainOpen, setDomainOpen] = useState(false)
+  const [domainVal, setDomainVal] = useState('')
+  const [domainSaving, setDomainSaving] = useState(false)
 
   const toggleMaskAddr = useCallback(() => {
     setMaskAddr((prev) => {
@@ -219,17 +221,36 @@ export default function ServerHost({
     })
   }, [])
 
-  const copyTileValue = useCallback((field: string, value: string) => {
+  const copyTileValue = useCallback((value: string) => {
     void copyToClipboard(value)
-      .then(() => {
-        setCopiedField(field)
-        message.success('已复制')
-        window.setTimeout(() => {
-          setCopiedField((cur) => (cur === field ? null : cur))
-        }, 1500)
-      })
+      .then(() => message.success('已复制'))
       .catch(() => message.error('复制失败'))
   }, [])
+
+  const openDomainModal = useCallback(() => {
+    setDomainVal(server.address || '')
+    setDomainOpen(true)
+  }, [server.address])
+
+  const onSaveDomain = async () => {
+    const nextAddress = domainVal.trim()
+    setDomainSaving(true)
+    try {
+      await updateServer(server.id, {
+        name: server.name,
+        address: nextAddress,
+        remark: server.remark || '',
+        traffic_reset_day: server.traffic_reset_day || 1,
+      })
+      onServerPatch?.({ address: nextAddress })
+      setDomainOpen(false)
+      message.success('域名已保存')
+    } catch (err) {
+      message.error(errMsg(err))
+    } finally {
+      setDomainSaving(false)
+    }
+  }
 
   const hostCtrlRef = useRef<AbortController | null>(null)
   const usageCtrlRef = useRef<AbortController | null>(null)
@@ -729,28 +750,43 @@ export default function ServerHost({
                   )}
                 </div>
               </div>
-              {server.address?.trim() ? (
-                <button
-                  type="button"
-                  className="sh-tile is-copyable"
-                  title={maskAddr ? '点击复制域名' : `复制域名：${server.address.trim()}`}
-                  aria-label="复制域名"
-                  onClick={() => copyTileValue('domain', server.address.trim())}
-                >
-                  <div className="sh-tile-top">
-                    <span className="sh-tile-k"><Globe size={13} />域名</span>
-                    {copiedField === 'domain' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
-                  </div>
-                  <div className="sh-tile-v is-mono">{maskAddr ? maskDomain(server.address.trim()) : server.address.trim()}</div>
-                </button>
-              ) : (
-                <div className="sh-tile">
-                  <div className="sh-tile-top">
-                    <span className="sh-tile-k"><Globe size={13} />域名</span>
-                  </div>
-                  <div className="sh-tile-v is-mono">—</div>
+              <div
+                className={`sh-tile${server.address?.trim() ? ' is-copyable' : ''}`}
+                role={server.address?.trim() ? 'button' : undefined}
+                tabIndex={server.address?.trim() ? 0 : undefined}
+                title={server.address?.trim() ? (maskAddr ? '点击复制域名' : `点击复制域名：${server.address.trim()}`) : undefined}
+                aria-label={server.address?.trim() ? '复制域名' : undefined}
+                onClick={() => {
+                  const addr = server.address?.trim()
+                  if (addr) copyTileValue(addr)
+                }}
+                onKeyDown={(e) => {
+                  const addr = server.address?.trim()
+                  if (addr && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault()
+                    copyTileValue(addr)
+                  }
+                }}
+              >
+                <div className="sh-tile-top">
+                  <span className="sh-tile-k"><Globe size={13} />域名</span>
+                  <button
+                    type="button"
+                    className="sh-tile-action"
+                    title="编辑域名"
+                    aria-label="编辑域名"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openDomainModal()
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
                 </div>
-              )}
+                <div className="sh-tile-v is-mono">
+                  {server.address?.trim() ? (maskAddr ? maskDomain(server.address.trim()) : server.address.trim()) : '—'}
+                </div>
+              </div>
             </div>
 
             <div className="sh-tile-row sh-tile-row-2">
@@ -758,13 +794,12 @@ export default function ServerHost({
                 <button
                   type="button"
                   className="sh-tile is-copyable"
-                  title={maskAddr ? '点击复制 IPv4' : `复制 IPv4：${server.public_ip.trim()}`}
+                  title={maskAddr ? '点击复制 IPv4' : `点击复制 IPv4：${server.public_ip.trim()}`}
                   aria-label="复制 IPv4"
-                  onClick={() => copyTileValue('ipv4', server.public_ip.trim())}
+                  onClick={() => copyTileValue(server.public_ip.trim())}
                 >
                   <div className="sh-tile-top">
                     <span className="sh-tile-k"><Network size={13} />IPv4</span>
-                    {copiedField === 'ipv4' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
                   </div>
                   <div className="sh-tile-v is-mono">{maskAddr ? maskIPv4(server.public_ip.trim()) : server.public_ip.trim()}</div>
                 </button>
@@ -780,13 +815,12 @@ export default function ServerHost({
                 <button
                   type="button"
                   className="sh-tile is-copyable"
-                  title={maskAddr ? '点击复制 IPv6' : `复制 IPv6：${server.public_ipv6.trim()}`}
+                  title={maskAddr ? '点击复制 IPv6' : `点击复制 IPv6：${server.public_ipv6.trim()}`}
                   aria-label="复制 IPv6"
-                  onClick={() => copyTileValue('ipv6', (server.public_ipv6 || '').trim())}
+                  onClick={() => copyTileValue((server.public_ipv6 || '').trim())}
                 >
                   <div className="sh-tile-top">
                     <span className="sh-tile-k"><Network size={13} />IPv6</span>
-                    {copiedField === 'ipv6' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
                   </div>
                   <div className="sh-tile-v is-mono">{maskAddr ? maskIPv6(server.public_ipv6.trim()) : server.public_ipv6.trim()}</div>
                 </button>
@@ -893,6 +927,26 @@ export default function ServerHost({
           </section>
         </div>
       </RequestState>
+
+      <Modal
+        open={domainOpen}
+        title={`编辑 ${server.name} 域名`}
+        width={MODAL_SM}
+        onCancel={() => setDomainOpen(false)}
+        onOk={() => void onSaveDomain()}
+        confirmLoading={domainSaving}
+      >
+        <Form layout="vertical" onFinish={() => void onSaveDomain()}>
+          <Form.Item label="域名">
+            <Input
+              value={domainVal}
+              onChange={(e) => setDomainVal(e.target.value)}
+              placeholder="留空则使用服务器公网 IP"
+              autoFocus
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         open={cfgOpen}

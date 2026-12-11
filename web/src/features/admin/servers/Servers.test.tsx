@@ -3,7 +3,6 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
 import { createServer, deleteServer, getOverview, getServer, getServersMeta, updateServer } from '../../../lib/api'
-import { copyToClipboard } from '../../../lib/util'
 import type { Server } from '../../../lib/types'
 import { DialogHost, Modal } from '../../../components/kit/dialogs'
 import { message } from '../../../components/kit/feedback'
@@ -14,10 +13,6 @@ vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true
 vi.mock('../../../lib/api', () => ({
   createServer: vi.fn(), deleteServer: vi.fn(), updateServer: vi.fn(), getServer: vi.fn(), getServersMeta: vi.fn(), getOverview: vi.fn(),
   errMsg: (error: Error) => error.message, isCanceledRequest: () => false,
-}))
-vi.mock('../../../lib/util', async (original) => ({
-  ...await original<typeof import('../../../lib/util')>(),
-  copyToClipboard: vi.fn(async () => {}),
 }))
 
 const server = {
@@ -54,36 +49,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); Modal.destroyAll(); vi.unstubAllGlobals() })
 
 describe('server remarks', () => {
-  it('keeps addresses out of the row and shows them in the network popover', async () => {
+  it('keeps addresses and the retired network popover out of the server list row', async () => {
     vi.mocked(getServersMeta).mockResolvedValue(metadata([{ ...server, public_ip: '203.0.113.7', public_ipv6: '2001:db8::7' }]))
     render(<MemoryRouter><Servers /></MemoryRouter>)
     const row = (await screen.findByText('Frankfurt')).closest('.srv-row')
     expect(row?.textContent).not.toContain('203.0.113.7')
     expect(row?.textContent).not.toContain('2001:db8::7')
-    fireEvent.click(screen.getByRole('button', { name: 'Frankfurt 的网络地址' }))
-    expect(await screen.findByText('203.0.113.7')).toBeTruthy()
-    expect(screen.getByText('2001:db8::7')).toBeTruthy()
-    expect(screen.getByText('fra.example.com')).toBeTruthy()
-    expect(screen.getByText('双栈')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '复制 Frankfurt IPv4' }))
-    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('203.0.113.7'))
-  })
-
-  it('copies every address at once', async () => {
-    vi.mocked(getServersMeta).mockResolvedValue(metadata([{ ...server, public_ip: '203.0.113.7', public_ipv6: '2001:db8::7' }]))
-    render(<MemoryRouter><Servers /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Frankfurt 的网络地址' }))
-    fireEvent.click(await screen.findByRole('button', { name: '复制全部地址' }))
-    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('IPv4: 203.0.113.7\nIPv6: 2001:db8::7\n域名: fra.example.com'))
-  })
-
-  it('shows the export domain and no address kind when the agent has not reported yet', async () => {
-    vi.mocked(getServersMeta).mockResolvedValue(metadata([{ ...server, address: 'node.example.com', public_ip: '', public_ipv6: '' }]))
-    render(<MemoryRouter><Servers /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Frankfurt 的网络地址' }))
-    expect(screen.getByText('无地址')).toBeTruthy()
-    expect(screen.getByText('node.example.com')).toBeTruthy()
-    expect(screen.queryByText('尚未上报地址')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Frankfurt 的网络地址' })).toBeNull()
   })
 
   it('no longer offers an address hiding toggle', async () => {

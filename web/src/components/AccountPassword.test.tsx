@@ -95,7 +95,8 @@ describe('self-password token rotation', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /^账号：/ }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '修改密码' }))
     fireEvent.change(screen.getByLabelText(/^当前密码/), { target: { value: 'old-pw' } })
     fireEvent.change(screen.getByLabelText(/^新密码/), { target: { value: 'new-pw' } })
     fireEvent.change(screen.getByLabelText(/^确认新密码/), { target: { value: 'new-pw' } })
@@ -123,7 +124,8 @@ describe('self-password token rotation', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /^账号：/ }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '修改密码' }))
     fireEvent.change(screen.getByLabelText(/^当前密码/), { target: { value: 'old' } })
     fireEvent.change(screen.getByLabelText(/^新密码/), { target: { value: 'a' } })
     fireEvent.change(screen.getByLabelText(/^确认新密码/), { target: { value: 'a' } })
@@ -153,7 +155,8 @@ describe('self-password token rotation', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /^账号：/ }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '修改密码' }))
     fireEvent.change(screen.getByLabelText(/^当前密码/), { target: { value: 'old' } })
     // 25 CJK characters = 75 UTF-8 bytes (> 72 bytes despite 25 chars)
     const tooLongUtf8 = '密'.repeat(25)

@@ -115,10 +115,20 @@ function AccountBar({ scope }: { scope: 'admin' | 'user' }) {
   }
   return <>
     <div className="app-account" role="group" aria-label={`当前账号：${name}，${role}`}>
-      <span className="app-account-name" title={`${name} · ${role}`}>{name}</span>
+      <Dropdown
+        placement="bottomRight"
+        menu={{
+          items: [
+            { key: 'password', icon: <KeyRound />, label: '修改密码', onClick: openPasswordModal },
+          ],
+        }}
+      >
+        <button type="button" className="app-account-name" title={`${name} · ${role}`} aria-label={`账号：${name}`}>
+          {name}
+        </button>
+      </Dropdown>
       <span className="app-account-sep" aria-hidden="true" />
       <ThemeButton scope={scope} />
-      <button type="button" className="app-icon-btn" aria-label="修改密码" title="修改密码" onClick={openPasswordModal}><KeyRound /></button>
       {canInstall && <button type="button" className="app-icon-btn" aria-label="安装到桌面" title="安装到桌面" onClick={() => void install().catch(() => undefined)}><Download /></button>}
       <span className="app-account-sep" aria-hidden="true" />
       <button type="button" className="app-icon-btn" aria-label="退出登录" title="退出登录" onClick={signOut} disabled={leaving}><LogOut /></button>
@@ -188,7 +198,7 @@ export default function AppLayout() {
 
   return <div className="app-shell">
     <header className="app-header">
-      <div className="app-bar">
+      <div className={`app-bar${serverMatch ? ' has-crumb' : ''}`}>
         <Link to={home} className="app-brand"><BrandMark className="app-logo" /><span className="app-brand-name">SingBox Panel</span></Link>
         {serverMatch && <ServerSwitcher id={Number(serverMatch[1])} onPick={(next) => {
           const section = pathname.split('/')[4]

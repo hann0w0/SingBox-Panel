@@ -46,7 +46,9 @@ a { color: inherit; }
 .app-account .app-icon-btn { width: 28px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--console-muted); font-size: 14px; cursor: pointer; }
 .app-account .app-icon-btn:hover:not(:disabled) { color: var(--console-ink); background: var(--console-hover); }
 .app-account .app-icon-btn:disabled { opacity: .5; cursor: default; }
-.app-account-name { max-width: 160px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--console-ink); }
+.app-account-name { max-width: 160px; height: 26px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: 13px; color: var(--console-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.app-account-name:hover { background: var(--console-hover); }
+.app-account-name:focus-visible { outline: 2px solid var(--console-focus); outline-offset: 2px; }
 .app-account-sep { width: 1px; height: 16px; margin: 0 2px; background: var(--console-border); }
 .app-bar-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .app-nav { display: flex; gap: 2px; padding: 0 calc(var(--app-pad) - 10px); overflow-x: auto; scrollbar-width: none; }
@@ -118,7 +120,7 @@ a { color: inherit; }
 @media (max-width: 767px) {
   :root { --app-pad: 16px; }
   .app-bar { height: 52px; }
-  .app-brand-name { display: none; }
+  .app-bar.has-crumb .app-brand-name { display: none; }
   .app-account-name { max-width: 96px; padding: 0 8px; }
   .app-switch-name { max-width: 46vw; }
   .app-main { padding-top: 24px; }

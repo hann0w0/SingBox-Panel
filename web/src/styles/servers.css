@@ -16,6 +16,7 @@
 .srv-address { color: var(--console-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-remark { min-width: 0; color: var(--console-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-version { display: flex; flex-direction: column; gap: 2px; font-size: 13px; min-width: 0; }
+.srv-version > span, .srv-version > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-version small { color: var(--console-faint); font-size: 12px; }
 .srv-up { margin-left: 4px; font-style: normal; color: var(--console-warning); font-weight: 600; }
 .srv-load { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -27,14 +28,13 @@
 .srv-row.is-offline .srv-name a { color: var(--console-muted); }
 
 @media (max-width: 1023px) {
-  .srv-row { grid-template-columns: 20px minmax(160px, 1.6fr) 64px 92px minmax(110px, .9fr) 64px; }
-  .srv-version { display: none; }
+  .srv-row { grid-template-columns: 20px minmax(120px, 1.4fr) 60px minmax(112px, 1fr) 86px minmax(104px, .9fr) auto; gap: 10px; }
 }
 @media (max-width: 767px) {
   .ui-pills-row .ui-pills-actions { flex: 1 1 100%; }
   .srv-row { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: 'drag name status' 'drag rate actions'; gap: 8px 10px; padding: 14px 12px 14px 8px; }
   .srv-drag { grid-area: drag; opacity: .75; }
-  .srv-load { display: none; }
+  .srv-version, .srv-load { display: none; }
   .srv-name { grid-area: name; }
   .srv-status { grid-area: status; justify-self: end; }
   .srv-rate { grid-area: rate; flex-direction: row; gap: 12px; }

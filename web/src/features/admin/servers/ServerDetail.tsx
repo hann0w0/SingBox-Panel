@@ -1202,9 +1202,12 @@ export default function ServerDetail() {
       <ServerHost
         key={`host-${sid}`}
         server={server}
+        busy={busy}
         toolbar={tabToolbar}
         onServerPatch={(patch) => setServer((prev) => (prev ? { ...prev, ...patch } : prev))}
         onInstallSingbox={() => setInstallOpen(true)}
+        onRestartSingbox={confirmRestartSingbox}
+        onInstallAgent={installOrUpgradeAgent}
       />
     ),
     traffic: (

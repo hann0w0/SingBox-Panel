@@ -131,6 +131,7 @@
   gap: 8px;
   flex: none;
 }
+.sh-card-head-icons { gap: 2px; }
 .sh-inline-range { min-width: 78px; }
 .sh-mini-range {
   display: inline-flex;

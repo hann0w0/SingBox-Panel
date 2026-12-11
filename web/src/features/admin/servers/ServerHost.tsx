@@ -9,6 +9,8 @@ import {
   Copy,
   Cpu,
   Download,
+  Eye,
+  EyeOff,
   Gauge,
   Globe,
   Info,
@@ -16,6 +18,7 @@ import {
   Monitor,
   Network,
   Package,
+  RotateCw,
   Settings,
   SlidersHorizontal,
   Terminal,
@@ -113,6 +116,35 @@ function bytesToGBInput(bytes?: number): string {
   return Number((bytes / GB).toFixed(2)).toString()
 }
 
+const MASK_ADDR_KEY = 'singbox-panel:mask-node-addr'
+
+function readMaskedAddrPref(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MASK_ADDR_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function maskIPv4(ip: string): string {
+  const parts = ip.split('.')
+  if (parts.length !== 4) return '•••.•••.•••.•••'
+  return `${parts[0]}.*.*.${parts[3]}`
+}
+
+function maskIPv6(ip: string): string {
+  const parts = ip.split(':').filter(Boolean)
+  if (parts.length <= 2) return '••••:••••'
+  return `${parts[0]}:••••:${parts[parts.length - 1]}`
+}
+
+function maskDomain(domain: string): string {
+  const parts = domain.split('.')
+  if (parts.length >= 3) return `***.${parts.slice(-2).join('.')}`
+  if (parts.length === 2) return `${parts[0].slice(0, 1)}***.${parts[1]}`
+  return '***'
+}
+
 function MiniRangeSwitch({
   value,
   onChange,
@@ -142,13 +174,19 @@ function MiniRangeSwitch({
 
 export default function ServerHost({
   server,
+  busy = '',
   onServerPatch,
   onInstallSingbox,
+  onRestartSingbox,
+  onInstallAgent,
 }: {
   server: Server
+  busy?: string
   toolbar?: HTMLElement | null
   onServerPatch?: (patch: Partial<Server>) => void
   onInstallSingbox?: () => void
+  onRestartSingbox?: () => void
+  onInstallAgent?: () => void
 }) {
   const [usageRange, setUsageRange] = useState<TrafficRange>('24h')
   const [portRange, setPortRange] = useState<TrafficRange>('24h')
@@ -167,6 +205,19 @@ export default function ServerHost({
   const [adjustUpGB, setAdjustUpGB] = useState('')
   const [adjustDownGB, setAdjustDownGB] = useState('')
   const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [maskAddr, setMaskAddr] = useState<boolean>(readMaskedAddrPref)
+
+  const toggleMaskAddr = useCallback(() => {
+    setMaskAddr((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(MASK_ADDR_KEY, next ? '1' : '0')
+      } catch {
+        // Ignore storage restrictions.
+      }
+      return next
+    })
+  }, [])
 
   const copyTileValue = useCallback((field: string, value: string) => {
     void copyToClipboard(value)
@@ -590,7 +641,28 @@ export default function ServerHost({
         <section className="sh-card" aria-label="节点信息">
           <div className="sh-card-head">
             <h3>节点信息</h3>
-            <div className="sh-card-head-ops">
+            <div className="sh-card-head-ops sh-card-head-icons">
+              <Button
+                type="text"
+                size="small"
+                icon={maskAddr ? <EyeOff size={15} /> : <Eye size={15} />}
+                title={maskAddr ? '显示 IP 与域名' : '脱敏 IP 与域名'}
+                aria-label={maskAddr ? '显示 IP 与域名' : '脱敏 IP 与域名'}
+                aria-pressed={maskAddr}
+                onClick={toggleMaskAddr}
+              />
+              {onRestartSingbox && (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<RotateCw size={15} />}
+                  title="重启 sing-box"
+                  aria-label="重启 sing-box"
+                  loading={busy === 'restart'}
+                  disabled={!server.online || !server.singbox_installed || (!!busy && busy !== 'restart')}
+                  onClick={onRestartSingbox}
+                />
+              )}
               {onInstallSingbox && (
                 <Button
                   type="text"
@@ -598,7 +670,20 @@ export default function ServerHost({
                   icon={<Download size={15} />}
                   title={server.singbox_installed ? '安装 / 升级 sing-box' : '安装 sing-box'}
                   aria-label={server.singbox_installed ? '安装 / 升级 sing-box' : '安装 sing-box'}
+                  disabled={!!busy}
                   onClick={onInstallSingbox}
+                />
+              )}
+              {onInstallAgent && (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<Terminal size={15} />}
+                  title={server.online ? '同步 / 升级 Agent' : '安装 Agent'}
+                  aria-label={server.online ? '同步 / 升级 Agent' : '安装 Agent'}
+                  loading={busy === 'agent'}
+                  disabled={!!busy && busy !== 'agent'}
+                  onClick={onInstallAgent}
                 />
               )}
             </div>
@@ -648,15 +733,15 @@ export default function ServerHost({
                 <button
                   type="button"
                   className="sh-tile is-copyable"
-                  title={`复制域名：${server.address.trim()}`}
-                  aria-label={`复制域名 ${server.address.trim()}`}
+                  title={maskAddr ? '点击复制域名' : `复制域名：${server.address.trim()}`}
+                  aria-label="复制域名"
                   onClick={() => copyTileValue('domain', server.address.trim())}
                 >
                   <div className="sh-tile-top">
                     <span className="sh-tile-k"><Globe size={13} />域名</span>
                     {copiedField === 'domain' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
                   </div>
-                  <div className="sh-tile-v is-mono">{server.address.trim()}</div>
+                  <div className="sh-tile-v is-mono">{maskAddr ? maskDomain(server.address.trim()) : server.address.trim()}</div>
                 </button>
               ) : (
                 <div className="sh-tile">
@@ -673,15 +758,15 @@ export default function ServerHost({
                 <button
                   type="button"
                   className="sh-tile is-copyable"
-                  title={`复制 IPv4：${server.public_ip.trim()}`}
-                  aria-label={`复制 IPv4 ${server.public_ip.trim()}`}
+                  title={maskAddr ? '点击复制 IPv4' : `复制 IPv4：${server.public_ip.trim()}`}
+                  aria-label="复制 IPv4"
                   onClick={() => copyTileValue('ipv4', server.public_ip.trim())}
                 >
                   <div className="sh-tile-top">
                     <span className="sh-tile-k"><Network size={13} />IPv4</span>
                     {copiedField === 'ipv4' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
                   </div>
-                  <div className="sh-tile-v is-mono">{server.public_ip.trim()}</div>
+                  <div className="sh-tile-v is-mono">{maskAddr ? maskIPv4(server.public_ip.trim()) : server.public_ip.trim()}</div>
                 </button>
               ) : (
                 <div className="sh-tile">
@@ -695,15 +780,15 @@ export default function ServerHost({
                 <button
                   type="button"
                   className="sh-tile is-copyable"
-                  title={`复制 IPv6：${server.public_ipv6.trim()}`}
-                  aria-label={`复制 IPv6 ${server.public_ipv6.trim()}`}
+                  title={maskAddr ? '点击复制 IPv6' : `复制 IPv6：${server.public_ipv6.trim()}`}
+                  aria-label="复制 IPv6"
                   onClick={() => copyTileValue('ipv6', (server.public_ipv6 || '').trim())}
                 >
                   <div className="sh-tile-top">
                     <span className="sh-tile-k"><Network size={13} />IPv6</span>
                     {copiedField === 'ipv6' ? <Check size={12} className="sh-tile-copy" /> : <Copy size={12} className="sh-tile-copy" />}
                   </div>
-                  <div className="sh-tile-v is-mono">{server.public_ipv6.trim()}</div>
+                  <div className="sh-tile-v is-mono">{maskAddr ? maskIPv6(server.public_ipv6.trim()) : server.public_ipv6.trim()}</div>
                 </button>
               ) : (
                 <div className="sh-tile">

@@ -224,6 +224,78 @@ service_disable() {
   fi
 }
 
+http_date_to_iso() {
+  printf '%s\n' "$1" | awk '
+    {
+      gsub(/\r/, "")
+      if (NF < 5) exit 1
+      d = $2 + 0
+      m = tolower($3)
+      y = $4
+      t = $5
+      if (m == "jan") mn = "01"
+      else if (m == "feb") mn = "02"
+      else if (m == "mar") mn = "03"
+      else if (m == "apr") mn = "04"
+      else if (m == "may") mn = "05"
+      else if (m == "jun") mn = "06"
+      else if (m == "jul") mn = "07"
+      else if (m == "aug") mn = "08"
+      else if (m == "sep") mn = "09"
+      else if (m == "oct") mn = "10"
+      else if (m == "nov") mn = "11"
+      else if (m == "dec") mn = "12"
+      else exit 1
+      if (d < 1 || d > 31 || y !~ /^[0-9][0-9][0-9][0-9]$/ || t !~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/) exit 1
+      printf "%s-%s-%02d %s\n", y, mn, d, t
+    }
+  '
+}
+
+verify_time_via_https() {
+  HTTP_TIME_STATUS=""
+  http_date="$(curl_agent -D - -o /dev/null --max-time 10 "$URL/api/health" 2>/dev/null | awk '
+    {
+      gsub(/\r/, "")
+      if (tolower($0) ~ /^date:[[:space:]]*/) {
+        sub(/^[^:]*:[[:space:]]*/, "")
+        last = $0
+      }
+    }
+    END { if (last != "") print last }
+  ' || true)"
+  [ -n "$http_date" ] || return 1
+  iso_utc="$(http_date_to_iso "$http_date" 2>/dev/null || true)"
+  [ -n "$iso_utc" ] || return 1
+  remote_epoch="$(date -u -d "$iso_utc" +%s 2>/dev/null || true)"
+  local_epoch="$(date -u +%s 2>/dev/null || true)"
+  case "$remote_epoch$local_epoch" in
+    *[!0-9]*|'') return 1 ;;
+  esac
+  drift=$((local_epoch - remote_epoch))
+  abs_drift=${drift#-}
+  if [ "$abs_drift" -le 15 ]; then
+    HTTP_TIME_STATUS="HTTPS 校验通过，偏差 ${abs_drift}s"
+    return 0
+  fi
+  if date -u -s "$iso_utc" >/dev/null 2>&1; then
+    local_epoch="$(date -u +%s 2>/dev/null || true)"
+    case "$local_epoch" in
+      *[!0-9]*|'') ;;
+      *)
+        drift=$((local_epoch - remote_epoch))
+        abs_drift=${drift#-}
+        if [ "$abs_drift" -le 15 ]; then
+          HTTP_TIME_STATUS="已通过主控 HTTPS 校准"
+          return 0
+        fi
+        ;;
+    esac
+  fi
+  HTTP_TIME_STATUS="与主控 HTTPS 时间偏差 ${abs_drift}s"
+  return 1
+}
+
 sync_time_utc() {
   ui_step 2 "更新软件包并安装 chrony"
   pkg_err=""
@@ -294,6 +366,7 @@ sync_time_utc() {
 
   sync_ok=0
   sync_err=""
+  sync_note=""
   if command -v chronyc >/dev/null 2>&1; then
     tracking="$(chronyc tracking 2>/dev/null || true)"
     if [ -n "$tracking" ] && printf '%s\n' "$tracking" | grep -Eq 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
@@ -301,7 +374,7 @@ sync_time_utc() {
     else
       chronyc -a burst 4/4 >/dev/null 2>&1 || true
       sync_try=0
-      while [ "$sync_try" -lt 15 ]; do
+      while [ "$sync_try" -lt 8 ]; do
         sleep 1
         tracking="$(chronyc tracking 2>/dev/null || true)"
         if [ -n "$tracking" ] && printf '%s\n' "$tracking" | grep -Eq 'Leap status[[:space:]]*:[[:space:]]*Normal'; then
@@ -320,8 +393,22 @@ sync_time_utc() {
     sync_err="未检测到 chronyc，无法验证时间同步"
   fi
 
+  if [ "$sync_ok" != "1" ]; then
+    if verify_time_via_https; then
+      sync_ok=1
+      sync_err=""
+      sync_note="$HTTP_TIME_STATUS"
+    elif [ -n "$HTTP_TIME_STATUS" ]; then
+      sync_err="chrony 暂未完成 NTP 同步，且${HTTP_TIME_STATUS}（可能 UDP 123 被拦截或容器权限受限）"
+    fi
+  fi
+
   if [ "$tz_ok" = "1" ] && [ "$sync_ok" = "1" ]; then
-    ui_ok "UTC 时区与时间同步已验证" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    if [ -n "$sync_note" ]; then
+      ui_ok "UTC 时区与时间同步已验证" "$(date -u '+%Y-%m-%d %H:%M:%S UTC') · $sync_note"
+    else
+      ui_ok "UTC 时区与时间同步已验证" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    fi
   else
     err_detail=""
     if [ "$tz_ok" != "1" ]; then

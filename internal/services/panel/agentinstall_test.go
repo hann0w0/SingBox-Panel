@@ -56,6 +56,9 @@ func TestAgentInstallScriptSyntaxAndTransactionalRollback(t *testing.T) {
 		`chronyc -a burst 4/4`,
 		`chronyc -a makestep`,
 		`chronyc tracking`,
+		`http_date_to_iso`,
+		`verify_time_via_https`,
+		`$URL/api/health`,
 		`ui_bar`,
 		`wait_any_key`,
 		`按任意键退出...`,
@@ -246,5 +249,40 @@ func TestAgentArtifactAuthenticationRequiresFixedToken(t *testing.T) {
 				t.Fatalf("status = %d", status)
 			}
 		})
+	}
+}
+
+func TestAgentInstallScriptHTTPDateParser(t *testing.T) {
+	start := strings.Index(agentInstallScript, "http_date_to_iso() {")
+	end := strings.Index(agentInstallScript, "\nverify_time_via_https() {")
+	if start < 0 || end <= start {
+		t.Fatal("could not locate http_date_to_iso helper in agentInstallScript")
+	}
+	helper := agentInstallScript[start:end]
+
+	cases := []struct {
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{input: "Fri, 11 Dec 2026 00:42:53 GMT", want: "2026-12-11 00:42:53"},
+		{input: "Sun, 5 Jan 2025 09:05:01 GMT\r", want: "2025-01-05 09:05:01"},
+		{input: "not-a-date", wantErr: true},
+	}
+	for _, tc := range cases {
+		script := helper + "\nhttp_date_to_iso \"$1\"\n"
+		out, err := exec.Command("sh", "-c", script, "_", tc.input).CombinedOutput()
+		if tc.wantErr {
+			if err == nil {
+				t.Fatalf("input %q succeeded with %q, want error", tc.input, strings.TrimSpace(string(out)))
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("input %q failed: %v (%s)", tc.input, err, out)
+		}
+		if got := strings.TrimSpace(string(out)); got != tc.want {
+			t.Fatalf("input %q = %q, want %q", tc.input, got, tc.want)
+		}
 	}
 }

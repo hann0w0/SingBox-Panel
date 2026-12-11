@@ -455,25 +455,25 @@
   .sh-meter:nth-child(4) { border-top: 1px solid var(--console-border); }
 }
 @media (max-width: 640px) {
-  .sh-page { gap: 12px; }
-  .sh-meter { padding: 12px 14px; gap: 6px; }
-  .sh-meter-val { font-size: 18px; }
+  .sh-page { gap: 10px; }
+  .sh-meter { padding: 10px 12px; gap: 4px; }
+  .sh-meter-val { font-size: 16px; }
   .sh-meter-sub { font-size: 11px; }
-  .sh-card { padding: 14px; }
-  .sh-card-head { margin-bottom: 10px; flex-wrap: wrap; row-gap: 6px; }
-  .sh-tile-stack { gap: 8px; }
-  .sh-tile-row { gap: 8px; }
-  .sh-tile-row.sh-m-stack { grid-template-columns: 1fr; }
-  .sh-tile { padding: 9px 10px; gap: 4px; }
-  .sh-tile-v { font-size: 12.5px; }
-  .sh-tile-v.is-lg { font-size: 14px; }
+  .sh-card { padding: 12px; }
+  .sh-card-head { margin-bottom: 8px; min-height: 24px; flex-wrap: wrap; row-gap: 4px; }
+  .sh-tile-stack { gap: 6px; }
+  .sh-tile-row { gap: 6px; }
+  .sh-tile { padding: 7px 9px; gap: 2px; }
+  .sh-tile-k { font-size: 11px; }
+  .sh-tile-v { font-size: 12px; }
+  .sh-tile-v.is-lg { font-size: 13.5px; }
   .sh-rate-pair {
     display: inline-flex;
     flex-direction: row;
     align-items: baseline;
     flex-wrap: nowrap;
     gap: 12px;
-    font-size: 12.5px;
+    font-size: 12px;
     line-height: 1.4;
   }
   .sh-port-table th:nth-child(3),

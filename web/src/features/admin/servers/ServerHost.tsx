@@ -618,30 +618,28 @@ export default function ServerHost({
               </div>
             </div>
 
-            <div className="sh-tile-row sh-tile-row-2 sh-m-stack">
-              <div className="sh-tile">
-                <div className="sh-tile-top">
-                  <span className="sh-tile-k"><Gauge size={13} />网络速率</span>
-                </div>
-                <div className="sh-rate-pair">
-                  <span className="sh-rate-up">↑ {formatRate(liveHostUp)}</span>
-                  <span className="sh-rate-down">↓ {formatRate(liveHostDown)}</span>
-                </div>
+            <div className="sh-tile">
+              <div className="sh-tile-top">
+                <span className="sh-tile-k"><Gauge size={13} />网络速率</span>
               </div>
+              <div className="sh-rate-pair">
+                <span className="sh-rate-up">↑ {formatRate(liveHostUp)}</span>
+                <span className="sh-rate-down">↓ {formatRate(liveHostDown)}</span>
+              </div>
+            </div>
+
+            <div className="sh-tile-row sh-tile-row-3">
               <div className="sh-tile">
                 <div className="sh-tile-top">
                   <span className="sh-tile-k"><Network size={13} />监听网卡</span>
                 </div>
                 <div className="sh-tile-v is-mono">{interfacesText}</div>
               </div>
-            </div>
-
-            <div className="sh-tile-row sh-tile-row-2">
               <div className="sh-tile">
                 <div className="sh-tile-top">
                   <span className="sh-tile-k"><Calendar size={13} />重置周期</span>
                 </div>
-                <div className="sh-tile-v">
+                <div className="sh-tile-v" title={`每月 ${hostData?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · ${formatDateUTC(hostData?.next_reset)}`}>
                   每月 {hostData?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · {formatDateUTC(hostData?.next_reset)}
                 </div>
               </div>
@@ -738,7 +736,7 @@ export default function ServerHost({
               </div>
             </div>
 
-            <div className="sh-tile-row sh-tile-row-2 sh-m-stack">
+            <div className="sh-tile-row sh-tile-row-2">
               <div className="sh-tile">
                 <div className="sh-tile-top">
                   <span className="sh-tile-k"><Activity size={13} />Agent</span>
@@ -789,7 +787,7 @@ export default function ServerHost({
               </div>
             </div>
 
-            <div className="sh-tile-row sh-tile-row-2 sh-m-stack">
+            <div className="sh-tile-row sh-tile-row-2">
               {server.public_ip?.trim() ? (
                 <button
                   type="button"

@@ -372,11 +372,12 @@ func fileChecksum(path string) (string, error) {
 
 // installCommand returns a command containing only a short-lived, one-time
 // registration code. The long-lived Agent token is exchanged over HTTPS and
-// therefore never lands in shell history or the process argument list.
+// therefore never lands in shell history or the process argument list. It falls
+// back from curl to wget so minimal systems like Alpine work out of the box.
 func installCommand(baseURL, code string) string {
 	baseURL = strings.TrimRight(baseURL, "/")
 	scriptURL := shellArg(baseURL + "/api/agent/install.sh")
-	return fmt.Sprintf("curl -fsSL %s | sh -s -- --code %s", scriptURL, shellArg(code))
+	return fmt.Sprintf(`sh -c 'if command -v curl >/dev/null 2>&1; then curl -fsSL "$1"; else wget -qO- "$1"; fi | sh -s -- --code "$2"' _ %s %s`, scriptURL, shellArg(code))
 }
 
 // shellArg omits single quotes for safe URL/code tokens so the copied one-liner

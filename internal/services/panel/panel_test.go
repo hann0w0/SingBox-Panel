@@ -565,13 +565,13 @@ func TestInstallCommandQuotesEveryArgument(t *testing.T) {
 	if strings.Count(command, "\n") != 0 || strings.Count(command, shellQuote(code)) != 1 {
 		t.Fatalf("install command is not a single short line: %s", command)
 	}
-	for _, required := range []string{"curl -fsSL", "| sh -s -- --code"} {
+	for _, required := range []string{"curl -fsSL", "wget -qO-", "| sh -s -- --code"} {
 		if !strings.Contains(command, required) {
 			t.Fatalf("install command missing bootstrap step %q: %s", required, command)
 		}
 	}
 	clean := installCommand("https://node.example.com", "abc123")
-	if want := "curl -fsSL https://node.example.com/api/agent/install.sh | sh -s -- --code abc123"; clean != want {
+	if want := `sh -c 'if command -v curl >/dev/null 2>&1; then curl -fsSL "$1"; else wget -qO- "$1"; fi | sh -s -- --code "$2"' _ https://node.example.com/api/agent/install.sh abc123`; clean != want {
 		t.Fatalf("clean install command = %q, want %q", clean, want)
 	}
 	cmd := exec.Command("sh", "-n")

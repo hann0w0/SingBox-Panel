@@ -45,7 +45,10 @@ type updateMonitorSettingsReq struct {
 
 func (a *App) updateMonitorSettings(c *gin.Context) {
 	var req updateMonitorSettingsReq
-	if err := c.ShouldBindJSON(&req); err != nil || req.HostMonitorEnabled == nil {
+	if !bindJSON(c, &req) {
+		return
+	}
+	if req.HostMonitorEnabled == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
@@ -77,37 +80,51 @@ func validLatencyType(t string) bool {
 }
 
 func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.LatencySample, now time.Time) error {
-	if len(samples) == 0 {
+	if len(samples) == 0 || len(samples) > 256 {
 		return nil
 	}
-	rows := make([]model.LatencyRecord, 0, len(samples))
-	for _, s := range samples {
-		if s.TaskID == 0 {
-			continue
+	return db.Transaction(func(tx *gorm.DB) error {
+		ids := make([]uint, 0, len(samples))
+		for _, sample := range samples {
+			ids = append(ids, sample.TaskID)
 		}
-		ts := now.UTC()
-		if s.SampledAt > 0 {
-			cand := time.Unix(s.SampledAt, 0).UTC()
-			if !cand.Before(now.UTC().Add(-10*time.Minute)) && !cand.After(now.UTC().Add(2*time.Minute)) {
-				ts = cand
+		var tasks []model.LatencyTask
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("enabled = ? AND id IN ?", true, ids).Find(&tasks).Error; err != nil {
+			return err
+		}
+		allowed := make(map[uint]bool, len(tasks))
+		for _, task := range tasks {
+			allowed[task.ID] = task.AppliesToServer(serverID)
+		}
+		rows := make([]model.LatencyRecord, 0, len(samples))
+		for _, s := range samples {
+			if !allowed[s.TaskID] {
+				continue
 			}
+			ts := now.UTC()
+			if s.SampledAt > 0 {
+				cand := time.Unix(s.SampledAt, 0).UTC()
+				if !cand.Before(now.UTC().Add(-10*time.Minute)) && !cand.After(now.UTC().Add(2*time.Minute)) {
+					ts = cand
+				}
+			}
+			ms := s.LatencyMs
+			if s.Loss || ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
+				ms = -1
+			}
+			rows = append(rows, model.LatencyRecord{
+				ServerID:  serverID,
+				TaskID:    s.TaskID,
+				LatencyMs: ms,
+				Loss:      s.Loss || ms < 0,
+				SampledAt: ts,
+			})
 		}
-		ms := s.LatencyMs
-		if s.Loss || ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
-			ms = -1
+		if len(rows) == 0 {
+			return nil
 		}
-		rows = append(rows, model.LatencyRecord{
-			ServerID:  serverID,
-			TaskID:    s.TaskID,
-			LatencyMs: ms,
-			Loss:      s.Loss || ms < 0,
-			SampledAt: ts,
-		})
-	}
-	if len(rows) == 0 {
-		return nil
-	}
-	return db.CreateInBatches(&rows, 100).Error
+		return tx.CreateInBatches(&rows, 100).Error
+	})
 }
 
 func (a *App) latencySpecsForServer(serverID uint) ([]protocol.LatencyTaskSpec, error) {
@@ -209,8 +226,7 @@ func (a *App) listLatencyTasks(c *gin.Context) {
 
 func (a *App) createLatencyTask(c *gin.Context) {
 	var req latencyTaskReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	if !bindJSON(c, &req) || rejectTooManyIDs(c, req.ServerIDs) {
 		return
 	}
 	name, typ, target, interval, msg := validateLatencyTaskReq(req)
@@ -232,11 +248,8 @@ func (a *App) createLatencyTask(c *gin.Context) {
 		Target:      target,
 		IntervalSec: interval,
 		AllServers:  allServers,
-		ServerIDs:   req.ServerIDs,
+		ServerIDs:   normalizedIDs(req.ServerIDs),
 		Enabled:     enabled,
-	}
-	if task.ServerIDs == nil {
-		task.ServerIDs = []uint{}
 	}
 	if err := a.db.Create(&task).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -257,8 +270,7 @@ func (a *App) updateLatencyTask(c *gin.Context) {
 		return
 	}
 	var req latencyTaskReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	if !bindJSON(c, &req) || rejectTooManyIDs(c, req.ServerIDs) {
 		return
 	}
 	name, typ, target, interval, msg := validateLatencyTaskReq(req)
@@ -274,7 +286,7 @@ func (a *App) updateLatencyTask(c *gin.Context) {
 		task.AllServers = *req.AllServers
 	}
 	if req.ServerIDs != nil {
-		task.ServerIDs = req.ServerIDs
+		task.ServerIDs = normalizedIDs(req.ServerIDs)
 	}
 	if req.Enabled != nil {
 		task.Enabled = *req.Enabled
@@ -293,10 +305,10 @@ func (a *App) deleteLatencyTask(c *gin.Context) {
 		return
 	}
 	if err := a.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("task_id = ?", id).Delete(&model.LatencyRecord{}).Error; err != nil {
+		if err := tx.Delete(&model.LatencyTask{}, id).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.LatencyTask{}, id).Error
+		return tx.Where("task_id = ?", id).Delete(&model.LatencyRecord{}).Error
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

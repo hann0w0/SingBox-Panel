@@ -43,7 +43,7 @@ func TestPrivateOutboundRejectsPrivateDNSAndRollsBackFailedForwardApply(t *testi
 		if host == "rebind.example" {
 			return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
 		}
-		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		return prevLookup(context.Background(), host)
 	}
 	t.Cleanup(func() { lookupPrivateOutboundIPAddrs = prevLookup })
 
@@ -280,8 +280,8 @@ func TestUserOutboundImportDeduplicatesDNSAndRateLimits(t *testing.T) {
 	expiredCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	before := atomic.LoadInt32(&lookups)
-	if validator.forbidden(expiredCtx, "never-looked-up.example") {
-		t.Fatal("expired context unexpectedly marked host forbidden")
+	if !validator.forbidden(expiredCtx, "never-looked-up.example") {
+		t.Fatal("expired context accepted unresolved host")
 	}
 	if atomic.LoadInt32(&lookups) != before {
 		t.Fatal("expired context should not invoke DNS lookup")
@@ -301,10 +301,9 @@ func TestUserOutboundImportDeduplicatesDNSAndRateLimits(t *testing.T) {
 		t.Fatalf("expected 429 with Retry-After after burst, got %d headers=%v body=%s", throttled.Code, throttled.Header(), throttled.Body.String())
 	}
 
-	// Compatibility constraint: documentation domains and DNS lookup errors stay allowed (fail-open).
-	lookupPrivateOutboundIPAddrs = prevLookup
-	if forbiddenPrivateOutboundHostContext(context.Background(), "landing.example.com") {
-		t.Fatal("documentation domain should remain allowed")
+	lookupPrivateOutboundIPAddrs = resolvePrivateOutboundHost
+	if !forbiddenPrivateOutboundHostContext(context.Background(), "landing.example.com") {
+		t.Fatal("unresolved destination accepted")
 	}
 }
 
@@ -384,5 +383,16 @@ func TestCreateUserForwardChecksPermissionBeforeManagedModeAndRedactsApplyError(
 	}
 	if strings.Contains(failResp.Body.String(), "internal-secret-path") || strings.Contains(failResp.Body.String(), `"apply_error"`) {
 		t.Fatalf("raw apply_error leaked to normal user: %s", failResp.Body.String())
+	}
+}
+
+// Documentation names in the test suite stand for public upstreams. Keep
+// fixtures independent of DNS while exercising real address validation.
+func init() {
+	lookupPrivateOutboundIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if isDocumentationDomain(host) {
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		}
+		return resolvePrivateOutboundHost(ctx, host)
 	}
 }

@@ -18,7 +18,9 @@ const (
 	maxUserOutboundImportPeers             = 4096
 )
 
-var lookupPrivateOutboundIPAddrs = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+var lookupPrivateOutboundIPAddrs = resolvePrivateOutboundHost
+
+func resolvePrivateOutboundHost(ctx context.Context, host string) ([]net.IPAddr, error) {
 	if isDocumentationDomain(host) {
 		return nil, &net.DNSError{Err: "documentation domain", Name: host, IsNotFound: true}
 	}
@@ -92,23 +94,20 @@ func forbiddenPrivateOutboundHostWithCache(ctx context.Context, raw string, cach
 		ctx = context.Background()
 	}
 	if ctx.Err() != nil {
-		return false
+		return true
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, privateOutboundDNSValidationTimeout)
 	defer cancel()
-	forbidden := false
-	if addrs, lookupErr := lookupPrivateOutboundIPAddrs(lookupCtx, normalized); lookupErr == nil && len(addrs) > 0 {
-		ips := make([]net.IP, 0, len(addrs))
-		for _, addr := range addrs {
-			ips = append(ips, addr.IP)
-		}
-		if requirePublicSubscriptionIPs(ips) != nil {
-			forbidden = true
-		}
+	addrs, err := lookupPrivateOutboundIPAddrs(lookupCtx, normalized)
+	if err != nil || len(addrs) == 0 || lookupCtx.Err() != nil {
+		return true
 	}
-	// Cache the verdict only when the parent budget/context is still alive so a
-	// canceled or expired lookup does not poison later evaluations.
-	if cache != nil && ctx.Err() == nil {
+	ips := make([]net.IP, 0, len(addrs))
+	for _, addr := range addrs {
+		ips = append(ips, addr.IP)
+	}
+	forbidden := requirePublicSubscriptionIPs(ips) != nil
+	if cache != nil {
 		cache[normalized] = forbidden
 	}
 	return forbidden

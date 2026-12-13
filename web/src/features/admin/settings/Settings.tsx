@@ -219,8 +219,11 @@ export default function Settings() {
     try {
       const auth = await startOneDriveAuth(controller.signal)
       if (generation !== authGeneration.current) return
-      setAuthPending(auth)
       const target = auth.verification_uri_complete || auth.verification_uri
+      if (!URL.canParse(target) || new URL(target).protocol !== 'https:') {
+        throw new Error('OneDrive 授权地址无效')
+      }
+      setAuthPending(auth)
       window.open(target, '_blank', 'noopener,noreferrer')
       pollCloudAuth(auth.session_id, auth.interval || 5, generation)
     } catch (e) {

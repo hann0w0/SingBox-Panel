@@ -84,6 +84,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           : type === 'link'
             ? 'link'
             : 'outline'
+    if (href) {
+      const base = 'https://localhost/'
+      const allowed = URL.canParse(href, base) && ['http:', 'https:', 'mailto:', 'tel:'].includes(new URL(href, base).protocol)
+      disabled = disabled || !allowed
+    }
     if (href)
       return (
         <a

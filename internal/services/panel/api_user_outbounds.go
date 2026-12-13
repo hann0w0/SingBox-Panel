@@ -164,7 +164,7 @@ func (a *App) importUserOutbound(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
-	if u.Role != model.RoleAdmin && (!userActive(&u) || !u.ForwardingEnabled) {
+	if !userActive(&u) || !u.ForwardingEnabled {
 		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
 		return
 	}
@@ -292,7 +292,7 @@ func (a *App) importUserOutbound(c *gin.Context) {
 		if err := tx.First(&u, currentUID(c)).Error; err != nil {
 			return err
 		}
-		if u.Role != model.RoleAdmin && (!userActive(&u) || !u.ForwardingEnabled) {
+		if !userActive(&u) || !u.ForwardingEnabled {
 			statusCode = http.StatusForbidden
 			return fmt.Errorf("账号不可用或尚未开启转发权限")
 		}
@@ -340,7 +340,7 @@ func (a *App) previewUserOutbound(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
-	if u.Role != model.RoleAdmin && (!userActive(&u) || !u.ForwardingEnabled) {
+	if !userActive(&u) || !u.ForwardingEnabled {
 		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
 		return
 	}
@@ -410,7 +410,7 @@ func (a *App) createUserOutbound(c *gin.Context) {
 			statusCode = http.StatusNotFound
 			return fmt.Errorf("user not found")
 		}
-		if u.Role != model.RoleAdmin && (!userActive(&u) || !u.ForwardingEnabled) {
+		if !userActive(&u) || !u.ForwardingEnabled {
 			statusCode = http.StatusForbidden
 			return fmt.Errorf("账号不可用或尚未开启转发权限")
 		}

@@ -348,23 +348,34 @@ function LiveRateValue({ store, part }: { store: LiveRateStore; part: 'download'
 
 // LiveChart owns its own SSE subscription and rolling window so a 3s traffic
 // sample only re-renders this panel, never the historical chart or port table.
-const LiveChart = memo(function LiveChart({ serverId, rateStore }: { serverId: number; rateStore: LiveRateStore }) {
+type StatusHandler = (message: SSEMessage) => void
+
+const LiveChart = memo(function LiveChart({ serverId, rateStore, onStatus }: {
+  serverId: number
+  rateStore: LiveRateStore
+  onStatus?: StatusHandler
+}) {
   const [livePoints, setLivePoints] = useState<TrafficPoint[]>([])
   const [sample, setSample] = useState<{ point: TrafficPoint; sampledAt: number } | null>(null)
   const [clock, setClock] = useState(() => performance.now())
   const liveUrl = useMemo(() => `/api/admin/servers/${serverId}/traffic/live`, [serverId])
 
   const onSSEMessage = useCallback((msg: SSEMessage) => {
-    if (msg.kind !== 'traffic' || !Number.isFinite(msg.ts)) return
+    if (msg.kind !== 'traffic') {
+      onStatus?.(msg)
+      return
+    }
+    if (!Number.isFinite(msg.ts)) return
     const date = new Date(msg.ts)
     if (Number.isNaN(date.getTime())) return
-    const snap = msg.data as any
+    const snap = msg.data as { upload_rate?: unknown; download_rate?: unknown } | null
+    const rate = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
     const age = typeof msg.age_ms === 'number' && Number.isFinite(msg.age_ms) && msg.age_ms >= 0 ? msg.age_ms : 0
     const point: TrafficPoint = {
       time: date.toISOString(),
       upload: 0, download: 0,
-      upload_rate: snap?.upload_rate || 0,
-      download_rate: snap?.download_rate || 0,
+      upload_rate: rate(snap?.upload_rate),
+      download_rate: rate(snap?.download_rate),
       tcp_connections: 0, udp_connections: 0,
     }
     // The panel's age includes backlog/queue time. Local elapsed time uses a
@@ -375,7 +386,7 @@ const LiveChart = memo(function LiveChart({ serverId, rateStore }: { serverId: n
       next.push(point)
       return next
     })
-  }, [])
+  }, [onStatus])
 
   const { connected } = useSSE(liveUrl, true, onSSEMessage)
 
@@ -433,7 +444,7 @@ const bytesSorter = <T extends { upload: number; download: number }>(key: 'uploa
 // ServerTraffic renders the traffic page for one node: headline totals, live
 // rate, history and the per-inbound breakdown. titleExtra (the host selector)
 // sits in the page header next to the range control.
-export default function ServerTraffic({ serverId, toolbar }: { serverId: number; toolbar?: HTMLElement | null }) {
+export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverId: number; toolbar?: HTMLElement | null; onStatus?: StatusHandler }) {
   const screens = Grid.useBreakpoint()
   const compact = !screens.md
   const [data, setData] = useState<TrafficSeries | null>(null)
@@ -523,7 +534,7 @@ export default function ServerTraffic({ serverId, toolbar }: { serverId: number;
       />
 
       <div className="tr-grid">
-        <LiveChart key={serverId} serverId={serverId} rateStore={rateStore} />
+        <LiveChart key={serverId} serverId={serverId} rateStore={rateStore} onStatus={onStatus} />
         <section className="ui-card tr-panel">
           <header className="tr-panel-head">
             <h3>

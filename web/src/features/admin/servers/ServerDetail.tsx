@@ -103,7 +103,7 @@ export default function ServerDetail() {
     if (!patch) return
     setServer((prev) => (prev && prev.id === patch.server_id ? mergeServerLiveStatus(prev, patch) : prev))
   }, [])
-  const liveEnabled = parsedSid !== null && section !== 'logs'
+  const liveEnabled = parsedSid !== null && section !== 'logs' && section !== 'traffic'
   useSSE(liveEnabled ? `/api/admin/servers/${sid}/traffic/live` : '', liveEnabled, onSSEMessage)
   const [pageLoading, setPageLoading] = useState(parsedSid !== null)
   const [loadError, setLoadError] = useState<string | null>(parsedSid === null ? '服务器不存在' : null)
@@ -1213,6 +1213,7 @@ export default function ServerDetail() {
     traffic: (
       <ServerTraffic
         key={`traffic-${sid}`}
+        onStatus={onSSEMessage}
         serverId={sid}
         toolbar={tabToolbar}
       />

@@ -67,7 +67,8 @@ type trafficSampler struct {
 	configValue     localTrafficConfig
 
 	// Whole-host non-virtual NIC sampling state (independent of sing-box).
-	hostNetReader    func() (uploadTotal, downloadTotal uint64, interfaces []string, ok bool)
+	hostNetReader    func() hostCounters
+	hostPrevious     hostCounters
 	hostAvailable    bool
 	hostHaveSample   bool
 	hostLastUpload   uint64
@@ -314,8 +315,9 @@ func (s *trafficSampler) pollHostNet(now time.Time) {
 	if reader == nil {
 		return
 	}
-	up, down, ifaces, ok := reader()
-	if !ok {
+	counters := reader()
+	if len(counters) == 0 {
+
 		s.mu.Lock()
 		s.hostAvailable = false
 		s.hostUploadRate = 0
@@ -323,22 +325,29 @@ func (s *trafficSampler) pollHostNet(now time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	s.ingestHostNet(up, down, ifaces, now)
+	s.ingestHostNet(counters, now)
 }
 
-func (s *trafficSampler) ingestHostNet(uploadTotal, downloadTotal uint64, interfaces []string, now time.Time) {
+func (s *trafficSampler) ingestHostNet(counters hostCounters, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.hostHaveSample && (uploadTotal < s.hostLastUpload || downloadTotal < s.hostLastDownload) {
-		// Counter reset (host reboot or interface reset): treat current counters as new baseline.
-		s.hostLastUpload = 0
-		s.hostLastDownload = 0
+	var uploadTotal, downloadTotal, upDelta, downDelta uint64
+	interfaces := make([]string, 0, len(counters))
+	for name, current := range counters {
+		uploadTotal += current.Upload
+		downloadTotal += current.Download
+		interfaces = append(interfaces, name)
+		// A new interface may already have years of traffic. Only compare
+		// consecutive readings of the same interface, independently per direction.
+		if previous, ok := s.hostPrevious[name]; ok {
+			upDelta += counterDelta(current.Upload, previous.Upload)
+			downDelta += counterDelta(current.Download, previous.Download)
+		}
 	}
-	var upDelta, downDelta uint64
+	sort.Strings(interfaces)
+	s.hostPrevious = counters
 	var upRate, downRate uint64
 	if s.hostHaveSample {
-		upDelta = counterDelta(uploadTotal, s.hostLastUpload)
-		downDelta = counterDelta(downloadTotal, s.hostLastDownload)
 		if now.After(s.hostLastSample) {
 			secs := now.Sub(s.hostLastSample).Seconds()
 			if secs > 0 {
@@ -361,7 +370,7 @@ func (s *trafficSampler) ingestHostNet(uploadTotal, downloadTotal uint64, interf
 	s.hostAvailable = true
 	s.hostUploadRate = upRate
 	s.hostDownloadRate = downRate
-	s.hostInterfaces = append([]string(nil), interfaces...)
+	s.hostInterfaces = interfaces
 }
 
 // ingest folds one /connections response into the sampler state.

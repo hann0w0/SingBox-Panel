@@ -2,7 +2,6 @@ package agent
 
 import (
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -56,9 +55,15 @@ func isVirtualInterface(name string) bool {
 	return false
 }
 
-// parseProcNetDev parses /proc/net/dev and aggregates TX (upload) and RX
-// (download) byte counters across all non-virtual interfaces.
-func parseProcNetDev(raw string) (uploadTotal, downloadTotal uint64, interfaces []string, ok bool) {
+type interfaceCounters struct {
+	Upload   uint64 `json:"upload"`
+	Download uint64 `json:"download"`
+}
+
+type hostCounters map[string]interfaceCounters
+
+func parseProcNetDev(raw string) hostCounters {
+	counters := make(hostCounters)
 	lines := strings.Split(raw, "\n")
 	for i, line := range lines {
 		if i < 2 {
@@ -81,21 +86,15 @@ func parseProcNetDev(raw string) (uploadTotal, downloadTotal uint64, interfaces 
 		if rxErr != nil || txErr != nil {
 			continue
 		}
-		downloadTotal += rxBytes
-		uploadTotal += txBytes
-		interfaces = append(interfaces, iface)
+		counters[iface] = interfaceCounters{Upload: txBytes, Download: rxBytes}
 	}
-	if len(interfaces) == 0 {
-		return 0, 0, nil, false
-	}
-	sort.Strings(interfaces)
-	return uploadTotal, downloadTotal, interfaces, true
+	return counters
 }
 
-func readHostNetDev() (uploadTotal, downloadTotal uint64, interfaces []string, ok bool) {
+func readHostNetDev() hostCounters {
 	raw, err := os.ReadFile("/proc/net/dev")
 	if err != nil {
-		return 0, 0, nil, false
+		return nil
 	}
 	return parseProcNetDev(string(raw))
 }

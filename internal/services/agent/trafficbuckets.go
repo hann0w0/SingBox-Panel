@@ -331,6 +331,7 @@ type trafficSpoolState struct {
 	LastUpload         uint64                       `json:"last_upload,omitempty"`
 	LastDownload       uint64                       `json:"last_download,omitempty"`
 	LastSampleUnix     int64                        `json:"last_sample_unix,omitempty"`
+	HostPrevious       hostCounters                 `json:"host_previous,omitempty"`
 	HostHaveSample     bool                         `json:"host_have_sample,omitempty"`
 	HostLastUpload     uint64                       `json:"host_last_upload,omitempty"`
 	HostLastDownload   uint64                       `json:"host_last_download,omitempty"`
@@ -369,6 +370,7 @@ func (s *trafficSampler) saveSpoolToPath(path string) error {
 	}
 	if s.hostHaveSample {
 		state.HostHaveSample = true
+		state.HostPrevious = s.hostPrevious
 		state.HostLastUpload = s.hostLastUpload
 		state.HostLastDownload = s.hostLastDownload
 		if !s.hostLastSample.IsZero() {
@@ -469,6 +471,8 @@ func (s *trafficSampler) loadSpoolFromPath(path string) error {
 		s.haveSample = true
 	}
 	if !s.hostHaveSample && state.HostHaveSample {
+		// Older spools only have totals. Establish per-interface baselines on the next poll.
+		s.hostPrevious = state.HostPrevious
 		s.hostLastUpload = state.HostLastUpload
 		s.hostLastDownload = state.HostLastDownload
 		if state.HostLastSampleUnix > 0 {

@@ -2,7 +2,6 @@ package agent
 
 import (
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
@@ -23,16 +22,22 @@ br-1234: 777777     777    0    0    0     0          0         0   777777     7
 tailscale0: 444444  444    0    0    0     0          0         0   444444     444    0    0    0     0       0          0
 sing-tun: 333333    333    0    0    0     0          0         0   333333     333    0    0    0     0       0          0
 `
-	up, down, ifaces, ok := parseProcNetDev(sample)
-	if !ok {
-		t.Fatal("expected parseProcNetDev to succeed")
+	counters := parseProcNetDev(sample)
+	if len(counters) != 2 || counters["eth0"] != (interfaceCounters{3000000, 5000000}) || counters["ens18"] != (interfaceCounters{1000000, 2000000}) {
+		t.Fatalf("unexpected counters: %v", counters)
 	}
-	if down != 7000000 || up != 4000000 {
-		t.Fatalf("got up=%d down=%d, want up=4000000 down=7000000", up, down)
-	}
-	wantIfaces := []string{"ens18", "eth0"}
-	if !reflect.DeepEqual(ifaces, wantIfaces) {
-		t.Fatalf("got interfaces %v, want %v", ifaces, wantIfaces)
+}
+
+func TestHostNetTopologyChanges(t *testing.T) {
+	s := newTrafficSampler()
+	now := time.Now().UTC().Truncate(time.Minute)
+	s.ingestHostNet(hostCounters{"a": {9000, 18000}, "b": {1000, 2000}}, now)
+	s.ingestHostNet(hostCounters{"a": {9010, 18020}}, now.Add(time.Second))
+	s.ingestHostNet(hostCounters{"a": {9020, 18040}, "b": {5000, 8000}}, now.Add(2*time.Second))
+	s.ingestHostNet(hostCounters{"a": {10, 18060}, "b": {5000, 8000}}, now.Add(3*time.Second))
+	b := s.accountingSnapshot().Report.Buckets[0]
+	if b.HostUpload != 30 || b.HostDownload != 60 || b.HostUploadRate != 10 || b.HostDownloadRate != 20 {
+		t.Fatalf("unexpected traffic: %+v", b)
 	}
 }
 
@@ -51,8 +56,8 @@ func TestTrafficSamplerHostNetIndependentOfSingbox(t *testing.T) {
 	s := newTrafficSampler()
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
-	s.ingestHostNet(1000, 2000, []string{"eth0"}, base)
-	s.ingestHostNet(4000, 12000, []string{"eth0"}, base.Add(2*time.Second))
+	s.ingestHostNet(hostCounters{"eth0": {1000, 2000}}, base)
+	s.ingestHostNet(hostCounters{"eth0": {4000, 12000}}, base.Add(2*time.Second))
 
 	snap := s.accountingSnapshot()
 	if snap == nil {
@@ -76,7 +81,7 @@ func TestTrafficSamplerHostNetIndependentOfSingbox(t *testing.T) {
 	}
 
 	// Counter reset (e.g. host reboot): new counters become delta from 0.
-	s.ingestHostNet(500, 800, []string{"eth0"}, base.Add(4*time.Second))
+	s.ingestHostNet(hostCounters{"eth0": {500, 800}}, base.Add(4*time.Second))
 	s.acknowledgeReport(protocol.TrafficAck{Session: snap.Report.Session, Sequence: snap.Report.Sequence})
 	snap2 := s.accountingSnapshot()
 	if snap2 == nil || snap2.Report == nil || len(snap2.Report.Buckets) != 1 {
@@ -94,7 +99,7 @@ func TestTrafficSamplerHostSpoolRoundTrip(t *testing.T) {
 
 	s1 := newTrafficSampler()
 	s1.spoolPath = spool
-	s1.ingestHostNet(10000, 20000, []string{"eth0"}, base)
+	s1.ingestHostNet(hostCounters{"eth0": {10000, 20000}}, base)
 	if err := s1.saveSpool(); err != nil {
 		t.Fatalf("saveSpool: %v", err)
 	}
@@ -104,7 +109,7 @@ func TestTrafficSamplerHostSpoolRoundTrip(t *testing.T) {
 	if err := s2.loadSpool(); err != nil {
 		t.Fatalf("loadSpool: %v", err)
 	}
-	s2.ingestHostNet(15000, 30000, []string{"eth0"}, base.Add(5*time.Second))
+	s2.ingestHostNet(hostCounters{"eth0": {15000, 30000}}, base.Add(5*time.Second))
 	snap := s2.accountingSnapshot()
 	if snap == nil || snap.Report == nil || len(snap.Report.Buckets) != 1 {
 		t.Fatalf("expected bucket after spool reload, got %+v", snap)

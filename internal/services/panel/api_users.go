@@ -786,7 +786,12 @@ func (a *App) createUser(c *gin.Context) {
 	}
 	u.Password = hash
 	u.Enabled = enabled
-	if err := a.db.Create(u).Error; err != nil {
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(u).Error; err != nil {
+			return err
+		}
+		return queueProxyAccessSync(tx, u.ServerIDs)
+	}); err != nil {
 		if duplicateDatabaseError(err) {
 			c.JSON(http.StatusConflict, gin.H{"error": "email already exists"})
 			return

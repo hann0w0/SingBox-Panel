@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   Activity,
   ArrowUpDown,
@@ -41,7 +41,7 @@ import type {
   TrafficSeries,
 } from '../../../lib/types'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
-import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
+import { useForegroundQuery } from '../../../hooks/useForegroundQuery'
 import { ProtocolTag, TrafficTrend } from './ServerTraffic'
 import LatencyCard from './LatencyCard'
 import '../../../styles/server-host.css'
@@ -188,11 +188,6 @@ export default function ServerHost({
 }) {
   const [usageRange, setUsageRange] = useState<TrafficRange>('24h')
   const [portRange, setPortRange] = useState<TrafficRange>('24h')
-  const [hostData, setHostData] = useState<HostTrafficSeries | null>(null)
-  const [usageData, setUsageData] = useState<TrafficSeries | null>(null)
-  const [portData, setPortData] = useState<TrafficSeries | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
 
   const [cfgOpen, setCfgOpen] = useState(false)
   const [cfgSaving, setCfgSaving] = useState(false)
@@ -222,88 +217,15 @@ export default function ServerHost({
       .catch(() => message.error('复制失败'))
   }, [])
 
-  const hostCtrlRef = useRef<AbortController | null>(null)
-  const usageCtrlRef = useRef<AbortController | null>(null)
-  const portsCtrlRef = useRef<AbortController | null>(null)
-
-  const loadHost = useCallback(async (signal?: AbortSignal, quiet = false) => {
-    if (!quiet) setError(null)
-    try {
-      const nextHost = await getServerHostTraffic(server.id, '24h', signal)
-      if (signal?.aborted) return
-      setError(null)
-      setHostData(nextHost)
-    } catch (err) {
-      if (isCanceledRequest(err)) return
-      if (quiet && typeof document !== 'undefined' && document.hidden) return
-      setError(errMsg(err))
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [server.id])
-
-  const loadUsage = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const next = await getServerTraffic(server.id, usageRange, signal)
-      if (signal?.aborted) return
-      setUsageData(next)
-    } catch (err) {
-      if (isCanceledRequest(err)) return
-    }
-  }, [server.id, usageRange])
-
-  const loadPorts = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const next = await getServerTraffic(server.id, portRange, signal)
-      if (signal?.aborted) return
-      setPortData(next)
-    } catch (err) {
-      if (isCanceledRequest(err)) return
-    }
-  }, [server.id, portRange])
-
-  useEffect(() => {
-    setLoading(true)
-    const controller = new AbortController()
-    hostCtrlRef.current = controller
-    void loadHost(controller.signal)
-    return () => {
-      controller.abort()
-      if (hostCtrlRef.current === controller) hostCtrlRef.current = null
-    }
-  }, [loadHost])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    usageCtrlRef.current = controller
-    void loadUsage(controller.signal)
-    return () => {
-      controller.abort()
-      if (usageCtrlRef.current === controller) usageCtrlRef.current = null
-    }
-  }, [loadUsage])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    portsCtrlRef.current = controller
-    void loadPorts(controller.signal)
-    return () => {
-      controller.abort()
-      if (portsCtrlRef.current === controller) portsCtrlRef.current = null
-    }
-  }, [loadPorts])
-
-  useForegroundInterval(() => {
-    if (hostCtrlRef.current) void loadHost(hostCtrlRef.current.signal, true)
-  }, 15000)
-
-  useForegroundInterval(() => {
-    if (usageCtrlRef.current) void loadUsage(usageCtrlRef.current.signal)
-  }, 30000)
-
-  useForegroundInterval(() => {
-    if (portsCtrlRef.current) void loadPorts(portsCtrlRef.current.signal)
-  }, 30000)
+  const host = useForegroundQuery(useCallback((signal: AbortSignal) =>
+    getServerHostTraffic(server.id, '24h', signal), [server.id]), 15000)
+  const usage = useForegroundQuery(useCallback((signal: AbortSignal) =>
+    getServerTraffic(server.id, usageRange, signal), [server.id, usageRange]), 30000)
+  const ports = useForegroundQuery(useCallback((signal: AbortSignal) =>
+    getServerTraffic(server.id, portRange, signal), [server.id, portRange]), 30000)
+  const { data: hostData, loading, error } = host
+  const usageData = usage.data
+  const portData = ports.data
 
   const liveHostDown = server.host_traffic_download_rate ?? hostData?.download_rate ?? 0
   const liveHostUp = server.host_traffic_upload_rate ?? hostData?.upload_rate ?? 0
@@ -368,7 +290,7 @@ export default function ServerHost({
         },
         '24h',
       )
-      setHostData(updated)
+      host.replace(updated)
       onServerPatch?.({
         traffic_reset_day: updated.reset_day,
         host_traffic_limit: updated.limit,
@@ -394,7 +316,7 @@ export default function ServerHost({
         { adjust_upload: 0, adjust_download: 0 },
         '24h',
       )
-      setHostData(updated)
+      host.replace(updated)
       onServerPatch?.({ host_traffic_adjust_upload: 0, host_traffic_adjust_download: 0 })
       setAdjustUpGB('')
       setAdjustDownGB('')
@@ -791,7 +713,7 @@ export default function ServerHost({
         <LatencyCard serverId={server.id} />
       </div>
 
-      <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={() => void loadHost()}>
+      <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={host.refresh}>
         <div className="sh-two-col">
           <section className="sh-card tr-panel" aria-label="历史用量">
             <div className="sh-card-head">
@@ -804,7 +726,9 @@ export default function ServerHost({
                 />
               </div>
             </div>
-            {usageData && usageData.points.length > 0 ? (
+            {usage.error ? (
+              <RequestState error={usage.error} loading={false} hasData={false} onRetry={usage.refresh}>{null}</RequestState>
+            ) : usage.loading ? <div className="tr-chart-empty">加载中…</div> : usageData && usageData.points.length > 0 ? (
               <TrafficTrend
                 points={usageData.points}
                 range={usageRange}
@@ -839,7 +763,9 @@ export default function ServerHost({
                 />
               </div>
             </div>
-            {portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
+            {ports.error ? (
+              <RequestState error={ports.error} loading={false} hasData={false} onRetry={ports.refresh}>{null}</RequestState>
+            ) : ports.loading ? <div className="sh-port-empty">加载中…</div> : portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
               <div className="sh-port-scroll">
                 <table className="sh-port-table">
                   <thead>

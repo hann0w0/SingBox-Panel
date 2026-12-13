@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { RequestState } from '../../../components/RequestState'
 import { Link } from 'react-router-dom'
-import { getServerLatency, isCanceledRequest } from '../../../lib/api'
+import { getServerLatency } from '../../../lib/api'
 import type { LatencySeries, TrafficRange } from '../../../lib/types'
-import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
+import { useForegroundQuery } from '../../../hooks/useForegroundQuery'
 
 const LINE_PALETTE = [
   { color: 'var(--console-ink)', dash: undefined },
@@ -245,38 +246,10 @@ function LatencyChart({
 
 export default function LatencyCard({ serverId }: { serverId: number }) {
   const [range, setRange] = useState<TrafficRange>('24h')
-  const [series, setSeries] = useState<LatencySeries[]>([])
-  const [loading, setLoading] = useState(true)
   const [focusedTaskId, setFocusedTaskId] = useState<number | null>(null)
-
-  const loadSeries = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const res = await getServerLatency(serverId, range, signal)
-      if (signal?.aborted) return
-      setSeries(res.series || [])
-    } catch (err) {
-      if (isCanceledRequest(err)) return
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [serverId, range])
-
-  const ctrlRef = useRef<AbortController | null>(null)
-
-  useEffect(() => {
-    setLoading(true)
-    const controller = new AbortController()
-    ctrlRef.current = controller
-    void loadSeries(controller.signal)
-    return () => {
-      controller.abort()
-      if (ctrlRef.current === controller) ctrlRef.current = null
-    }
-  }, [loadSeries])
-
-  useForegroundInterval(() => {
-    if (ctrlRef.current) void loadSeries(ctrlRef.current.signal)
-  }, 30000)
+  const { data, loading, error, refresh } = useForegroundQuery(useCallback((signal: AbortSignal) =>
+    getServerLatency(serverId, range, signal), [serverId, range]), 30000)
+  const series = data?.series ?? []
 
   return (
     <section className="sh-card" aria-label="延迟监测">
@@ -300,7 +273,9 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
         </div>
       </div>
 
-      {loading && series.length === 0 ? (
+      {error ? (
+        <RequestState error={error} loading={false} hasData={false} onRetry={refresh}>{null}</RequestState>
+      ) : loading && series.length === 0 ? (
         <div className="sh-port-empty">加载中…</div>
       ) : series.length === 0 ? (
         <div className="sh-port-empty"><Link className="entity-link" to="/admin/settings">暂未配置延迟监测任务</Link></div>

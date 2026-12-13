@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"errors"
 	"context"
 	"encoding/json"
 	"log"
@@ -363,9 +364,22 @@ func (a *App) updateServer(c *gin.Context) {
 		updates["traffic_reset_day"] = *req.TrafficResetDay
 		updates["host_traffic_reset_day"] = *req.TrafficResetDay
 	}
-	if err := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(updates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	result := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(updates)
+	if result.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": result.Error.Error()})
 		return
+	}
+	if result.RowsAffected == 0 {
+		// MySQL can report zero changes for an idempotent update.
+		var existing model.Server
+		if err := a.db.Select("id").First(&existing, id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load server"})
+			}
+			return
+		}
 	}
 	if req.Address != nil && a.orch != nil {
 		a.reconcileNodeConsumers(id)

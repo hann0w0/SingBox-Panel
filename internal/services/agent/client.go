@@ -45,8 +45,8 @@ type Client struct {
 	heartbeatInterval time.Duration
 
 	// Callbacks wired by the Agent orchestrator.
-	Register          func() protocol.RegisterEvt
-	Heartbeat         func() protocol.HeartbeatEvt
+	Register          func(context.Context) protocol.RegisterEvt
+	Heartbeat         func(context.Context) protocol.HeartbeatEvt
 	OnCommand         func(ctx context.Context, env protocol.Envelope) protocol.CommandResultEvt
 	IsMutatingCommand func(protocol.MessageType) bool
 	CommandTimeout    func(protocol.MessageType) time.Duration
@@ -400,7 +400,7 @@ func (c *Client) connectOnce(ctx context.Context) (time.Duration, error) {
 	// successful WriteJSON is the readiness boundary used by self-update: the new
 	// binary started, authenticated, and can speak the current wire protocol.
 	if c.Register != nil {
-		env, err := protocol.NewEnvelope(protocol.EvtRegister, "", c.Register())
+		env, err := protocol.NewEnvelope(protocol.EvtRegister, "", c.Register(connCtx))
 		if err != nil {
 			return time.Since(connectedAt), fmt.Errorf("build register event: %w", err)
 		}
@@ -440,7 +440,7 @@ func (c *Client) connectOnce(ctx context.Context) (time.Duration, error) {
 			if c.Heartbeat == nil || connCtx.Err() != nil {
 				return
 			}
-			if env, err := protocol.NewEnvelope(protocol.EvtHeartbeat, "", c.Heartbeat()); err == nil {
+			if env, err := protocol.NewEnvelope(protocol.EvtHeartbeat, "", c.Heartbeat(connCtx)); err == nil {
 				c.trySend(connCtx, env)
 			}
 		})

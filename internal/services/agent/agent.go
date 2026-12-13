@@ -177,8 +177,8 @@ func (a *Agent) reportLiveMetrics() {
 	}, nil)
 }
 
-func (a *Agent) register() protocol.RegisterEvt {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (a *Agent) register(parent context.Context) protocol.RegisterEvt {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	installed, ver := DetectVersion(ctx)
 	si := CollectSysInfo(ctx)
@@ -242,8 +242,8 @@ func commandTimeout(t protocol.MessageType) time.Duration {
 	}
 }
 
-func (a *Agent) heartbeat() protocol.HeartbeatEvt {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (a *Agent) heartbeat(parent context.Context) protocol.HeartbeatEvt {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	si := CollectSysInfo(ctx)
 	_, ver := DetectVersion(ctx)

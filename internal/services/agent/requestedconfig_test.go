@@ -198,7 +198,7 @@ func TestRestrictedOutboundProtocolFieldsAndRegistrationCapability(t *testing.T)
 	previousEndpoints := publicIPv4Endpoints
 	publicIPv4Endpoints = nil
 	defer func() { publicIPv4Endpoints = previousEndpoints }()
-	registration := (&Agent{}).register()
+	registration := (&Agent{}).register(context.Background())
 	if !registration.RestrictedOutboundValidation {
 		t.Fatal("agent registration does not advertise restricted validation")
 	}

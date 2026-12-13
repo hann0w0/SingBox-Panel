@@ -2,7 +2,7 @@ package agent
 
 import (
 	"context"
-	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -84,31 +84,42 @@ func (r *latencyRunner) sync(tasks []protocol.LatencyTaskSpec) {
 	r.cancel = cancel
 	r.mu.Unlock()
 
-	for _, task := range tasks {
-		t := task
-		r.wg.Add(1)
-		go func() {
-			defer r.wg.Done()
-			r.runTask(runCtx, t)
-		}()
-	}
-}
-
-func (r *latencyRunner) runTask(ctx context.Context, task protocol.LatencyTaskSpec) {
-	interval := time.Duration(task.IntervalSec) * time.Second
-	if interval < 10*time.Second {
-		interval = 60 * time.Second
-	}
-	r.probeAndSend(ctx, task)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			r.probeAndSend(ctx, task)
-		}
+	// A bounded group of workers shares the schedule, including older
+	// installations with more tasks than available probe slots.
+	workers := min(len(tasks), 64)
+	for i := range workers {
+		r.wg.Go(func() {
+			assigned := tasks[i:]
+			due := make([]time.Time, (len(assigned)+workers-1)/workers)
+			timer := time.NewTimer(0)
+			defer timer.Stop()
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-timer.C:
+				}
+				var next time.Time
+				for j, when := range due {
+					if runCtx.Err() != nil {
+						return
+					}
+					if !time.Now().Before(when) {
+						task := assigned[j*workers]
+						interval := time.Duration(task.IntervalSec) * time.Second
+						if interval < 10*time.Second {
+							interval = time.Minute
+						}
+						due[j] = time.Now().Add(interval)
+						r.probeAndSend(runCtx, task)
+					}
+					if next.IsZero() || due[j].Before(next) {
+						next = due[j]
+					}
+				}
+				timer.Reset(time.Until(next))
+			}
+		})
 	}
 }
 
@@ -140,6 +151,32 @@ func probeLatency(ctx context.Context, kind, target string) (float64, bool) {
 	}
 }
 
+func latencyAddress(ctx context.Context, host string) (string, error) {
+	ips, err := resolveRestrictedOutbound(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	for _, ip := range ips {
+		if publicRestrictedOutboundAddress(ip) || (allowLoopbackTargetForTest && ip.IsLoopback()) {
+			return ip.Unmap().String(), nil
+		}
+	}
+	return "", errors.New("latency target requires a public address")
+}
+
+func dialLatency(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	ip, err := latencyAddress(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	dialer := probeDialer()
+	return dialer.DialContext(ctx, network, net.JoinHostPort(ip, port))
+}
+
 func probeLatencyTCP(ctx context.Context, target string) (float64, bool) {
 	addr := strings.TrimSpace(target)
 	if addr == "" {
@@ -148,9 +185,8 @@ func probeLatencyTCP(ctx context.Context, target string) (float64, bool) {
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(strings.Trim(addr, "[]"), "80")
 	}
-	dialer := net.Dialer{Timeout: latencyProbeTimeout}
 	start := time.Now()
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := dialLatency(ctx, "tcp", addr)
 	if err != nil {
 		return -1, true
 	}
@@ -170,7 +206,7 @@ func probeLatencyHTTP(ctx context.Context, target string) (float64, bool) {
 		Timeout: latencyProbeTimeout,
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
-			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // latency probe only
+			DialContext:       dialLatency,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -217,6 +253,10 @@ func probeLatencyICMP(ctx context.Context, target string) (float64, bool) {
 	}
 	host = strings.Trim(host, "[]")
 	if !isSafeICMPHost(host) {
+		return -1, true
+	}
+	host, err := latencyAddress(ctx, host)
+	if err != nil {
 		return -1, true
 	}
 	args := []string{"-c", "1", "-W", "3", host}

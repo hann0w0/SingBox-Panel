@@ -351,12 +351,25 @@ func sharedOneDriveStreamingTransport() *http.Transport {
 	return oneDriveStreamingTransport
 }
 
+var trustedOneDriveDownload = func(u *url.URL) bool {
+	return u.Scheme == "https" && u.User == nil && isTrustedOneDriveUploadHost(strings.ToLower(u.Hostname()))
+}
+
 func oneDriveStreamingHTTPClient() *http.Client {
 	// Unlike the small JSON client, this client must permit large archives while
 	// keeping an overall deadline so a stalled body cannot hold the maintenance
 	// lock forever. Reuse a shared Transport so repeated downloads/restores do
 	// not allocate orphaned connection pools that leak idle connections.
-	return &http.Client{Transport: sharedOneDriveStreamingTransport(), Timeout: oneDriveStreamTimeout}
+	return &http.Client{Transport: sharedOneDriveStreamingTransport(), Timeout: oneDriveStreamTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 || !trustedOneDriveDownload(req.URL) {
+				return errors.New("OneDrive 下载重定向地址无效")
+			}
+			if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		}}
 }
 
 func readOneDriveError(resp *http.Response) error {
@@ -442,7 +455,7 @@ func (a *App) startOneDriveDeviceCode(ctx context.Context, clientID string) (one
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return result, readOneDriveError(resp)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&result); err != nil {
 		return result, fmt.Errorf("解析 OneDrive 授权响应失败：%w", err)
 	}
 	if result.DeviceCode == "" || result.UserCode == "" || result.VerificationURI == "" {

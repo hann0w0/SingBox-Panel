@@ -145,7 +145,7 @@ func latestPanelRelease(refresh bool) (string, error) {
 	}
 	defer resp.Body.Close()
 	var rel githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
 		return "", fmt.Errorf("解析 Release 失败：%w", err)
 	}
 	if rel.TagName == "" {

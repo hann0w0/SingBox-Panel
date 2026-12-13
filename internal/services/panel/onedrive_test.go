@@ -808,6 +808,9 @@ func TestOneDriveRestoreFollowsRedirectAndMigratesV43BackupWithCursors(t *testin
 	}))
 	defer downloadServer.Close()
 	redirectBase := strings.Replace(downloadServer.URL, "http://127.0.0.1:", "http://localhost:", 1)
+	originalTrust := trustedOneDriveDownload
+	trustedOneDriveDownload = func(u *url.URL) bool { return u.Scheme+"://"+u.Host == redirectBase }
+	t.Cleanup(func() { trustedOneDriveDownload = originalTrust })
 
 	graphServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

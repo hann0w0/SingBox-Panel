@@ -29,16 +29,13 @@ import {
   errMsg,
   getServerHostTraffic,
   getServerTraffic,
-  isCanceledRequest,
   updateServerHostTrafficConfig,
 } from '../../../lib/api'
 import type {
   HostTrafficCalcMode,
-  HostTrafficSeries,
   Server,
   TrafficPortSeries,
   TrafficRange,
-  TrafficSeries,
 } from '../../../lib/types'
 import { copyToClipboard, formatBytes } from '../../../lib/util'
 import { useForegroundQuery } from '../../../hooks/useForegroundQuery'

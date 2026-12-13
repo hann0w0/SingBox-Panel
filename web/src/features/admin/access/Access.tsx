@@ -1,63 +1,32 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  AutoComplete,
   Button,
   Checkbox,
-  Form,
   Input,
-  InputNumber,
-  Modal,
-  Popover,
-  Select,
-  Switch,
-  Table,
-  Typography,
   message,
 } from '../../../components/kit'
-import type { ColumnsType } from '../../../components/kit'
 import {
-  Trash2,
   ChevronDown,
   Pencil,
-  Eye,
   ChevronsUpDown,
-  Plus,
-  RotateCw,
   ChevronRight,
-  Search,
   Undo2,
   X,
-  ChevronUp,
 } from 'lucide-react'
 import {
-  batchSetCustomNodeGroup,
-  createCustomNodeSubscription,
-  createCustomNode,
-  deleteCustomNodeSubscription,
-  deleteCustomNode,
   errMsg,
   getUserAccess,
   listCustomNodes,
-  listCustomNodeSubscriptions,
   listServers,
-  syncCustomNodeSubscription,
-  updateCustomNodeSubscription,
-  updateCustomNode,
   updateUserAccess,
 } from '../../../lib/api'
-import type { CustomNode, CustomNodeSubscription, NameRewriteRule, UserNodeOrderItem } from '../../../lib/api'
+import type { CustomNode, UserNodeOrderItem } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
-import { RegionFlag, regionCodeFromFlag, removeRegionFlag } from '../../../components/RegionFlag'
 import { nodeTypeLabel, protocolOf } from './nodeLabels'
 import { formatHostPort, inboundConnectionHost, inboundConnectionPort } from '../../../lib/nodeAddress'
-import { SHADOWSOCKS_METHODS } from '../../../lib/util'
 import { RequestState } from '../../../components/RequestState'
-import { buildCustomNodeParams } from '../../../lib/customNodeForm'
-import { Pills, Status } from '../../../components/kit/Page'
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Pills } from '../../../components/kit/Page'
 import '../../../styles/users.css'
-import { MODAL_MD } from '../../../components/kit/modal'
 
 // ======================= 节点分配 =======================
 

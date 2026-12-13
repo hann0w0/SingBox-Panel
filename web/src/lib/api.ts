@@ -17,7 +17,6 @@ import type {
   RuleSet,
   Server,
   ServerLatencyResponse,
-  StatusData,
   TrafficCalcMode,
   TrafficRange,
   TrafficSeries,

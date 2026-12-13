@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AutoComplete,
   Button,
@@ -19,7 +19,6 @@ import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import {
   ChevronDown,
-  ChevronsUpDown,
   ChevronUp,
   Eye,
   EyeOff,
@@ -28,8 +27,6 @@ import {
   RotateCw,
   Search,
   Trash2,
-  Undo2,
-  X,
 } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -40,7 +37,6 @@ import {
   deleteCustomNodeSubscription,
   errMsg,
   listCustomNodeSubscriptions,
-  listCustomNodes,
   syncCustomNodeSubscription,
   updateCustomNode,
   updateCustomNodeSubscription,

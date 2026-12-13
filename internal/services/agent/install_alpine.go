@@ -284,7 +284,10 @@ func (a alpineReleaseInstaller) install(ctx context.Context, channel, version st
 		}
 	}
 
-	tmpDir, err := os.MkdirTemp("", "singbox-alpine-install-*")
+	if err := os.MkdirAll(filepath.Dir(a.targetBinary), 0o755); err != nil {
+		return strings.Join(logLines, "\n"), fmt.Errorf("create binary directory: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp(filepath.Dir(a.targetBinary), ".singbox-alpine-install-*")
 	if err != nil {
 		return "", fmt.Errorf("create temp directory: %w", err)
 	}
@@ -332,9 +335,6 @@ func (a alpineReleaseInstaller) install(ctx context.Context, channel, version st
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(a.targetBinary), 0o755); err != nil {
-		return strings.Join(logLines, "\n"), fmt.Errorf("create binary directory: %w", err)
-	}
 	if err := os.MkdirAll(a.configDir, 0o755); err != nil {
 		return strings.Join(logLines, "\n"), fmt.Errorf("create config directory: %w", err)
 	}

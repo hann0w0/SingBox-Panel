@@ -53,6 +53,7 @@ export default function PanelLogsPanel() {
     const controller = new AbortController()
     const gen = ++reqRef.current.gen
     reqRef.current.controller = controller
+    setLoadingMore(false)
     setLoading(true)
     setError(null)
     listPanelEvents(buildParams(0), controller.signal)
@@ -81,22 +82,35 @@ export default function PanelLogsPanel() {
   }, [load])
 
   const loadMore = async () => {
-    if (loadingMore) return
+    if (loadingMore || loading || reqRef.current.controller) return
+    const controller = new AbortController()
+    const gen = ++reqRef.current.gen
+    reqRef.current.controller = controller
     setLoadingMore(true)
     try {
-      const res = await listPanelEvents(buildParams(events.length))
+      const res = await listPanelEvents(buildParams(events.length), controller.signal)
+      if (gen !== reqRef.current.gen) return
       setEvents((prev) => [...prev, ...res.events])
       setHasMore(res.has_more)
     } catch (e) {
-      message.error(errMsg(e))
+      if (gen === reqRef.current.gen && !isCanceledRequest(e)) message.error(errMsg(e))
     } finally {
-      setLoadingMore(false)
+      if (gen === reqRef.current.gen) {
+        reqRef.current.controller = null
+        setLoadingMore(false)
+      }
     }
   }
 
   const doClear = async () => {
     try {
       await clearPanelEvents()
+      reqRef.current.gen++
+      reqRef.current.controller?.abort()
+      reqRef.current.controller = null
+      setLoading(false)
+      setLoadingMore(false)
+      setError(null)
       setEvents([])
       setHasMore(false)
       message.success('已清空日志')

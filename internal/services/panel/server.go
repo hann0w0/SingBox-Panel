@@ -739,7 +739,7 @@ func corsMiddleware(baseURL, environment string) gin.HandlerFunc {
 			if (normalizedOrigin != "" && normalizedOrigin == allowedOrigin) || (strings.EqualFold(environment, "development") && isLoopbackOrigin(requestOrigin)) {
 				c.Header("Access-Control-Allow-Origin", requestOrigin)
 				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Panel-Session")
 			} else {
 				c.AbortWithStatus(http.StatusForbidden)
 				return

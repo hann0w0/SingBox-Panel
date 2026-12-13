@@ -79,6 +79,11 @@ const safeStorage: StateStorage = {
   },
 }
 
+export function sessionHeaders(token: string | null): Record<string, string> {
+  if (token?.startsWith('cookie:')) return { 'X-Panel-Session': token }
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
 export const AUTH_STORAGE_KEY = 'singbox-panel-auth'
 
 export const useAuth = create<AuthState>()(
@@ -95,7 +100,7 @@ export const useAuth = create<AuthState>()(
     {
       name: AUTH_STORAGE_KEY,
       storage: createJSONStorage(() => safeStorage),
-      partialize: (state) => ({ token: state.token, user: state.user }),
+      partialize: (state) => ({ token: state.token?.startsWith('cookie:') ? state.token : null, user: state.user }),
       merge: (persisted, current) => {
         const stored = (persisted as Partial<AuthState> | undefined) ?? {}
         const hasStoredSession = Boolean(stored.token && stored.user)

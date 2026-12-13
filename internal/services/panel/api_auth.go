@@ -142,7 +142,7 @@ func (a *App) handleLogin(c *gin.Context) {
 		return
 	}
 	a.recordLogin(c, &u)
-	c.JSON(http.StatusOK, gin.H{"token": tok, "user": u})
+	c.JSON(http.StatusOK, gin.H{"token": a.sessionResponse(c, tok), "user": u})
 }
 
 func (a *App) handleLogout(c *gin.Context) {
@@ -161,5 +161,6 @@ func (a *App) handleLogout(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
+	a.sessionResponse(c, "")
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

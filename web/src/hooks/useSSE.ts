@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { useAuth } from '../lib/store'
+import { sessionHeaders, useAuth } from '../lib/store'
 
 export interface SSEMessage {
   kind: string
@@ -139,7 +139,7 @@ export function useSSE(
         // 从 Zustand 内存读取认证 Token
         const token = useAuth.getState().token
         const resp = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          headers: sessionHeaders(token),
           signal: connectionController.signal,
         })
         if (stopped || connectionGeneration !== generation) return

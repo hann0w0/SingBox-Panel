@@ -25,23 +25,22 @@ import type {
   UserTrafficRange,
   UserTrafficSeries,
 } from './types'
-import { useAuth } from './store'
+import { sessionHeaders, useAuth } from './store'
 
 const http = axios.create({ baseURL: '' })
 
 // 从 Zustand 内存读取 Token，避免每次请求同步阻塞主线程的 localStorage I/O
 http.interceptors.request.use((config) => {
   const token = useAuth.getState().token
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
-  }
+  if (config.url === '/api/auth/login') config.headers.set('X-Panel-Session', 'login')
+  else if (token) config.headers.set(sessionHeaders(token))
   return config
 })
 
 function requestAuthHeader(config: { headers?: unknown } | undefined): string | undefined {
   const headers = config?.headers as { get?: (k: string) => unknown; Authorization?: unknown; authorization?: unknown } | undefined
   if (!headers) return undefined
-  const value = typeof headers.get === 'function' ? headers.get('Authorization') : (headers.Authorization ?? headers.authorization)
+  const value = typeof headers.get === 'function' ? headers.get('X-Panel-Session') ?? headers.get('Authorization') : (headers.Authorization ?? headers.authorization)
   return typeof value === 'string' ? value : undefined
 }
 
@@ -64,7 +63,7 @@ http.interceptors.response.use(
     // An in-flight request can still carry the previous token after a password
     // change. Its late 401 must not revoke the newly issued session.
     if (err?.response?.status === 401 && token &&
-        requestAuthHeader(err.config) === `Bearer ${token}` &&
+        requestAuthHeader(err.config) === (token.startsWith('cookie:') ? token : `Bearer ${token}`) &&
         !location.pathname.startsWith('/login')) {
       const from = `${location.pathname}${location.search}${location.hash}`
       useAuth.getState().logout()

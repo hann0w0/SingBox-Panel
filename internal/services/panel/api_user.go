@@ -267,5 +267,5 @@ func (a *App) handleChangePassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "token error; please sign in again"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "token": token})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "token": a.sessionResponse(c, token)})
 }

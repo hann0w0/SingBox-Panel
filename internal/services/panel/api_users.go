@@ -1043,7 +1043,7 @@ func (a *App) updateUser(c *gin.Context) {
 	resp := gin.H{"user": updatedUser}
 	if revokeSessions && u.ID == currentUID(c) && userActive(&u) {
 		if tok, tokErr := a.auth.Issue(&u, sessionTTL); tokErr == nil {
-			resp["token"] = tok
+			resp["token"] = a.sessionResponse(c, tok)
 		}
 	}
 	c.JSON(http.StatusOK, resp)

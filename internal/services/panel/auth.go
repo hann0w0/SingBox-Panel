@@ -108,16 +108,45 @@ func (a *Auth) parse(tokenStr string) (*Claims, error) {
 	return claims, nil
 }
 
+const browserCookie = "sb_panel_session"
+
+// Browser clients keep only a non-secret request generation in JS. API
+// clients that do not request cookie transport retain the bearer contract.
+func (a *App) sessionResponse(c *gin.Context, token string) string {
+	if c.GetHeader("X-Panel-Session") == "" {
+		return token
+	}
+	secure := c.Request.TLS != nil || strings.HasPrefix(originFromBaseURL(a.cfg.BaseURL), "https://") || c.GetHeader("X-Forwarded-Proto") == "https"
+	age := int(sessionTTL.Seconds())
+	if token == "" {
+		age = -1
+	}
+	c.SetSameSite(http.SameSiteStrictMode)
+	c.SetCookie(browserCookie, token, age, "/api", "", secure, true)
+	if token == "" {
+		return ""
+	}
+	claims, err := a.auth.parse(token)
+	if err != nil {
+		return ""
+	}
+	return "cookie:" + claims.ID
+}
+
 // Middleware authenticates a request and stores uid/role in the context.
 func (a *Auth) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tok := bearerToken(c)
+		cookieSession := tok == "" && strings.HasPrefix(c.GetHeader("X-Panel-Session"), "cookie:")
+		if cookieSession {
+			tok, _ = c.Cookie(browserCookie)
+		}
 		if tok == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
 		}
 		claims, err := a.parse(tok)
-		if err != nil {
+		if err != nil || (cookieSession && c.GetHeader("X-Panel-Session") != "cookie:"+claims.ID) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}

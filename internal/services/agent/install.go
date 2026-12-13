@@ -257,12 +257,17 @@ if [ -n "$gpg_bin" ]; then
     exit 1
   fi
 else
-  echo "WARNING: gpg not found; skipping SagerNet GPG key fingerprint verification (expected ` + sagernetAPTGPGFingerprint + `)" >&2
+  echo "gpg is required for SagerNet GPG key fingerprint verification (expected ` + sagernetAPTGPGFingerprint + `)" >&2
+  exit 1
 fi`
 }
 
 func installAPTScript(channel string) string {
 	return `set -e
+if ! command -v gpg >/dev/null 2>&1 && ! command -v gpg2 >/dev/null 2>&1; then
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gpg
+fi
 mkdir -p /etc/apt/keyrings
 key_tmp="$(mktemp /etc/apt/keyrings/.sagernet.asc.XXXXXX)"
 trap 'rm -f "$key_tmp"' EXIT

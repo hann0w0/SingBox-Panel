@@ -287,7 +287,7 @@ func TestInstallAPTScriptHardensCurlAndPinsGPGFingerprint(t *testing.T) {
 		"--proto '=https' --proto-redir '=https' --tlsv1.2",
 		"https://sing-box.app/gpg.key",
 		sagernetAPTGPGFingerprint,
-		"WARNING: gpg not found; skipping SagerNet GPG key fingerprint verification",
+		"gpg is required for SagerNet GPG key fingerprint verification",
 		"mv -f \"$key_tmp\" /etc/apt/keyrings/sagernet.asc",
 		"apt-get install -y sing-box",
 	} {
@@ -349,13 +349,13 @@ func TestVerifySagerNetAPTGPGKeyScriptBehavior(t *testing.T) {
 		}
 	})
 
-	t.Run("warns explicitly when gpg is unavailable", func(t *testing.T) {
+	t.Run("requires gpg for verification", func(t *testing.T) {
 		out, err := runVerify(t, "")
-		if err != nil {
-			t.Fatalf("expected missing gpg to warn without failing install, got %v: %s", err, out)
+		if err == nil {
+			t.Fatalf("missing gpg should fail verification: %s", out)
 		}
-		if !strings.Contains(out, "WARNING: gpg not found") || !strings.Contains(out, sagernetAPTGPGFingerprint) {
-			t.Fatalf("expected explicit warning with expected fingerprint, got %q", out)
+		if !strings.Contains(out, "gpg is required") || !strings.Contains(out, sagernetAPTGPGFingerprint) {
+			t.Fatalf("expected diagnostic with expected fingerprint, got %q", out)
 		}
 	})
 }

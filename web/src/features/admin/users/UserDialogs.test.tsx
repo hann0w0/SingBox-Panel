@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createUser, updateUser } from '../../../lib/api'
+import { updateUser } from '../../../lib/api'
 import type { User } from '../../../lib/types'
 import { UserAccountDialog } from './UserDialogs'
 
@@ -75,4 +75,15 @@ it('submits traffic quota settings with monthly reset day', async () => {
     traffic_calc_mode: 'both',
     traffic_reset_day: 22,
   }))
+})
+
+it('keeps exact quota bytes and calculation mode on a rename', async () => {
+  const limit = 10 * 1024 ** 3 + 1024 ** 2
+  const account = { ...user, traffic_limit: limit, traffic_calc_mode: 'download' as const }
+  render(<UserAccountDialog user={account} onSaved={vi.fn()} onClose={vi.fn()} />)
+  fireEvent.change(screen.getByRole('textbox', { name: /用户名/ }), { target: { value: 'renamed' } })
+  fireEvent.click(screen.getByRole('button', { name: '确定' }))
+  await waitFor(() => expect(updateUser).toHaveBeenCalledWith(2, expect.objectContaining({
+    traffic_limit: limit, traffic_calc_mode: 'download',
+  })))
 })

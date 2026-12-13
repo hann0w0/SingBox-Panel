@@ -21,14 +21,14 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
   const [pending, setPending] = useState<Parameters<typeof updateUser>[1] | null>(null)
   const lock = useRef(false)
   const watchedResetMode = Form.useWatch('traffic_reset_mode', form)
+  const quota = user?.traffic_quota
+  const limitBytes = quota?.limit ?? user?.traffic_limit ?? 0
+  const limitGB = limitBytes > 0 ? Number((limitBytes / GIB).toFixed(2)) : undefined
   useEffect(() => {
     form.resetFields()
     setPending(null)
     if (user) {
-      const q = user.traffic_quota
-      const limitBytes = q?.limit ?? user.traffic_limit ?? 0
-      const limitGB = limitBytes > 0 ? Number((limitBytes / GIB).toFixed(2)) : undefined
-      const resetDay = q?.reset_day ?? user.traffic_reset_day ?? 0
+      const resetDay = quota?.reset_day ?? user.traffic_reset_day ?? 0
       form.setFieldsValue({
         email: user.email,
         forwarding_enabled: user.forwarding_enabled ? 'on' : 'off',
@@ -50,8 +50,8 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
     setSaving(true)
     try {
       const values = pending || await form.validateFields()
-      const limitGB = Number(values.traffic_limit_gb || 0)
-      const traffic_limit = limitGB > 0 ? Math.round(limitGB * GIB) : 0
+      const enteredGB = Number(values.traffic_limit_gb || 0)
+      const traffic_limit = enteredGB === limitGB ? limitBytes : Math.round(enteredGB * GIB)
       const traffic_reset_day = traffic_limit > 0 && values.traffic_reset_mode === 'monthly'
         ? Math.min(31, Math.max(1, Math.round(Number(values.traffic_reset_day || 1))))
         : 0
@@ -61,7 +61,7 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
         forwarding_enabled: values.forwarding_enabled === 'on' || values.forwarding_enabled === true,
         traffic_limit,
         traffic_reset_day,
-        traffic_calc_mode: 'both' as const,
+        traffic_calc_mode: quota?.calc_mode ?? user?.traffic_calc_mode ?? 'both' as const,
       }
       if (user?.forwarding_enabled && !body.forwarding_enabled && !pending) {
         setPending(body)

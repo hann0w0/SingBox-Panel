@@ -340,3 +340,18 @@ func TestQuotaSplitsFractionalMidnight(t *testing.T) {
 		t.Fatalf("manual reset: %+v %v", q, err)
 	}
 }
+
+func TestMonthlyQuotaReconcilesOnStartup(t *testing.T) {
+	db := testDB(t)
+	mustCreate(t, db, &model.Setting{Key: "last_quota_day", Value: "2020-01-01"})
+	srv := model.Server{Name: "monthly"}
+	mustCreate(t, db, &srv)
+	mustCreate(t, db, &model.User{Email: "monthly", Enabled: true, ServerIDs: []uint{srv.ID}, TrafficLimit: 100, TrafficResetDay: 1})
+	rec := NewReconciler(db, nil)
+	rec.tick()
+	rec = NewReconciler(db, nil)
+	rec.tick()
+	if err := db.First(&srv, srv.ID).Error; err != nil || srv.ProxySyncRevision != 1 {
+		t.Fatalf("startup revision=%d err=%v", srv.ProxySyncRevision, err)
+	}
+}

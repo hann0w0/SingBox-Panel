@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
@@ -23,6 +24,7 @@ type Reconciler struct {
 	location       func() *time.Location
 	flushTraffic   func()
 	lastPrune      time.Time
+	lastQuotaDay   string
 }
 
 // NewReconciler builds a Reconciler.
@@ -91,14 +93,44 @@ func (r *Reconciler) tick() {
 		return
 	}
 
+	// Only recover missed boundaries. A normal restart must keep staged
+	// node changes unpublished when no quota transition is due.
+	const key = "last_quota_day"
+	if r.lastQuotaDay == "" {
+		var saved model.Setting
+		if err := r.db.Where(&model.Setting{Key: key}).Limit(1).Find(&saved).Error; err != nil {
+			log.Printf("reconciler: read quota day: %v", err)
+			return
+		}
+		r.lastQuotaDay = saved.Value
+	}
+	today := now.In(loc).Format(time.DateOnly)
+	complete := true
 	seen := make(map[uint]bool, len(users))
 	for i := range users {
 		u := &users[i]
 		active := u.Enabled && !u.Expired(now) && !exceeded[u.ID]
 		previous, known := r.active[u.ID]
+		// A monthly reset can occur while the panel is down. Reconcile once
+		// without announcing a state transition we have not observed.
+		if !known && active && u.TrafficLimit > 0 && u.TrafficResetDay > 0 && len(u.ServerIDs) > 0 && r.lastQuotaDay != "" {
+			start, _ := userTrafficCycleBounds(now, u.TrafficResetDay, loc)
+			if start.Format(time.DateOnly) > r.lastQuotaDay {
+				if err := queueProxyAccessSync(r.db, u.ServerIDs); err != nil {
+					log.Printf("reconciler: queue monthly sync for user %d: %v", u.ID, err)
+					complete = false
+					continue
+				}
+				if r.onAccessChange != nil {
+					r.onAccessChange(u.ServerIDs)
+				}
+			}
+		}
 		if (known && previous != active) || (!known && u.Enabled && !active && len(u.ServerIDs) > 0) {
 			if err := queueProxyAccessSync(r.db, u.ServerIDs); err != nil {
 				log.Printf("reconciler: queue proxy access sync for user %d (%s): %v", u.ID, u.Email, err)
+				complete = false
+				continue
 			}
 			if r.onAccessChange != nil {
 				r.onAccessChange(u.ServerIDs)
@@ -129,6 +161,14 @@ func (r *Reconciler) tick() {
 		}
 		r.active[u.ID] = active
 		seen[u.ID] = true
+	}
+	if complete && r.lastQuotaDay != today {
+		row := model.Setting{Key: key, Value: today}
+		if err := r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&row).Error; err != nil {
+			log.Printf("reconciler: save quota day: %v", err)
+		} else {
+			r.lastQuotaDay = today
+		}
 	}
 	for id := range r.active {
 		if !seen[id] {

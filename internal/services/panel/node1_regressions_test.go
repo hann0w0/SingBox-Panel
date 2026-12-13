@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
@@ -74,6 +75,34 @@ func TestSwitchToManagedConfigWithImportedOutboundSQLiteNoDeadlock(t *testing.T)
 		t.Fatalf("SwitchToManagedConfig deadlocked or failed: %v", err)
 	}
 	<-done
+}
+
+func TestDeleteServerLocksOrderBeforeUsingTransaction(t *testing.T) {
+	db := testDB(t)
+	app := &App{db: db}
+	server := model.Server{Name: "ordered"}
+	mustCreate(t, db, &server)
+	checked := false
+	err := db.Callback().Query().Before("gorm:query").Register("test:server_order_lock", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Model.(*model.Inbound); !ok {
+			return
+		}
+		checked = true
+		if app.serverOrderMu.TryLock() {
+			app.serverOrderMu.Unlock()
+			t.Error("delete transaction can block a reorder holding the order lock")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.deleteServerData(server.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !checked || !app.serverOrderMu.TryLock() {
+		t.Fatal("expected order lock held during deletion and released after commit")
+	}
+	app.serverOrderMu.Unlock()
 }
 
 func TestDeleteServerDetachesCrossServerOutboundsAndPrunesServerOrder(t *testing.T) {

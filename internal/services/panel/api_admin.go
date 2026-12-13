@@ -471,105 +471,7 @@ func (a *App) deleteServer(c *gin.Context) {
 
 	// Panel-only deletion: never send an Agent command here. In particular,
 	// this endpoint must not touch the VPS sing-box config, binary or service.
-	tx := a.db.Begin()
-	if tx.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": tx.Error.Error()})
-		return
-	}
-	var inboundIDs []uint
-	if err := tx.Model(&model.Inbound{}).Where("server_id = ?", id).Pluck("id", &inboundIDs).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	var consumerServerIDs []uint
-	if len(inboundIDs) > 0 {
-		if err := tx.Model(&model.Outbound{}).
-			Where("server_id <> ? AND source_kind = ? AND source_id IN ?", id, model.OutboundSourceInbound, inboundIDs).
-			Pluck("server_id", &consumerServerIDs).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if err := tx.Model(&model.Outbound{}).
-			Where("server_id <> ? AND source_kind = ? AND source_id IN ?", id, model.OutboundSourceInbound, inboundIDs).
-			Updates(map[string]any{"source_kind": "", "source_id": 0}).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if err := bumpManagedConfigRevision(tx, consumerServerIDs); err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-	var forwards []model.UserForward
-	if err := tx.Where("server_id = ?", id).Find(&forwards).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := deleteForwardState(tx, forwards); err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	for _, row := range []any{&model.Inbound{}, &model.Outbound{}, &model.RouteRule{}, &model.ServerRuleSet{}} {
-		if err := tx.Where("server_id = ?", id).Delete(row).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-	for _, row := range []any{&model.InboundTrafficIdentity{}, &model.UserTrafficIdentity{}, &model.TrafficRecord{}, &model.TrafficHourly{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}, &model.LatencyRecord{}, &model.TrafficUserHourly{}, &model.TrafficReportCursor{}} {
-		if err := tx.Where("server_id = ?", id).Delete(row).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-	if err := deleteUserNodeOrderRefs(tx, userNodeTypeManaged, inboundIDs); err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := removeServerUserAssignments(tx, id, inboundIDs); err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := pruneServerFromLatencyTasks(tx, id); err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := tx.Where("consumer_server_id = ?", id).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if len(inboundIDs) > 0 {
-		if err := tx.Where("source_inbound_id IN ?", inboundIDs).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-	if err := tx.Delete(&model.Server{}, id).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	a.serverOrderMu.Lock()
-	orderErr := pruneDeletedServerOrder(tx, id)
-	a.serverOrderMu.Unlock()
-	if orderErr != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": orderErr.Error()})
-		return
-	}
-	if err := tx.Commit().Error; err != nil {
+	if err := a.deleteServerData(id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -595,6 +497,72 @@ func (a *App) deleteServer(c *gin.Context) {
 	a.logSessionsMu.Unlock()
 	unlockLogs()
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (a *App) deleteServerData(id uint) error {
+	// Match updateServerOrder's lock order. SQLite has only one connection.
+	a.serverOrderMu.Lock()
+	defer a.serverOrderMu.Unlock()
+	return a.db.Transaction(func(tx *gorm.DB) error {
+		var inboundIDs []uint
+		if err := tx.Model(&model.Inbound{}).Where("server_id = ?", id).Pluck("id", &inboundIDs).Error; err != nil {
+			return err
+		}
+		var consumerServerIDs []uint
+		if len(inboundIDs) > 0 {
+			if err := tx.Model(&model.Outbound{}).
+				Where("server_id <> ? AND source_kind = ? AND source_id IN ?", id, model.OutboundSourceInbound, inboundIDs).
+				Pluck("server_id", &consumerServerIDs).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Outbound{}).
+				Where("server_id <> ? AND source_kind = ? AND source_id IN ?", id, model.OutboundSourceInbound, inboundIDs).
+				Updates(map[string]any{"source_kind": "", "source_id": 0}).Error; err != nil {
+				return err
+			}
+			if err := bumpManagedConfigRevision(tx, consumerServerIDs); err != nil {
+				return err
+			}
+		}
+		var forwards []model.UserForward
+		if err := tx.Where("server_id = ?", id).Find(&forwards).Error; err != nil {
+			return err
+		}
+		if err := deleteForwardState(tx, forwards); err != nil {
+			return err
+		}
+		for _, row := range []any{&model.Inbound{}, &model.Outbound{}, &model.RouteRule{}, &model.ServerRuleSet{}} {
+			if err := tx.Where("server_id = ?", id).Delete(row).Error; err != nil {
+				return err
+			}
+		}
+		for _, row := range []any{&model.InboundTrafficIdentity{}, &model.UserTrafficIdentity{}, &model.TrafficRecord{}, &model.TrafficHourly{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}, &model.LatencyRecord{}, &model.TrafficUserHourly{}, &model.TrafficReportCursor{}} {
+			if err := tx.Where("server_id = ?", id).Delete(row).Error; err != nil {
+				return err
+			}
+		}
+		if err := deleteUserNodeOrderRefs(tx, userNodeTypeManaged, inboundIDs); err != nil {
+			return err
+		}
+		if err := removeServerUserAssignments(tx, id, inboundIDs); err != nil {
+			return err
+		}
+		if err := pruneServerFromLatencyTasks(tx, id); err != nil {
+			return err
+		}
+		if err := tx.Where("consumer_server_id = ?", id).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
+			return err
+		}
+		if len(inboundIDs) > 0 {
+			if err := tx.Where("source_inbound_id IN ?", inboundIDs).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Delete(&model.Server{}, id).Error; err != nil {
+			return err
+		}
+		return pruneDeletedServerOrder(tx, id)
+	})
 }
 
 func pruneServerFromLatencyTasks(tx *gorm.DB, serverID uint) error {

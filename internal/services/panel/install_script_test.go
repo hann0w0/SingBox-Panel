@@ -146,8 +146,10 @@ func TestBinaryInstallerUninstallAndInstallSuccessPaths(t *testing.T) {
 	serviceFile := filepath.Join(root, "etc-systemd-singbox-panel.service")
 	binDir := filepath.Join(root, "bin")
 	tmpDir := filepath.Join(root, "tmp")
+	// flock releases the lock on exit but leaves the lock file in the runtime directory.
+	runDir := filepath.Join(root, "run")
 	fixtureDir := filepath.Join(root, "fixtures")
-	for _, dir := range []string{binDir, tmpDir, fixtureDir} {
+	for _, dir := range []string{binDir, tmpDir, runDir, fixtureDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +157,7 @@ func TestBinaryInstallerUninstallAndInstallSuccessPaths(t *testing.T) {
 
 	// Redirect privileged filesystem targets and root guard into the test sandbox
 	// while exercising the real script logic and EXIT cleanup trap unchanged.
-	sandboxed := strings.ReplaceAll(string(rawScript), `for candidate in /run /var/run /var/lib`, `for candidate in "`+tmpDir+`"`)
+	sandboxed := strings.ReplaceAll(string(rawScript), `for candidate in /run /var/run /var/lib`, `for candidate in "`+runDir+`"`)
 	sandboxed = strings.ReplaceAll(sandboxed, `PANEL_BIN="/usr/local/bin/singbox-panel"`, `PANEL_BIN="`+panelBin+`"`)
 	sandboxed = strings.ReplaceAll(sandboxed, `SERVICE_FILE="/etc/systemd/system/singbox-panel.service"`, `SERVICE_FILE="`+serviceFile+`"`)
 	sandboxed = strings.ReplaceAll(sandboxed, `[[ ${EUID:-$(id -u)} -eq 0 ]] || die "run this installer as root (for example: sudo ./install.sh)"`, `true`)

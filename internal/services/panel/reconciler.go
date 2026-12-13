@@ -109,6 +109,8 @@ func (r *Reconciler) tick() {
 	seen := make(map[uint]bool, len(users))
 	for i := range users {
 		u := &users[i]
+		// Keep the last confirmed state on queue failure so the next tick retries.
+		seen[u.ID] = true
 		active := u.Enabled && !u.Expired(now) && !exceeded[u.ID]
 		previous, known := r.active[u.ID]
 		// A monthly reset can occur while the panel is down. Reconcile once
@@ -160,7 +162,6 @@ func (r *Reconciler) tick() {
 			log.Printf("reconciler: user %d (%s) proxy access changed to active=%t", u.ID, u.Email, active)
 		}
 		r.active[u.ID] = active
-		seen[u.ID] = true
 	}
 	if complete && r.lastQuotaDay != today {
 		row := model.Setting{Key: key, Value: today}

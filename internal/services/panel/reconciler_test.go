@@ -67,6 +67,35 @@ func TestReconcilerExpiryIsDerivedAndReversible(t *testing.T) {
 	}
 }
 
+func TestReconcilerRetriesFailedRecovery(t *testing.T) {
+	db := testDB(t)
+	server := model.Server{Name: "managed", ConfigMode: model.ConfigModeManaged}
+	mustCreate(t, db, &server)
+	user := model.User{Email: "recover", Enabled: true, ServerIDs: []uint{server.ID}}
+	mustCreate(t, db, &user)
+	rec := NewReconciler(db, nil)
+	rec.active[user.ID] = false
+	if err := db.Exec(`CREATE TRIGGER reject_sync BEFORE UPDATE OF proxy_sync_revision ON servers
+		BEGIN SELECT RAISE(ABORT, 'write failed'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec.tick()
+	if active, known := rec.active[user.ID]; !known || active {
+		t.Fatal("failed queue write lost the previous state")
+	}
+	if err := db.Exec("DROP TRIGGER reject_sync").Error; err != nil {
+		t.Fatal(err)
+	}
+	rec.tick()
+	rec.tick()
+	if err := db.First(&server, server.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !rec.active[user.ID] || server.ProxySyncRevision != 1 {
+		t.Fatalf("expected one queued recovery, revision = %d", server.ProxySyncRevision)
+	}
+}
+
 func TestHostStatsSampleValuesPreventsUint64Underflow(t *testing.T) {
 	var h hostStats
 	h.sampleValues(1000, 2000)

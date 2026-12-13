@@ -223,6 +223,35 @@ func TestPruneTrafficCoversUserHourly(t *testing.T) {
 	}
 }
 
+func TestUserTrafficDailySeriesPreservesSplitMidnight(t *testing.T) {
+	for _, zone := range []string{"Asia/Kolkata", "Asia/Kathmandu"} {
+		t.Run(zone, func(t *testing.T) {
+			db := testDB(t)
+			app := &App{db: db, cfg: config.PanelConfig{Timezone: zone}}
+			user := model.User{Email: "daily"}
+			mustCreate(t, db, &user)
+			loc := app.location()
+			start, _ := trafficWindow(time.Now(), trafficRanges["7d"], loc)
+			for day, download := range []uint64{50, 70} {
+				at := start.In(loc).AddDate(0, 0, day).Add(10 * time.Minute)
+				mustCreate(t, db, &model.TrafficUserHourly{
+					ServerID: 1, InboundID: 1, UserID: user.ID, Bucket: userTrafficBucket(at, loc), Download: download,
+				})
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/traffic?range=7d", nil)
+			series, err := app.userTrafficSeries(user.ID, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(series.Points) != 7 || series.Points[0].Download != 50 || series.Points[1].Download != 70 ||
+				series.Download != 120 || len(series.Inbounds) != 1 || series.Inbounds[0].Download != series.Download {
+				t.Fatalf("inconsistent daily totals: %+v", series)
+			}
+		})
+	}
+}
+
 func TestUserTrafficEndpointAndPrivacy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	f := newUserTrafficFixture(t, model.ConfigModeManaged)

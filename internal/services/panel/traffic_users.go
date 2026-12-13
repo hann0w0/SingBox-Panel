@@ -326,9 +326,8 @@ func (a *App) userTrafficSeries(userID uint, c *gin.Context) (userTrafficSeries,
 	step := rangeConfig.step
 	queryStep := step
 	if step >= 24*time.Hour && loc != nil && loc != time.UTC {
-		// Group at hourly resolution in SQL and fold into local calendar days in Go
-		// so DST 23-hour/25-hour days never shift midnight boundaries or drop day 7/30.
-		queryStep = time.Hour
+		// Preserve split hours at local midnight until Go groups them by calendar day.
+		queryStep = time.Minute
 	}
 	queryStepSeconds := int64(queryStep / time.Second)
 	offset := stepOffsetSeconds(queryStep, start)

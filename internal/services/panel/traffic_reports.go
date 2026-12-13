@@ -114,6 +114,7 @@ func recordTimestampedTraffic(db *gorm.DB, serverID uint, snapshot *protocol.Tra
 		var deltas []trafficBucketDelta
 		var hostDeltas []hostTrafficBucketDelta
 		var users []userTrafficDelta
+		var multiUser map[string]uint
 		var upload, download uint64
 		var hostUpload, hostDownload uint64
 		for _, bucket := range report.Buckets {
@@ -148,8 +149,11 @@ func recordTimestampedTraffic(db *gorm.DB, serverID uint, snapshot *protocol.Tra
 					})
 				}
 			}
-			if server.ConfigMode != model.ConfigModeRaw {
-				users = append(users, multiUserTrafficDeltas(serverID, inbounds, bucket.Users, userTrafficBucket(at, now.Location()))...)
+			if server.ConfigMode != model.ConfigModeRaw && len(bucket.Users) > 0 {
+				if multiUser == nil {
+					multiUser = multiUserInboundIDs(inbounds)
+				}
+				users = appendUserTrafficDeltas(users, serverID, multiUser, bucket.Users, userTrafficBucket(at, now.Location()))
 			}
 		}
 		resolver := &trafficWriter{db: tx}

@@ -344,8 +344,8 @@ func applyServerTraffic(db *gorm.DB, serverID uint, snapshot *protocol.TrafficSn
 		}
 		// Raw-mode configs carry user names the panel did not issue, which could
 		// match panel users by accident; only managed configs are attributed.
-		if server.ConfigMode != model.ConfigModeRaw {
-			userDeltas = multiUserTrafficDeltas(serverID, inbounds, snapshot.Users, userTrafficBucket(sampledAt, now.Location()))
+		if server.ConfigMode != model.ConfigModeRaw && len(snapshot.Users) > 0 {
+			userDeltas = appendUserTrafficDeltas(nil, serverID, multiUserInboundIDs(inbounds), snapshot.Users, userTrafficBucket(sampledAt, now.Location()))
 		}
 		return nil
 	})

@@ -46,12 +46,8 @@ type userBucketValue struct {
 	Upload, Download uint64
 }
 
-// multiUserTrafficDeltas keeps the user deltas that belong to multi-user
-// inbounds of this server.
-func multiUserTrafficDeltas(serverID uint, inbounds []model.Inbound, users []protocol.UserTrafficSnapshot, bucket time.Time) []userTrafficDelta {
-	if len(users) == 0 {
-		return nil
-	}
+// Build the eligible tag index once per report, even when it spans many minutes.
+func multiUserInboundIDs(inbounds []model.Inbound) map[string]uint {
 	multiUser := make(map[string]uint, len(inbounds))
 	for _, inbound := range inbounds {
 		var settings singbox.InboundSettings
@@ -62,7 +58,10 @@ func multiUserTrafficDeltas(serverID uint, inbounds []model.Inbound, users []pro
 			multiUser[inbound.Tag] = inbound.ID
 		}
 	}
-	var out []userTrafficDelta
+	return multiUser
+}
+
+func appendUserTrafficDeltas(out []userTrafficDelta, serverID uint, multiUser map[string]uint, users []protocol.UserTrafficSnapshot, bucket time.Time) []userTrafficDelta {
 	for _, user := range users {
 		inboundID := multiUser[user.Inbound]
 		if inboundID == 0 || user.User == "" || user.User == lockoutProxyUserName {

@@ -141,6 +141,9 @@ func validateAlpineReleaseURL(rawURL string) (*url.URL, error) {
 	return u, nil
 }
 
+// Capture once before main clears inherited credentials for child processes.
+var alpineGitHubToken = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+
 func installAlpineRelease(ctx context.Context, channel, version string) (string, error) {
 	installer := alpineReleaseInstaller{
 		httpClient:      defaultAlpineHTTPClient(),
@@ -150,7 +153,7 @@ func installAlpineRelease(ctx context.Context, channel, version string) (string,
 		targetBinary:    SingboxBinary,
 		configDir:       ConfigDir,
 		stateDir:        singboxStateDir,
-		githubToken:     strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
+		githubToken:     alpineGitHubToken,
 		run:             run,
 		hasAPK:          func() bool { return commandExists("apk") },
 		hasRCService:    func() bool { return commandExists("rc-service") },

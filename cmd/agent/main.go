@@ -51,6 +51,8 @@ func main() {
 	flagToken := strings.TrimSpace(*tokenFlag)
 	warnDeprecatedTokenFlag(flagToken, log.Printf)
 	envToken := strings.TrimSpace(os.Getenv("SINGBOX_PANEL_TOKEN"))
+	_ = os.Unsetenv("SINGBOX_PANEL_TOKEN")
+	_ = os.Unsetenv("GITHUB_TOKEN")
 	token := firstNonEmpty(flagToken, envToken, fileConf["TOKEN"])
 	insecureVal := *insecure || strings.EqualFold(fileConf["INSECURE"], "true") ||
 		strings.EqualFold(os.Getenv("SINGBOX_PANEL_INSECURE"), "true")

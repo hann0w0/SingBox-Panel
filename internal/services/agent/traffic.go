@@ -30,6 +30,7 @@ type trafficSampler struct {
 	reportSequence    uint64
 	report            *protocol.TrafficReport
 	clockOffset       time.Duration
+	spoolMu           sync.Mutex
 	spoolPath         string
 	nowFunc           func() time.Time
 
@@ -237,9 +238,6 @@ func counterDelta(current, previous uint64) uint64 {
 // but short-lived connections are observed here instead of only at heartbeat
 // time.
 func (s *trafficSampler) run(ctx context.Context) {
-	if s.spoolPath != "" {
-		_ = s.loadSpool()
-	}
 	s.poll(ctx)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -248,9 +246,6 @@ func (s *trafficSampler) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			if s.spoolPath != "" {
-				_ = s.saveSpool()
-			}
 			return
 		case <-ticker.C:
 			s.poll(ctx)

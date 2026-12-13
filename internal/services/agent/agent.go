@@ -78,6 +78,9 @@ func New(cfg Config) *Agent {
 // Run blocks until ctx is cancelled and all background workers (including the
 // traffic spool flush) have finished.
 func (a *Agent) Run(ctx context.Context) {
+	if err := a.traffic.loadSpool(); err != nil {
+		log.Printf("traffic: restore pending reports: %v", err)
+	}
 	var bg sync.WaitGroup
 	bg.Go(func() { a.traffic.run(ctx) })
 	// sing-box 1.14+ API service: per-user attribution and exact final totals
@@ -99,6 +102,9 @@ func (a *Agent) Run(ctx context.Context) {
 	})
 	a.client.Run(ctx)
 	bg.Wait()
+	if err := a.traffic.saveSpool(); err != nil {
+		log.Printf("traffic: save final counters: %v", err)
+	}
 }
 
 // trafficReportLoop sends a TrafficEvt every 3 seconds. The heartbeat still

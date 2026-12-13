@@ -124,8 +124,18 @@ func TestTrafficSpoolRoundTripAndPermissions(t *testing.T) {
 	if dst.buckets[now.Add(time.Minute).Truncate(time.Minute).Unix()].Upload != 300 {
 		t.Fatalf("loaded pending bucket = %+v, want upload=300", dst.buckets)
 	}
-	if _, err := os.Stat(spoolPath); !os.IsNotExist(err) {
-		t.Fatalf("spool file still exists after load: %v", err)
+	restart := newTrafficSampler()
+	restart.spoolPath = spoolPath
+	if err := restart.loadSpool(); err != nil || restart.report == nil {
+		t.Fatalf("lost pending report on second restart: %v", err)
+	}
+	restart.acknowledgeReport(protocol.TrafficAck{Session: snap.Report.Session, Sequence: 1})
+	next := newTrafficSampler()
+	if err := next.loadSpoolFromPath(spoolPath); err != nil || next.report != nil || len(next.buckets) != 1 {
+		t.Fatalf("receipt did not preserve next bucket: %v", err)
+	}
+	if report := next.accountingSnapshot().Report; report.Sequence != 2 || report.Buckets[0].Upload != 300 {
+		t.Fatalf("unexpected next report: %+v", report)
 	}
 }
 

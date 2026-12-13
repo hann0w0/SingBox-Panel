@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -246,8 +247,8 @@ func (s *trafficSampler) accountingSnapshot() *protocol.TrafficSnapshot {
 		snapshot = &protocol.TrafficSnapshot{Unavailable: true}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.report == nil && len(s.buckets) > 0 {
+	freeze := s.report == nil && len(s.buckets) > 0
+	if freeze {
 		if s.accountingSession == "" {
 			s.accountingSession = uuid.NewString()
 		}
@@ -308,19 +309,32 @@ func (s *trafficSampler) accountingSnapshot() *protocol.TrafficSnapshot {
 	snapshot.AccountingVersion = 2
 	snapshot.Report = cloneTrafficReport(s.report)
 	snapshot.Ports, snapshot.Users = nil, nil
+	s.mu.Unlock()
+	// Persist the immutable sequence before the panel can acknowledge it.
+	if freeze && s.spoolPath != "" {
+		if err := s.saveSpool(); err != nil {
+			log.Printf("traffic: checkpoint report: %v", err)
+		}
+	}
 	return snapshot
 }
 
 func (s *trafficSampler) acknowledgeReport(ack protocol.TrafficAck) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if ack.ServerTime > 0 {
 		serverNow := time.Unix(ack.ServerTime, 0).UTC()
 		s.clockOffset = serverNow.Sub(s.sampleNow().UTC())
 		s.rebaseFutureClockLocked(serverNow.Truncate(time.Minute).Unix())
 	}
-	if ack.Sequence > 0 && s.report != nil && s.report.Session == ack.Session && s.report.Sequence == ack.Sequence {
+	matched := ack.Sequence > 0 && s.report != nil && s.report.Session == ack.Session && s.report.Sequence == ack.Sequence
+	if matched {
 		s.report = nil
+	}
+	s.mu.Unlock()
+	if matched && s.spoolPath != "" {
+		if err := s.saveSpool(); err != nil {
+			log.Printf("traffic: checkpoint receipt: %v", err)
+		}
 	}
 }
 
@@ -354,6 +368,8 @@ func (s *trafficSampler) saveSpoolToPath(path string) error {
 	if path == "" {
 		return nil
 	}
+	s.spoolMu.Lock()
+	defer s.spoolMu.Unlock()
 	s.mu.Lock()
 	state := trafficSpoolState{
 		AccountingSession: s.accountingSession,
@@ -500,6 +516,5 @@ func (s *trafficSampler) loadSpoolFromPath(path string) error {
 			mergeCollectedTrafficBucket(dst, src)
 		}
 	}
-	_ = os.Remove(path)
 	return nil
 }

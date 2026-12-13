@@ -765,7 +765,7 @@ fi
 (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) || die "port must be between 1 and 65535"
 # The version becomes a path segment in the release download URL. Restrict it
 # to release-style tags rather than merely excluding obvious shell syntax.
-[[ -z "$PANEL_VERSION" || "$PANEL_VERSION" =~ ^v[0-9]+(\.[0-9]+){1,2}([-+][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] ||
+[[ -z "$PANEL_VERSION" || "$PANEL_VERSION" =~ ^v[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] ||
   die "invalid release version: $PANEL_VERSION (expected vX.Y or vX.Y.Z)"
 [[ -n "$ADMIN_USERNAME" ]] || die "administrator username cannot be empty"
 [[ "$ADMIN_USERNAME" != *[[:cntrl:]]* ]] || die "administrator username cannot contain control characters"
@@ -1185,7 +1185,7 @@ install_binary_panel() {
     [[ -n "$PANEL_VERSION" ]] ||
       die "could not parse a release tag from the GitHub API; pass --version vX.Y.Z"
   fi
-  [[ "$PANEL_VERSION" =~ ^v[0-9]+(\.[0-9]+){1,2}([-+][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] ||
+  [[ "$PANEL_VERSION" =~ ^v[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] ||
     die "GitHub returned an invalid release tag: $PANEL_VERSION"
   info "Installing $PANEL_VERSION for linux/$arch"
 

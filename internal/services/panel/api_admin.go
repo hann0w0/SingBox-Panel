@@ -471,13 +471,20 @@ func (a *App) deleteServer(c *gin.Context) {
 
 	// Panel-only deletion: never send an Agent command here. In particular,
 	// this endpoint must not touch the VPS sing-box config, binary or service.
+	if a.hub != nil {
+		// The disconnected Agent may still have buffered legacy user deltas.
+		if err := a.hub.traffic.flush(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
 	if err := a.deleteServerData(id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	if a.hub != nil {
 		a.hub.traffic.dropServer(id)
-		for _, row := range []any{&model.InboundTrafficIdentity{}, &model.UserTrafficIdentity{}, &model.TrafficRecord{}, &model.TrafficHourly{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}, &model.LatencyRecord{}, &model.TrafficUserHourly{}, &model.TrafficReportCursor{}} {
+		for _, row := range serverTelemetryModels() {
 			if err := a.db.Where("server_id = ?", id).Delete(row).Error; err != nil {
 				log.Printf("delete server %d: final traffic cleanup failed: %v", id, err)
 			}
@@ -497,6 +504,16 @@ func (a *App) deleteServer(c *gin.Context) {
 	a.logSessionsMu.Unlock()
 	unlockLogs()
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// User billing history belongs to the account and survives server removal.
+func serverTelemetryModels() []any {
+	return []any{
+		&model.InboundTrafficIdentity{}, &model.UserTrafficIdentity{},
+		&model.TrafficRecord{}, &model.TrafficHourly{},
+		&model.HostTrafficRecord{}, &model.HostTrafficHourly{},
+		&model.LatencyRecord{}, &model.TrafficReportCursor{},
+	}
 }
 
 func (a *App) deleteServerData(id uint) error {
@@ -536,7 +553,7 @@ func (a *App) deleteServerData(id uint) error {
 				return err
 			}
 		}
-		for _, row := range []any{&model.InboundTrafficIdentity{}, &model.UserTrafficIdentity{}, &model.TrafficRecord{}, &model.TrafficHourly{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}, &model.LatencyRecord{}, &model.TrafficUserHourly{}, &model.TrafficReportCursor{}} {
+		for _, row := range serverTelemetryModels() {
 			if err := tx.Where("server_id = ?", id).Delete(row).Error; err != nil {
 				return err
 			}

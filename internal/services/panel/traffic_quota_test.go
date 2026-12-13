@@ -355,3 +355,38 @@ func TestMonthlyQuotaReconcilesOnStartup(t *testing.T) {
 		t.Fatalf("startup revision=%d err=%v", srv.ProxySyncRevision, err)
 	}
 }
+
+func TestDeleteServerKeepsBilledAndPendingUsage(t *testing.T) {
+	db := testDB(t)
+	app := &App{db: db, hub: NewHub(db)}
+	server := model.Server{Name: "retired"}
+	user := model.User{Email: "metered", TrafficLimit: 100}
+	mustCreate(t, db, &server)
+	mustCreate(t, db, &user)
+	bucket := time.Now().UTC().Truncate(time.Hour)
+	mustCreate(t, db, &model.TrafficUserHourly{
+		UserID: user.ID, ServerID: server.ID, InboundID: 1, Bucket: bucket, Download: 110,
+	})
+	key := userBucketKey{UserID: user.ID, ServerID: server.ID, InboundID: 1, Bucket: bucket}
+	app.hub.traffic.addUsers(map[userBucketKey]userBucketValue{key: {Download: 15}})
+	router := gin.New()
+	router.DELETE("/servers/:id", app.deleteServer)
+	path := fmt.Sprintf("/servers/%d", server.ID)
+	if err := db.Exec(`CREATE TRIGGER reject_usage BEFORE INSERT ON traffic_user_hourly
+		BEGIN SELECT RAISE(ABORT, 'write failed'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if res := serveJSONRequest(t, router, http.MethodDelete, path, ""); res.Code != http.StatusInternalServerError {
+		t.Fatalf("delete with failed flush returned %d", res.Code)
+	}
+	if err := db.Exec("DROP TRIGGER reject_usage").Error; err != nil {
+		t.Fatal(err)
+	}
+	if res := serveJSONRequest(t, router, http.MethodDelete, path, ""); res.Code != http.StatusOK {
+		t.Fatalf("retry deletion returned %d", res.Code)
+	}
+	quota, err := loadUserTrafficQuota(db, &user, time.Now(), time.UTC)
+	if err != nil || quota == nil || quota.Used != 125 || !quota.Exceeded {
+		t.Fatalf("quota after deletion = %+v, err = %v", quota, err)
+	}
+}

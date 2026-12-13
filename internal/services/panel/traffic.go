@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -193,13 +194,13 @@ func (w *trafficWriter) flush() error {
 	pendingUsers := w.pendingUsers
 	w.pendingUsers = map[userBucketKey]userBucketValue{}
 	w.mu.Unlock()
-	if err := writeUserTrafficBuckets(w.db, pendingUsers); err != nil {
+	userErr := writeUserTrafficBuckets(w.db, pendingUsers)
+	if userErr != nil {
 		w.restoreUsers(pendingUsers)
-		// Node and port history below is independent; still write it.
-		log.Printf("traffic: flush per-user history: %v", err)
+		userErr = fmt.Errorf("flush per-user history: %w", userErr)
 	}
 	if len(pending) == 0 {
-		return nil
+		return userErr
 	}
 	deltas := make([]trafficBucketDelta, 0, len(pending))
 	for key, value := range pending {
@@ -208,9 +209,9 @@ func (w *trafficWriter) flush() error {
 	if err := writeTrafficBuckets(w.db, deltas); err != nil {
 		// Put the data back so the next flush retries it.
 		w.add(deltas)
-		return err
+		return errors.Join(userErr, err)
 	}
-	return nil
+	return userErr
 }
 
 func (w *trafficWriter) run(ctx context.Context) {

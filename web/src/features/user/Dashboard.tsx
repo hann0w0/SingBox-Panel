@@ -526,7 +526,7 @@ export default function Dashboard() {
         >
           {selectedNode && (
             <div className="sub-detail">
-              {selectedNode.link && (
+              {selectedNode.link && revealNodeSecrets && (
                 <div className="sub-qr">
                   <div className="sub-qr-box"><QRCodeSVG value={selectedNode.link} size={184} /></div>
                   <span className="ui-tag">{selectedNode.type}</span>

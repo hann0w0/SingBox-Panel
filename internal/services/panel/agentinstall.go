@@ -202,6 +202,13 @@ func (a *App) exchangeAgentInstallCode(c *gin.Context) {
 }
 
 func (a *App) authenticateAgentArtifact(c *gin.Context) bool {
+	peerKey := "artifact:" + rateLimitPeerKey(clientIP(c))
+	guard := a.agentRegisterGuard()
+	if wait := guard.retryAfter(peerKey); wait > 0 {
+		c.Header("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many failed requests"})
+		return false
+	}
 	token := bearerToken(c)
 	if token == "" {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing agent token"})
@@ -215,9 +222,11 @@ func (a *App) authenticateAgentArtifact(c *gin.Context) bool {
 		return false
 	}
 	if count != 1 {
+		guard.fail(peerKey)
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid agent token"})
 		return false
 	}
+	guard.succeed(peerKey)
 	return true
 }
 

@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -171,7 +172,7 @@ func (a *App) registerAuthenticatedAgentWithEvent(serverID uint, token, publicIP
 	defer unlockAuth()
 
 	var srv model.Server
-	if err := a.db.Select("id", "agent_token").First(&srv, serverID).Error; err != nil || token != srv.AgentToken {
+	if err := a.db.Select("id", "agent_token").First(&srv, serverID).Error; err != nil || subtle.ConstantTimeCompare([]byte(token), []byte(srv.AgentToken)) != 1 {
 		if conn != nil {
 			_ = conn.Close()
 		}

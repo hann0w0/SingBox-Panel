@@ -131,3 +131,23 @@ func TestRecordTimestampedHostTrafficAndCycleQuota(t *testing.T) {
 		t.Fatalf("expected adjustments and usage to reset in next cycle, got upAdj=%d downAdj=%d used=%d", respNext.AdjustUpload, respNext.AdjustDownload, respNext.CycleUsed)
 	}
 }
+
+func TestHostTrafficRangeIsHalfOpenAndValidatedBeforeSave(t *testing.T) {
+	db := testDB(t)
+	srv := model.Server{Name: "host", HostTrafficLimit: 100}
+	mustCreate(t, db, &srv)
+	app := &App{db: db}
+	router := gin.New()
+	router.PUT("/servers/:id", app.updateServerHostTrafficConfig)
+	res := serveJSONRequest(t, router, http.MethodPut, fmt.Sprintf("/servers/%d?range=invalid", srv.ID), `{"limit":200}`)
+	if res.Code != 400 || db.First(&srv, srv.ID).Error != nil || srv.HostTrafficLimit != 100 {
+		t.Fatal("invalid range changed quota")
+	}
+	now := time.Now().UTC()
+	for name, cfg := range trafficRanges {
+		data, err := app.buildHostTrafficResponse(&srv, name, now)
+		if err != nil || len(data.Points) != int(cfg.duration/cfg.step) || data.Points[len(data.Points)-1].Time.After(now) {
+			t.Fatalf("bad window %s: %v", name, err)
+		}
+	}
+}

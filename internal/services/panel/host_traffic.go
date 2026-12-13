@@ -259,7 +259,7 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 	var rows []aggRow
 	if err := db.Model(src).
 		Select(bucketExpr+" AS bucket_index, SUM(upload) AS upload, SUM(download) AS download, MAX(upload_rate) AS upload_rate, MAX(download_rate) AS download_rate").
-		Where("server_id = ? AND bucket >= ? AND bucket <= ?", serverID, start.UTC(), end.UTC()).
+		Where("server_id = ? AND bucket >= ? AND bucket < ?", serverID, start.UTC(), end.UTC()).
 		Group(bucketExpr).
 		Order("bucket_index ASC").
 		Limit(maxTrafficQueryRows).
@@ -276,7 +276,7 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 		peakDown = maxUint64(peakDown, r.DownloadRate)
 	}
 	points := make([]trafficPoint, 0)
-	for cur := start.UTC(); !cur.After(end.UTC()); cur = cur.Add(cfg.step) {
+	for cur := start.UTC(); cur.Before(end.UTC()); cur = cur.Add(cfg.step) {
 		r := byBucket[cur.Unix()/stepSeconds]
 		points = append(points, trafficPoint{
 			Time:         cur,
@@ -389,9 +389,13 @@ func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
 	if !ok {
 		return
 	}
+	rangeName := c.DefaultQuery("range", "24h")
+	if _, ok := trafficRanges[rangeName]; !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid range"})
+		return
+	}
 	var req updateHostTrafficConfigReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	if !bindJSON(c, &req) {
 		return
 	}
 	var server model.Server
@@ -460,7 +464,7 @@ func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
 		}
 	}
 
-	resp, err := a.buildHostTrafficResponse(&server, c.DefaultQuery("range", "24h"), now)
+	resp, err := a.buildHostTrafficResponse(&server, rangeName, now)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

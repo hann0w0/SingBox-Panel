@@ -55,6 +55,9 @@ func computeQuotaUsed(upload, download uint64, calcMode string) uint64 {
 		}
 		return download
 	default:
+		if ^uint64(0)-upload < download {
+			return ^uint64(0)
+		}
 		return upload + download
 	}
 }
@@ -114,6 +117,18 @@ type quotaWindowSpec struct {
 	applyOffset bool
 }
 
+// Split only the UTC hour that straddles panel midnight. Existing UTC
+// buckets stay readable and all other hours keep their normal resolution.
+func userTrafficBucket(at time.Time, loc *time.Location) time.Time {
+	hour := at.UTC().Truncate(time.Hour)
+	local := at.In(loc)
+	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).UTC()
+	if midnight.After(hour) && !midnight.After(at) {
+		return midnight
+	}
+	return hour
+}
+
 func resolveQuotaWindow(u *model.User, now time.Time, loc *time.Location) quotaWindowSpec {
 	cycleStart, nextReset := userTrafficCycleBounds(now, u.TrafficResetDay, loc)
 	spec := quotaWindowSpec{cycleStart: cycleStart, nextReset: nextReset}
@@ -121,7 +136,7 @@ func resolveQuotaWindow(u *model.User, now time.Time, loc *time.Location) quotaW
 		csUTC := cycleStart.UTC()
 		spec.windowStart = &csUTC
 		if u.TrafficResetAt != nil {
-			ra := u.TrafficResetAt.UTC().Truncate(time.Hour)
+			ra := u.TrafficResetAt.UTC()
 			if !ra.Before(csUTC) {
 				spec.windowStart = &ra
 				spec.applyOffset = true
@@ -130,7 +145,7 @@ func resolveQuotaWindow(u *model.User, now time.Time, loc *time.Location) quotaW
 		return spec
 	}
 	if u.TrafficResetAt != nil {
-		ra := u.TrafficResetAt.UTC().Truncate(time.Hour)
+		ra := u.TrafficResetAt.UTC()
 		spec.windowStart = &ra
 		spec.applyOffset = true
 	}
@@ -249,11 +264,11 @@ func exceededQuotaUsers(db *gorm.DB, users []model.User, now time.Time, loc *tim
 	return exceeded, nil
 }
 
-// captureCurrentHourOffset returns the truncated UTC hour bucket and the user's
+// captureCurrentHourOffset returns the current user bucket and the user's
 // already-recorded upload/download in that bucket so a mid-hour manual reset
 // immediately zeroes quota usage without losing subsequent traffic in the hour.
 func captureCurrentHourOffset(db *gorm.DB, userID uint, now time.Time) (resetAt time.Time, upload, download uint64, err error) {
-	resetAt = now.UTC().Truncate(time.Hour)
+	resetAt = userTrafficBucket(now, now.Location())
 	var row struct {
 		Upload   uint64
 		Download uint64

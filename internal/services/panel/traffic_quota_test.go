@@ -284,3 +284,59 @@ func TestResetUserTrafficMidHourOffset(t *testing.T) {
 		t.Fatalf("expected 10 GB used after mid-hour reset, got %+v", q)
 	}
 }
+
+func TestLifetimeQuotaSurvivesPruningAndReentry(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Hour)
+	start := now.AddDate(0, 0, -500)
+	u := model.User{Email: "quota", TrafficLimit: 100, TrafficResetAt: &start}
+	mustCreate(t, db, &u)
+	mustCreate(t, db, &model.TrafficUserHourly{UserID: u.ID, ServerID: 1, InboundID: 1, Bucket: start, Download: 110})
+	if err := pruneTrafficRecords(db, now); err != nil {
+		t.Fatal(err)
+	}
+	q, err := loadUserTrafficQuota(db, &u, now, time.UTC)
+	if err != nil || q.Used != 110 {
+		t.Fatalf("pruned lifetime quota: %+v %v", q, err)
+	}
+	app := &App{db: db}
+	router := gin.New()
+	router.PUT("/users/:id", app.updateUser)
+	for _, day := range []int{1, 0} {
+		res := serveJSONRequest(t, router, http.MethodPut, fmt.Sprintf("/users/%d", u.ID), fmt.Sprintf(`{"traffic_reset_day":%d}`, day))
+		if res.Code != 200 {
+			t.Fatal(res.Code)
+		}
+	}
+	if err := db.First(&u, u.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	q, err = loadUserTrafficQuota(db, &u, now, time.UTC)
+	if err != nil || q.Used != 0 {
+		t.Fatalf("old baseline reused: %+v %v", q, err)
+	}
+}
+
+func TestQuotaSplitsFractionalMidnight(t *testing.T) {
+	db := testDB(t)
+	loc := time.FixedZone("IST", 19800)
+	now := time.Date(2026, 12, 1, 0, 10, 0, 0, loc)
+	u := model.User{ID: 1, TrafficLimit: 100, TrafficResetDay: 1}
+	for _, at := range []time.Time{now.Add(-20 * time.Minute), now} {
+		mustCreate(t, db, &model.TrafficUserHourly{UserID: 1, ServerID: 1, InboundID: 1, Bucket: userTrafficBucket(at, loc), Download: 50})
+	}
+	q, err := loadUserTrafficQuota(db, &u, now, loc)
+	if err != nil || q.Used != 50 {
+		t.Fatalf("midnight: %+v %v", q, err)
+	}
+	reset, _, off, err := captureCurrentHourOffset(db, 1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.TrafficResetAt = &reset
+	u.TrafficOffsetDownload = off
+	q, err = loadUserTrafficQuota(db, &u, now, loc)
+	if err != nil || q.Used != 0 {
+		t.Fatalf("manual reset: %+v %v", q, err)
+	}
+}

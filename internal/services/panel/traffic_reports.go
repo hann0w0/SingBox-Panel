@@ -149,7 +149,7 @@ func recordTimestampedTraffic(db *gorm.DB, serverID uint, snapshot *protocol.Tra
 				}
 			}
 			if server.ConfigMode != model.ConfigModeRaw {
-				users = append(users, multiUserTrafficDeltas(serverID, inbounds, bucket.Users, at.Truncate(time.Hour))...)
+				users = append(users, multiUserTrafficDeltas(serverID, inbounds, bucket.Users, userTrafficBucket(at, now.Location()))...)
 			}
 		}
 		resolver := &trafficWriter{db: tx}

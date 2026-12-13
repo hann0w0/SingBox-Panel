@@ -771,7 +771,7 @@ func (a *App) createUser(c *gin.Context) {
 		ProxyToken:        randHex(32),
 	}
 	if trafficLimit > 0 && trafficResetDay == 0 {
-		nowBucket := time.Now().UTC().Truncate(time.Hour)
+		nowBucket := userTrafficBucket(time.Now(), a.location())
 		u.TrafficResetAt = &nowBucket
 	}
 	// Validate before writing so a stale node assignment cannot
@@ -946,9 +946,9 @@ func (a *App) updateUser(c *gin.Context) {
 	// When enabling a non-resetting total quota for the first time (or switching
 	// from monthly to non-resetting), anchor the baseline at now so older traffic
 	// does not immediately exhaust the newly granted quota.
-	if u.TrafficLimit > 0 && u.TrafficResetDay == 0 && (oldTrafficLimit == 0 || oldTrafficResetDay != 0) && u.TrafficResetAt == nil {
+	if u.TrafficLimit > 0 && u.TrafficResetDay == 0 && (oldTrafficLimit == 0 || oldTrafficResetDay != 0) {
 		a.flushTraffic()
-		resetAt, offUp, offDown, err := captureCurrentHourOffset(a.db, u.ID, time.Now())
+		resetAt, offUp, offDown, err := captureCurrentHourOffset(a.db, u.ID, time.Now().In(a.location()))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -1057,7 +1057,7 @@ func (a *App) resetUserTraffic(c *gin.Context) {
 		return
 	}
 	a.flushTraffic()
-	resetAt, offUp, offDown, err := captureCurrentHourOffset(a.db, u.ID, time.Now())
+	resetAt, offUp, offDown, err := captureCurrentHourOffset(a.db, u.ID, time.Now().In(a.location()))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

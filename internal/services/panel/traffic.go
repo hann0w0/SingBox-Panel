@@ -107,18 +107,19 @@ type trafficBucketDelta struct {
 // persisted on every report, so a crash loses at most one flush interval of
 // history but never double-counts.
 type trafficWriter struct {
-	db      *gorm.DB
-	mu      sync.Mutex
-	pending map[trafficBucketKey]trafficBucketValue
-	dropped map[uint]bool
-	flushMu sync.Mutex
+	location *time.Location
+	db       *gorm.DB
+	mu       sync.Mutex
+	pending  map[trafficBucketKey]trafficBucketValue
+	dropped  map[uint]bool
+	flushMu  sync.Mutex
 	// Per-user hourly deltas (traffic_users.go).
 	pendingUsers map[userBucketKey]userBucketValue
 }
 
 func newTrafficWriter(db *gorm.DB) *trafficWriter {
 	return &trafficWriter{
-		db: db, pending: map[trafficBucketKey]trafficBucketValue{}, dropped: map[uint]bool{},
+		location: time.UTC, db: db, pending: map[trafficBucketKey]trafficBucketValue{}, dropped: map[uint]bool{},
 		pendingUsers: map[userBucketKey]userBucketValue{},
 	}
 }
@@ -163,12 +164,12 @@ func (w *trafficWriter) dropServer(serverID uint) {
 // record persists node counters immediately and buffers bucket history.
 func (w *trafficWriter) record(serverID uint, snapshot *protocol.TrafficSnapshot) error {
 	if snapshot != nil && snapshot.AccountingVersion >= 2 {
-		return recordTimestampedTraffic(w.db, serverID, snapshot, time.Now())
+		return recordTimestampedTraffic(w.db, serverID, snapshot, time.Now().In(w.location))
 	}
 	w.mu.Lock()
 	delete(w.dropped, serverID)
 	w.mu.Unlock()
-	deltas, userDeltas, err := applyServerTraffic(w.db, serverID, snapshot, time.Now())
+	deltas, userDeltas, err := applyServerTraffic(w.db, serverID, snapshot, time.Now().In(w.location))
 	if err != nil {
 		return err
 	}
@@ -343,7 +344,7 @@ func applyServerTraffic(db *gorm.DB, serverID uint, snapshot *protocol.TrafficSn
 		// Raw-mode configs carry user names the panel did not issue, which could
 		// match panel users by accident; only managed configs are attributed.
 		if server.ConfigMode != model.ConfigModeRaw {
-			userDeltas = multiUserTrafficDeltas(serverID, inbounds, snapshot.Users, sampledAt.Truncate(trafficHourlyBucket))
+			userDeltas = multiUserTrafficDeltas(serverID, inbounds, snapshot.Users, userTrafficBucket(sampledAt, now.Location()))
 		}
 		return nil
 	})
@@ -853,7 +854,10 @@ func pruneTrafficRecords(db *gorm.DB, now time.Time) error {
 	if err := db.Where("bucket < ?", hourlyCutoff).Delete(&model.HostTrafficHourly{}).Error; err != nil {
 		return err
 	}
-	if err := db.Where("bucket < ?", hourlyCutoff).Delete(&model.TrafficUserHourly{}).Error; err != nil {
+	// A lifetime quota is backed by its user rows even beyond chart retention.
+	lifetimeUsers := db.Model(&model.User{}).Select("id").Where("traffic_limit > 0 AND traffic_reset_day = 0").
+		Where("traffic_reset_at IS NULL OR traffic_reset_at < ?", hourlyCutoff.Add(time.Hour))
+	if err := db.Where("bucket < ? AND user_id NOT IN (?)", hourlyCutoff, lifetimeUsers).Delete(&model.TrafficUserHourly{}).Error; err != nil {
 		return err
 	}
 	cursorCutoff := now.UTC().Add(-14 * 24 * time.Hour)

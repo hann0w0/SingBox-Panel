@@ -104,6 +104,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		setConfiguredTrustedProxies(prefixes)
 	}
 	hub := NewHub(db)
+	hub.traffic.location = cfg.Location()
 	orch := NewOrchestrator(db, hub)
 	a := &App{
 		cfg:                 cfg,

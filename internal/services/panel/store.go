@@ -145,7 +145,9 @@ func seed(db *gorm.DB, cfg config.PanelConfig) error {
 	// duplicates or override an in-app password change, and can be removed after
 	// the first boot.
 	var adminCount int64
-	db.Model(&model.User{}).Where("role = ?", model.RoleAdmin).Count(&adminCount)
+	if err := db.Model(&model.User{}).Where("role = ?", model.RoleAdmin).Count(&adminCount).Error; err != nil {
+		return fmt.Errorf("count administrators: %w", err)
+	}
 	if adminCount > 0 {
 		return nil
 	}

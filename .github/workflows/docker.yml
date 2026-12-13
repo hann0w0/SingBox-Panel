@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ghcr-${{ github.ref }}
+  group: ghcr-publish
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +32,16 @@ jobs:
         run: |
           python3 scripts/test-docker-metadata.py
           python3 scripts/test-docker-smoke.py
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            version="$(cat cmd/agent/VERSION)"
+            if [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              export RELEASE_REF_PRESENT
+              RELEASE_REF_PRESENT="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$version" --jq '.[].ref')"
+            fi
+          fi
           bash scripts/docker-metadata.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       # Automatic callers have already passed these checks. A manual run must
       # pass the same checks rather than providing an untested publish shortcut.

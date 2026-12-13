@@ -13,13 +13,13 @@ SHA = "a" * 40
 
 
 class DockerMetadataTest(unittest.TestCase):
-    def metadata(self, ref, version="v1.2.3", repository="Example/SingBox-Panel", succeeds=True, event="push"):
+    def metadata(self, ref, version="v1.2.3", repository="Example/SingBox-Panel", succeeds=True, event="push", release_ref=""):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             (root / "cmd/agent").mkdir(parents=True)
             (root / "cmd/agent/VERSION").write_text(version + "\n")
             output = root / "outputs"
-            env = dict(os.environ, GITHUB_REF=ref, GITHUB_SHA=SHA, GITHUB_EVENT_NAME=event,
+            env = dict(os.environ, GITHUB_REF=ref, RELEASE_REF_PRESENT=release_ref, GITHUB_SHA=SHA, GITHUB_EVENT_NAME=event,
                        GITHUB_REPOSITORY=repository, GITHUB_OUTPUT=str(output))
             result = subprocess.run(["bash", str(SCRIPT)], cwd=root, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -35,6 +35,11 @@ class DockerMetadataTest(unittest.TestCase):
         self.assertIn("ghcr.io/example/singbox-panel:edge\n", output)
         self.assertIn("ghcr.io/example/singbox-panel:sha-aaaaaaaaaaaa\n", output)
         self.assertNotIn("version=latest\n", output)
+
+    def test_main_preserves_already_tagged_stable_release(self):
+        output = self.metadata("refs/heads/main", release_ref="refs/tags/v1.2.3")
+        self.assertNotIn(":latest", output)
+        self.assertIn("primary_tag=edge", output)
 
     def test_manual_main_publication_also_produces_latest(self):
         automatic = self.metadata("refs/heads/main", event="push")

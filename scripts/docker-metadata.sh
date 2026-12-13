@@ -14,9 +14,13 @@ source_version="$(cat cmd/agent/VERSION)"
 if [[ "$GITHUB_REF" == refs/heads/main ]]; then
   # Image aliases are separate from the application's version. The documented
   # :latest install must work after a checked main build, without a Git tag.
-  primary_tag=latest
+  primary_tag=edge
   version="${source_version}-edge.${GITHUB_SHA:0:12}"
-  tags=$(printf '%s\n' "${image}:latest" "${image}:edge" "${image}:sha-${GITHUB_SHA:0:12}")
+  tags=$(printf '%s\n' "${image}:edge" "${image}:sha-${GITHUB_SHA:0:12}")
+  if ! grep -Fxq "refs/tags/$source_version" <<< "${RELEASE_REF_PRESENT:-}"; then
+    primary_tag=latest
+    tags=$(printf '%s\n' "$tags" "${image}:latest")
+  fi
 elif [[ "$GITHUB_REF" =~ ^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z][0-9A-Za-z.-]*)?)$ ]]; then
   version="${GITHUB_REF#refs/tags/}"
   [[ ${#version} -le 128 && "$version" == "$source_version" ]] || {

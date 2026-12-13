@@ -61,11 +61,11 @@ func TestLateUserIdentityDoesNotRebaseCurrentMinuteBuckets(t *testing.T) {
 
 	s.ingest("api", clashTrafficResponse{}, t0.Add(-time.Minute))
 	s.ingest("api", clashTrafficResponse{UploadTotal: 500}, t0)
-	// Connection counted by Clash before user identity arrives -> unassigned[10:00:00].
+	// Connection counted by Clash before user identity arrives at 10:15.
 	s.observeConnection("c1", "in", "", [2]uint64{100, 0}, false, t0)
 	// Newer live traffic at 10:16.
 	s.ingest("api", clashTrafficResponse{UploadTotal: 800}, t1)
-	// User identity arrives at 10:16; replaying unassigned[10:00:00] must NOT rebase 10:15/10:16 back to 10:00.
+	// User identity arrives at 10:16; replaying 10:15 must preserve the newer minute.
 	s.observeConnection("c1", "in", "alice", [2]uint64{150, 0}, false, t1)
 
 	report := s.accountingSnapshot().Report
@@ -107,4 +107,26 @@ func TestAccountingSnapshotReportClonePreventsRebaseRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestLateIdentityAfterFractionalMidnight(t *testing.T) {
+	s := newTrafficSampler()
+	midnight := time.Date(2026, 12, 1, 0, 0, 0, 0, time.FixedZone("IST", 19800))
+	s.ingest("api", clashTrafficResponse{}, midnight.Add(-2*time.Minute))
+	s.observeConnection("c", "in", "", [2]uint64{10, 0}, false, midnight.Add(-time.Minute))
+	s.observeConnection("c", "in", "", [2]uint64{110, 0}, false, midnight.Add(time.Minute))
+	s.observeConnection("c", "in", "alice", [2]uint64{130, 0}, false, midnight.Add(2*time.Minute))
+	var before, after uint64
+	for _, bucket := range s.accountingSnapshot().Report.Buckets {
+		for _, user := range bucket.Users {
+			if bucket.Time < midnight.Unix() {
+				before += user.Upload
+			} else {
+				after += user.Upload
+			}
+		}
+	}
+	if before != 10 || after != 120 {
+		t.Fatalf("midnight split = %d/%d, want 10/120", before, after)
+	}
 }

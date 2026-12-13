@@ -12,10 +12,10 @@ import (
 // counting a replayed connection twice.
 const maxTrafficTombstones = 4096
 
-// User usage is stored hourly by the panel. Bound the identity-discovery
-// window even for long-lived anonymous connections and nodes without the
-// sing-box user statistics API.
+// Preserve collection minutes until identity discovery. The panel may split
+// a UTC hour at local midnight, including half-hour and quarter-hour zones.
 const maxUnassignedTrafficHours = 24
+const maxUnassignedMinutes = maxUnassignedTrafficHours * 60
 
 // ledgerEntry is the accounting state of one sing-box connection. Both the
 // Clash poll and the API connection stream report cumulative per-connection
@@ -35,6 +35,7 @@ type ledgerEntry struct {
 	userCounted [2]uint64
 	firstSeen   time.Time
 	unassigned  map[int64][2]uint64
+	windowStart int64
 }
 
 type userTrafficKey struct {
@@ -43,28 +44,28 @@ type userTrafficKey struct {
 }
 
 func (entry *ledgerEntry) pruneUnassigned(now time.Time) {
-	cutoff := now.UTC().Truncate(time.Hour).Add(-(maxUnassignedTrafficHours - 1) * time.Hour).Unix()
-	discard := func(hour int64) {
-		value := entry.unassigned[hour]
-		entry.userCounted[0] += value[0]
-		entry.userCounted[1] += value[1]
-		delete(entry.unassigned, hour)
+	if len(entry.unassigned) == 0 {
+		return
 	}
-	for hour := range entry.unassigned {
-		if hour < cutoff {
-			discard(hour)
-		}
+	start := now.UTC().Truncate(time.Hour).Add(-(maxUnassignedTrafficHours - 1) * time.Hour).Unix()
+	end := start + maxUnassignedMinutes*60
+	// Scan once per UTC hour. A backward clock step also changes the window.
+	if entry.windowStart == start && len(entry.unassigned) <= maxUnassignedMinutes {
+		return
 	}
-	// The age cutoff alone is insufficient if the source clock moved backwards.
-	for len(entry.unassigned) > maxUnassignedTrafficHours {
-		var oldest int64
-		first := true
-		for hour := range entry.unassigned {
-			if first || hour < oldest {
-				oldest, first = hour, false
-			}
+	entry.windowStart = start
+	for minute, value := range entry.unassigned {
+		if minute < start {
+			entry.userCounted[0] += value[0]
+			entry.userCounted[1] += value[1]
+			delete(entry.unassigned, minute)
+		} else if minute >= end {
+			// Retain already observed bytes when clock calibration moves backwards.
+			delete(entry.unassigned, minute)
+			key := now.UTC().Truncate(time.Minute).Unix()
+			current := entry.unassigned[key]
+			entry.unassigned[key] = [2]uint64{current[0] + value[0], current[1] + value[1]}
 		}
-		discard(oldest)
 	}
 	if len(entry.unassigned) == 0 {
 		entry.unassigned = nil
@@ -131,7 +132,7 @@ func (s *trafficSampler) observeConnection(id, inbound, user string, total [2]ui
 			if entry.unassigned == nil {
 				entry.unassigned = make(map[int64][2]uint64)
 			}
-			key := effectiveNow.UTC().Truncate(time.Hour).Unix()
+			key := effectiveNow.UTC().Truncate(time.Minute).Unix()
 			v := entry.unassigned[key]
 			v[0] += delta[0]
 			v[1] += delta[1]
@@ -161,7 +162,7 @@ func (s *trafficSampler) observeConnection(id, inbound, user string, total [2]ui
 	s.pendingUsers[key] = pending
 	// A user may become known after Clash already counted its bytes. Attribute
 	// those bytes to their original collection buckets, not the discovery time,
-	// without rebasing live minute buckets back to the historical hour key.
+	// without rebasing live minute buckets back to the historical minute.
 	nowKey := effectiveNow.UTC().Truncate(time.Minute).Unix()
 	s.rebaseFutureClockLocked(nowKey)
 	remaining := userDelta

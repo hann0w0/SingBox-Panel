@@ -30,7 +30,7 @@ func (s *trafficSampler) bucket(now time.Time) *collectedTrafficBucket {
 
 // bucketAtLocked returns (or creates) a bucket for an explicit UTC timestamp
 // without rebasing newer buckets. Historical attributions (such as late user
-// identity replay from unassigned hour buckets) must use this so an earlier
+// identity replay from unassigned minute buckets) must use this so an earlier
 // timestamp never masquerades as a backward clock jump.
 func (s *trafficSampler) bucketAtLocked(key int64) *collectedTrafficBucket {
 	if s.buckets == nil {

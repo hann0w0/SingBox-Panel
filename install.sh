@@ -1161,8 +1161,8 @@ install_binary_panel() {
   local checksums_temp=""
   local rollback_dir=""
   local had_previous_binary=0
-  local had_previous_dist=0
-  local had_previous_web=0
+  local moved_previous_dist=0
+  local moved_previous_web=0
   local had_previous_unit=0
   local had_previous_config=0
   local service_enabled_by_install=0
@@ -1202,6 +1202,8 @@ install_binary_panel() {
 
   rollback_dir="$(mktemp -d "$INSTALL_REAL/.rollback.XXXXXX")"
   TEMP_DIRS+=("$rollback_dir")
+  trap 'PRESERVED_ROLLBACK_DIR="$rollback_dir"; exit 130' INT
+  trap 'PRESERVED_ROLLBACK_DIR="$rollback_dir"; exit 143' TERM
   if [[ -f "$PANEL_CONFIG" ]]; then
     cp -p -- "$PANEL_CONFIG" "$rollback_dir/config"
     had_previous_config=1
@@ -1247,8 +1249,6 @@ install_binary_panel() {
     cp -p -- "$PANEL_BIN" "$rollback_dir/panel"
     had_previous_binary=1
   fi
-  if [[ -d "$INSTALL_REAL/dist" ]]; then had_previous_dist=1; fi
-  if [[ -d "$INSTALL_REAL/web" ]]; then had_previous_web=1; fi
   if [[ -f "$SERVICE_FILE" ]]; then
     cp -p -- "$SERVICE_FILE" "$rollback_dir/service"
     had_previous_unit=1
@@ -1281,24 +1281,30 @@ install_binary_panel() {
   # Move legacy on-disk frontend and Agent directories into the rollback bundle
   # so they are restored on failure and completely deleted once the single
   # binary passes health checks.
-  if [[ "$had_previous_dist" -eq 1 ]] && ! mv -- "$INSTALL_REAL/dist" "$rollback_dir/dist"; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
-    die "failed to stage legacy Agent directory for cleanup"
+  if [[ -d "$INSTALL_REAL/dist" ]]; then
+    if ! mv -- "$INSTALL_REAL/dist" "$rollback_dir/dist"; then
+      restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+      die "failed to stage legacy Agent directory for cleanup"
+    fi
+    moved_previous_dist=1
   fi
-  if [[ "$had_previous_web" -eq 1 ]] && ! mv -- "$INSTALL_REAL/web" "$rollback_dir/web"; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
-    die "failed to stage legacy frontend directory for cleanup"
+  if [[ -d "$INSTALL_REAL/web" ]]; then
+    if ! mv -- "$INSTALL_REAL/web" "$rollback_dir/web"; then
+      restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+      die "failed to stage legacy frontend directory for cleanup"
+    fi
+    moved_previous_web=1
   fi
   if ! install -m 0755 "$binary_temp" "$PANEL_BIN"; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
     die "failed to install $PANEL_BIN"
   fi
   if ! prepare_binary_permissions; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
     die "failed to apply secure file permissions"
   fi
   if ! write_service_unit; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
     die "failed to install the systemd service unit"
   fi
   if systemctl enable "$SERVICE_NAME" >/dev/null 2>&1; then
@@ -1307,22 +1313,24 @@ install_binary_panel() {
 
   info "Starting $SERVICE_NAME"
   if ! systemctl restart "$SERVICE_NAME"; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
     die "failed to start $SERVICE_NAME"
   fi
 
   if ! wait_for_health; then
     printf 'Error: the panel did not become healthy in 60 seconds. Recent logs follow:\n' >&2
     journalctl -u "$SERVICE_NAME" -n 100 --no-pager >&2 2>/dev/null || true
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
     die "installation failed; see the logs above"
   fi
 
   if ! clear_binary_bootstrap_password || ! systemctl restart "$SERVICE_NAME" || ! wait_for_health; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$had_previous_dist" "$had_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
     die "failed to remove the one-time administrator password; the previous installation was restored"
   fi
   BOOTSTRAP_PASSWORD_WRITTEN=0
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   rm -rf -- "$rollback_dir"
   info "SingBox Panel is healthy"
   print_binary_summary

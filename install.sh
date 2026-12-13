@@ -584,10 +584,18 @@ yaml_clean_value() {
       return 0
     fi
   elif [[ ${#value} -ge 2 && "$quote" == "'" && "${value:1}" == *"'"* ]]; then
-    value="${value%"'"*}'"
-    value="${value:1:${#value}-2}"
-    printf '%s' "$value"
-    return 0
+    local single="" pos=1
+    while (( pos < ${#value} )); do
+      if [[ "${value:pos:1}" == "'" ]]; then
+        if [[ "${value:pos+1:1}" != "'" ]]; then
+          printf '%s' "$single"
+          return 0
+        fi
+        pos=$((pos + 1))
+      fi
+      single+="${value:pos:1}"
+      pos=$((pos + 1))
+    done
   fi
   # Unquoted: a '#' starts a comment only after whitespace, or at the start.
   if [[ "$value" == '#'* ]]; then

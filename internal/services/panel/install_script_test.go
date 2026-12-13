@@ -155,7 +155,7 @@ func TestBinaryInstallerUninstallAndInstallSuccessPaths(t *testing.T) {
 
 	// Redirect privileged filesystem targets and root guard into the test sandbox
 	// while exercising the real script logic and EXIT cleanup trap unchanged.
-	sandboxed := string(rawScript)
+	sandboxed := strings.ReplaceAll(string(rawScript), `for candidate in /run /var/run /var/lib`, `for candidate in "`+tmpDir+`"`)
 	sandboxed = strings.ReplaceAll(sandboxed, `PANEL_BIN="/usr/local/bin/singbox-panel"`, `PANEL_BIN="`+panelBin+`"`)
 	sandboxed = strings.ReplaceAll(sandboxed, `SERVICE_FILE="/etc/systemd/system/singbox-panel.service"`, `SERVICE_FILE="`+serviceFile+`"`)
 	sandboxed = strings.ReplaceAll(sandboxed, `[[ ${EUID:-$(id -u)} -eq 0 ]] || die "run this installer as root (for example: sudo ./install.sh)"`, `true`)

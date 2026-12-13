@@ -373,10 +373,14 @@ validate_install_dir() {
 }
 
 acquire_install_lock() {
-  local lock_base="/tmp"
-  if [[ -d /run && -w /run ]]; then
-    lock_base="/run"
-  fi
+  local lock_base="" candidate
+  for candidate in /run /var/run /var/lib; do
+    if [[ -d "$candidate" && -w "$candidate" && -O "$candidate" ]]; then
+      lock_base="$candidate"
+      break
+    fi
+  done
+  [[ -n "$lock_base" ]] || die "no writable system directory for the installer lock"
   local dir_hash=""
   dir_hash="$(printf '%s' "$INSTALL_DIR" | cksum | awk '{print $1}')"
   if command -v flock >/dev/null 2>&1; then
@@ -902,10 +906,8 @@ write_panel_config() {
   local config_temp=""
   local listen_yaml="" base_url_yaml="" secret_yaml=""
   local dsn_yaml="" admin_yaml="" password_yaml=""
-  # mktemp already creates the file 0600; the explicit chmod after the rename
-  # is what guarantees the final mode. No umask change, so nothing leaks into
-  # the rest of the run.
-  config_temp="$(mktemp "$INSTALL_REAL/panel.yaml.XXXXXX")"
+  config_temp="$(mktemp "$INSTALL_REAL/panel.yaml.XXXXXX")" || return 1
+  TEMP_FILES+=("$config_temp")
   listen_yaml="$(yaml_double_quote "127.0.0.1:${PANEL_PORT}")"
   base_url_yaml="$(yaml_double_quote "$BASE_URL")"
   secret_yaml="$(yaml_double_quote "$JWT_SECRET")"
@@ -935,9 +937,9 @@ EOF
     rm -f -- "$config_temp"
     return 1
   fi
+  chown root:root "$config_temp" || return 1
+  chmod 600 "$config_temp" || return 1
   mv -f -- "$config_temp" "$PANEL_CONFIG" || return 1
-  chown root:root "$PANEL_CONFIG" || return 1
-  chmod 600 "$PANEL_CONFIG" || return 1
 }
 
 # Remove obsolete default agents_dir/web_dir lines from legacy installs so the
@@ -946,6 +948,7 @@ prune_legacy_panel_asset_config() {
   [[ -f "$PANEL_CONFIG" ]] || return 0
   local config_temp=""
   config_temp="$(mktemp "$INSTALL_REAL/panel.yaml.XXXXXX")" || return 1
+  TEMP_FILES+=("$config_temp")
   if ! SB_INSTALL_REAL="$INSTALL_REAL" SB_INSTALL_DIR="${INSTALL_DIR%/}" awk '
     function unquote(v) {
       sub(/^[[:space:]]+/, "", v)
@@ -994,6 +997,7 @@ update_panel_endpoint_config() {
     change_admin=1
   fi
   config_temp="$(mktemp "$INSTALL_REAL/panel.yaml.XXXXXX")" || return 1
+  TEMP_FILES+=("$config_temp")
   if ! SB_INSTALL_CHANGE_PORT="$change_port" \
     SB_INSTALL_CHANGE_ORIGIN="$change_origin" \
     SB_INSTALL_CHANGE_SECRET="$change_secret" \
@@ -1089,6 +1093,7 @@ clear_binary_bootstrap_password() {
   [[ -f "$PANEL_CONFIG" ]] || return 0
   local temp=""
   temp="$(mktemp "$INSTALL_REAL/panel.yaml.scrub.XXXXXX")" || return 1
+  TEMP_FILES+=("$temp")
   if ! awk '
     /^[^[:space:]#]/ { in_admin = ($0 ~ /^admin:[[:space:]]*(#.*)?$/) }
     in_admin && /^[[:space:]]+password[[:space:]]*:/ { print "  password: \"\""; next }

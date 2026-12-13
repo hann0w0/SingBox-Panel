@@ -101,7 +101,7 @@ func (a *App) applyConfigAndRespond(c *gin.Context, serverID uint, payload gin.H
 		payload = gin.H{}
 	}
 	payload["apply_state"] = result.ApplyState
-	if result.ApplyError != "" {
+	if role, _ := c.Get("role"); role == model.RoleAdmin && result.ApplyError != "" {
 		payload["apply_error"] = result.ApplyError
 	}
 	var srv model.Server

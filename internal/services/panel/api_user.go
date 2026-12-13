@@ -96,7 +96,8 @@ func (a *App) handleUserTraffic(c *gin.Context) {
 			c.JSON(statusErr.status, gin.H{"error": statusErr.message})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("user traffic %d: %v", u.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "暂时无法读取流量数据，请稍后重试"})
 		return
 	}
 	c.JSON(http.StatusOK, series)

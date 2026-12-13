@@ -289,7 +289,8 @@ func surgeProxyUnchecked(n node, name string) string {
 		line += surgeALPN(st.TLS.ALPN)
 		return fmt.Sprintf("%s, udp-relay=%t", line, n.udpEnabled())
 	case "vmess":
-		if st.TLS.Reality.Enabled {
+		tr := strings.ToLower(strings.TrimSpace(st.Transport.Type))
+		if st.TLS.Reality.Enabled || (tr != "" && tr != "tcp" && tr != "ws") {
 			return ""
 		}
 		line := fmt.Sprintf("%s = vmess, %s, %d, username=%s, vmess-aead=%t", name, n.server, n.port, surgeValue(u.UUID), st.VMessAlterID == 0)
@@ -300,10 +301,13 @@ func surgeProxyUnchecked(n node, name string) string {
 				line += ", skip-cert-verify=true"
 			}
 		}
-		if st.Transport.Type == "ws" {
-			line += ", ws=true, ws-path=" + surgeValue(st.Transport.Path)
-			if h := st.Transport.Host(); h != "" {
-				line += ", ws-headers=" + surgeValue("Host:"+h)
+		if tr == "ws" {
+			line += ", ws=true"
+			if st.Transport.Path != "" {
+				line += ", ws-path=" + surgeValue(st.Transport.Path)
+			}
+			if hdrs := surgeWSHeaders(st.Transport); hdrs != "" {
+				line += ", ws-headers=" + surgeValue(hdrs)
 			}
 		}
 		return fmt.Sprintf("%s, udp-relay=%t", line, n.udpEnabled())

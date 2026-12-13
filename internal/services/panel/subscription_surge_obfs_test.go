@@ -60,3 +60,17 @@ func TestClashShadowsocksPluginVocabularyAndSurgeTrojanTransport(t *testing.T) {
 		t.Fatalf("Surge Trojan WS line missing WS options: %s", wsLine)
 	}
 }
+
+func TestSurgeVMessTransport(t *testing.T) {
+	n := node{typ: "vmess", server: "example.org", port: 443}
+	for _, transport := range []string{"grpc", "httpupgrade", "http", "quic"} {
+		n.settings.Transport.Type = transport
+		if line := surgeProxy(n, "node"); line != "" {
+			t.Fatalf("exported unsupported %s", transport)
+		}
+	}
+	n.settings.Transport.Type = " WS "
+	if !strings.Contains(surgeProxy(n, "node"), "ws=true") {
+		t.Fatal("missing WebSocket settings")
+	}
+}

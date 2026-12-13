@@ -28,11 +28,14 @@ function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }
 }) {
   const [outbounds, setOutbounds] = useState<AdminPrivateOutbound[]>([])
   const [forwards, setForwards] = useState<UserForward[]>([])
+  const [forwardError, setForwardError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [seq, setSeq] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
+    setForwardError(null)
+    setLoaded(false)
     Promise.all([
       getAdminUserOutbounds(userId, controller.signal),
       getAdminUserForwards(userId, controller.signal),
@@ -43,12 +46,15 @@ function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }
         setForwards(fwds)
         setLoaded(true)
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setLoaded(true)
+      .catch((cause) => {
+        if (!controller.signal.aborted) setForwardError(errMsg(cause))
       })
     return () => controller.abort()
   }, [userId, reloadKey, seq])
 
+  if (forwardError) {
+    return <RequestState error={forwardError} loading={false} hasData={false} onRetry={() => setSeq((n) => n + 1)}>{null}</RequestState>
+  }
   if (!loaded || (!forwardingEnabled && outbounds.length === 0 && forwards.length === 0)) {
     return null
   }
@@ -60,7 +66,7 @@ function UserForwardingPanel({ userId, forwardingEnabled, reloadKey, onChanged }
     okType: 'danger',
     onOk: async () => {
       const res = await deleteAdminUserForward(userId, f.id)
-      showConfigApplyResult(res, '已删除转发')
+      showConfigApplyResult(res)
       setSeq((n) => n + 1)
       onChanged()
     },

@@ -28,6 +28,10 @@ import (
 
 // App is the panel HTTP server and its dependencies.
 type App struct {
+	callbackMu sync.Mutex
+	callbackWG sync.WaitGroup
+	closing bool
+
 	cfg                 config.PanelConfig
 	db                  *gorm.DB
 	hub                 *Hub
@@ -137,18 +141,27 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	hub.AfterRegister = func(serverID uint) {
 		// onRegister runs in the Agent read pump. Every command that waits for a
 		// result must run asynchronously so that pump can receive the response.
-		go orch.PushConfigOnReconnect(serverID)
-		go a.resumeLogStream(serverID)
-		go a.syncLatencyTasksForServer(serverID)
+		a.runCallback(orch.PushConfigOnReconnect, serverID)
+		a.runCallback(a.resumeLogStream, serverID)
+		a.runCallback(a.syncLatencyTasksForServer, serverID)
 	}
 	hub.AfterStatsCapabilityChange = func(serverID uint) {
-		go orch.PushConfigOnReconnect(serverID)
+		a.runCallback(orch.PushConfigOnReconnect, serverID)
 	}
 	hub.AfterAddressChange = func(serverID uint) {
-		go a.reconcileNodeAddresses(serverID)
+		a.runCallback(a.reconcileNodeAddresses, serverID)
 	}
 	a.engine = a.routes()
 	return a
+}
+
+// Closing the gate before Wait prevents late registrations from racing shutdown.
+func (a *App) runCallback(fn func(uint), id uint) {
+	a.callbackMu.Lock()
+	defer a.callbackMu.Unlock()
+	if !a.closing {
+		a.callbackWG.Go(func() { fn(id) })
+	}
 }
 
 func (a *App) lockServerOperation(serverID uint) func() {
@@ -626,6 +639,9 @@ func (a *App) runWithListener(ctx context.Context, ln net.Listener) error {
 	err := srv.Serve(ln)
 	// Always cancel runCtx so Serve failures also trigger shutdown of
 	// background workers instead of leaking goroutines.
+	a.callbackMu.Lock()
+	a.closing = true
+	a.callbackMu.Unlock()
 	cancelRun()
 
 	// 1. Wait for HTTP/SSE handlers to finish draining before closing Hub/DB.
@@ -642,6 +658,7 @@ func (a *App) runWithListener(ctx context.Context, ln net.Listener) error {
 	// 3. Wait for all background workers to exit within the remaining budget.
 	bgDone := make(chan struct{})
 	go func() {
+		a.callbackWG.Wait()
 		bgWG.Wait()
 		close(bgDone)
 	}()

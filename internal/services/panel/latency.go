@@ -158,7 +158,11 @@ func (a *App) syncLatencyTasksForServer(serverID uint) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	parent := context.Background()
+	if a.orch != nil {
+		parent = a.orch.shutdownCtx()
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	_, _ = a.hub.SendCommand(ctx, serverID, protocol.CmdSyncLatencyTasks, protocol.SyncLatencyTasksCmd{Tasks: specs})
 }
@@ -172,7 +176,7 @@ func (a *App) syncLatencyTasksAllOnline() {
 		return
 	}
 	for _, id := range ids {
-		go a.syncLatencyTasksForServer(id)
+		a.runCallback(a.syncLatencyTasksForServer, id)
 	}
 }
 

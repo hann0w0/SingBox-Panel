@@ -794,9 +794,9 @@ export default function Settings() {
       <div className="settings-view">
         {view === 'general' ? (
           <div className="settings-general-stack">
+            {versionView}
             <MonitorSettingsPanel />
             <NotificationSettingsPanel />
-            {versionView}
           </div>
         ) : view === 'backup' ? (
           <div className="settings-general-stack">

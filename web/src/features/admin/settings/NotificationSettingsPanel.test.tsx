@@ -50,12 +50,11 @@ afterEach(() => {
 })
 
 describe('NotificationSettingsPanel', () => {
-  it('starts enabled and collapsed, expands on click, configures separate grace periods, tests and saves', async () => {
+  it('starts collapsed without master switch, expands on click, configures separate grace periods, tests and saves', async () => {
     render(<NotificationSettingsPanel />)
 
-    const master = await screen.findByRole('switch', { name: '告警通知开关' })
-    await waitFor(() => expect((master as HTMLButtonElement).disabled).toBe(false))
-    expect(master.getAttribute('aria-checked')).toBe('true')
+    await waitFor(() => expect(getNotificationSettings).toHaveBeenCalled())
+    expect(screen.queryByRole('switch', { name: '告警通知开关' })).toBeNull()
     expect(screen.queryByRole('switch', { name: 'Telegram 通知开关' })).toBeNull()
 
     // Expand collapsible card

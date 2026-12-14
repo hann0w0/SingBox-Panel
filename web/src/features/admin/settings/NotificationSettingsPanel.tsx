@@ -31,13 +31,11 @@ const DEFAULT_SETTINGS: NotificationSettings = {
 
 export default function NotificationSettingsPanel() {
   const [saved, setSaved] = useState<NotificationSettings>(DEFAULT_SETTINGS)
-  const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
 
-  const [enabled, setEnabled] = useState(true)
   const [telegramEnabled, setTelegramEnabled] = useState(false)
   const [telegramBotToken, setTelegramBotToken] = useState('')
   const [telegramChatID, setTelegramChatID] = useState('')
@@ -57,7 +55,6 @@ export default function NotificationSettingsPanel() {
 
   const applyFromServer = useCallback((cfg: NotificationSettings) => {
     setSaved(cfg)
-    setEnabled(cfg.enabled)
     setTelegramEnabled(cfg.telegram_enabled)
     setTelegramBotToken('')
     setTelegramChatID(cfg.telegram_chat_id || '')
@@ -75,7 +72,6 @@ export default function NotificationSettingsPanel() {
   }, [])
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
     setLoadError(null)
     try {
       const cfg = await getNotificationSettings(signal)
@@ -84,8 +80,6 @@ export default function NotificationSettingsPanel() {
     } catch (err) {
       if (isCanceledRequest(err)) return
       setLoadError(errMsg(err))
-    } finally {
-      if (!signal?.aborted) setLoading(false)
     }
   }, [applyFromServer])
 
@@ -120,7 +114,7 @@ export default function NotificationSettingsPanel() {
       return { error: '请填写 Webhook 地址' }
     }
     const body: NotificationSettingsBody = {
-      enabled,
+      enabled: true,
       telegram_enabled: telegramEnabled,
       telegram_chat_id: telegramChatID.trim(),
       telegram_api_base: telegramAPIBase.trim(),
@@ -141,25 +135,6 @@ export default function NotificationSettingsPanel() {
       body.webhook_secret = webhookSecret.trim()
     }
     return { body }
-  }
-
-  const onToggleMaster = async (checked: boolean) => {
-    const prev = enabled
-    setEnabled(checked)
-    if (!checked) {
-      setExpanded(false)
-    }
-    setSaving(true)
-    try {
-      const res = await updateNotificationSettings({ enabled: checked })
-      applyFromServer(res)
-      message.success(checked ? '已开启告警通知' : '已关闭告警通知')
-    } catch (err) {
-      setEnabled(prev)
-      message.error(errMsg(err))
-    } finally {
-      setSaving(false)
-    }
   }
 
   const onSave = async () => {
@@ -204,40 +179,27 @@ export default function NotificationSettingsPanel() {
   return (
     <div className="ui-card settings-card settings-rows">
       <div
-        className={enabled ? 'settings-row settings-row-toggle' : 'settings-row'}
-        role={enabled ? 'button' : undefined}
-        tabIndex={enabled ? 0 : undefined}
-        aria-expanded={enabled ? expanded : undefined}
-        onClick={enabled ? () => setExpanded((prev) => !prev) : undefined}
-        onKeyDown={
-          enabled
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  setExpanded((prev) => !prev)
-                }
-              }
-            : undefined
-        }
+        className="settings-row settings-row-toggle"
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setExpanded((prev) => !prev)
+          }
+        }}
       >
         <div className="settings-row-main">
           <b>告警通知</b>
         </div>
-        <div className="settings-actions" onClick={(e) => e.stopPropagation()}>
-          <Switch
-            checked={enabled}
-            disabled={loading || saving}
-            aria-label="告警通知开关"
-            onChange={(checked) => void onToggleMaster(checked)}
+        <div className="settings-actions">
+          <ChevronDown
+            size={16}
+            className={`settings-row-chev${expanded ? ' is-open' : ''}`}
+            aria-hidden="true"
           />
-          {enabled && (
-            <ChevronDown
-              size={16}
-              className={`settings-row-chev${expanded ? ' is-open' : ''}`}
-              aria-hidden="true"
-              onClick={() => setExpanded((prev) => !prev)}
-            />
-          )}
         </div>
       </div>
 
@@ -253,7 +215,7 @@ export default function NotificationSettingsPanel() {
         </div>
       )}
 
-      {enabled && expanded && !loadError && (
+      {expanded && !loadError && (
         <>
           <div className="settings-notify-section">
             <div className="settings-row">

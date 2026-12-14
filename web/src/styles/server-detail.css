@@ -22,7 +22,6 @@
 .sd-strong { font-weight: 500; color: var(--console-ink); }
 .sd-remark { flex-basis: 100%; min-width: 0; color: var(--console-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sd-raw { margin: -12px 0 24px; }
-.sd-adopt-alert { margin-bottom: 12px; align-items: center; }
 .sd-page :is(.ui-table-tbody > tr.is-disabled > td) { color: var(--console-faint); }
 .sd-page :is(.ui-table-tbody > tr.is-dragging) { opacity: .45; }
 .sd-page :is(.ui-table-tbody > tr.is-drop-before > td) { box-shadow: inset 0 2px var(--console-ink); }

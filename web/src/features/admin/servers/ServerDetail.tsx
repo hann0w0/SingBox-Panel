@@ -159,10 +159,8 @@ export default function ServerDetail() {
   const [ruleOpen, setRuleOpen] = useState(false)
   const [ruleEditing, setRuleEditing] = useState<RouteRule | null>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [importPromptOpen, setImportPromptOpen] = useState(false)
   const [importSum, setImportSum] = useState<ImportSummary | null>(null)
   const [importing, setImporting] = useState(false)
-  const promptedImportRef = useRef<Set<number>>(new Set())
   const [obTests, setObTests] = useState<Record<number, OutboundTest>>({})
   const [testing, setTesting] = useState<Set<number>>(() => new Set())
   const [tabToolbar, setTabToolbar] = useState<HTMLDivElement | null>(null)
@@ -427,7 +425,6 @@ export default function ServerDetail() {
     try {
       const r = await importConfig(targetSID, { dry_run: true }, controller.signal)
       if (currentSIDRef.current !== targetSID) return
-      setImportPromptOpen(false)
       setImportSum(r.summary)
       setImportOpen(true)
     } catch (e) {
@@ -852,25 +849,6 @@ export default function ServerDetail() {
 
 
 
-  const canAdoptExistingConfig = Boolean(
-    server &&
-    server.online &&
-    server.singbox_installed &&
-    server.config_initialized === false &&
-    (server.inbounds?.length ?? 0) === 0,
-  )
-
-  useEffect(() => {
-    if (section !== 'inbounds' || !canAdoptExistingConfig) {
-      setImportPromptOpen(false)
-      return
-    }
-    if (!promptedImportRef.current.has(sid)) {
-      promptedImportRef.current.add(sid)
-      setImportPromptOpen(true)
-    }
-  }, [section, canAdoptExistingConfig, sid])
-
   if (!server) {
     return <RequestState loading={pageLoading} error={loadError} hasData={false} onRetry={loadCurrentServer}><span /></RequestState>
   }
@@ -1214,24 +1192,7 @@ export default function ServerDetail() {
   )
 
   const views: Record<DetailSection, ReactNode> = {
-    inbounds: (
-      <>
-        {canAdoptExistingConfig && !importPromptOpen && (
-          <Alert
-            className="sd-adopt-alert"
-            type="info"
-            showIcon
-            message="检测到服务器已有 sing-box，可直接读取并导入现有配置"
-            action={
-              <Button size="small" type="primary" loading={busy === 'import'} onClick={() => void openImport()}>
-                读取已有配置
-              </Button>
-            }
-          />
-        )}
-        {inboundTable}
-      </>
-    ),
+    inbounds: inboundTable,
     outbounds: outboundTable,
     rules: rulesTable,
     host: (
@@ -1356,18 +1317,6 @@ export default function ServerDetail() {
         onClose={() => setRuleOpen(false)}
         onSaved={loadCurrentServer}
       />
-
-      <Modal
-        open={importPromptOpen}
-        title="检测到已有 sing-box"
-        okText="读取已有配置"
-        cancelText="暂不导入"
-        confirmLoading={busy === 'import'}
-        onCancel={() => setImportPromptOpen(false)}
-        onOk={() => void openImport()}
-      >
-        <p>该服务器已安装 sing-box，是否读取现有配置信息并导入面板？</p>
-      </Modal>
 
       <ImportPreviewModal
         open={importOpen}

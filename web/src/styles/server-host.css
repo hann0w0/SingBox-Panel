@@ -67,12 +67,12 @@
   align-items: stretch;
 }
 .sh-two-col > .sh-card {
-  min-height: 316px;
-  height: 100%;
+  box-sizing: border-box;
+  height: 288px;
 }
-.sh-card .tr-chart { margin-top: 8px; }
-.sh-card .tr-chart:not(.sh-lat-chart) svg { height: 236px; }
-.sh-card .tr-chart-empty { height: 244px; }
+.sh-card .tr-chart { margin-top: 4px; }
+.sh-card .tr-chart:not(.sh-lat-chart) svg { height: 208px; }
+.sh-card .tr-chart-empty { height: 216px; }
 
 .sh-card {
   display: flex;
@@ -313,7 +313,9 @@
 .sh-range-select { min-width: 86px; }
 
 .sh-port-scroll {
-  max-height: 244px;
+  flex: 1;
+  min-height: 0;
+  max-height: 216px;
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -419,7 +421,7 @@
   font-family: var(--app-mono);
   color: var(--console-danger);
 }
-.sh-lat-chart svg { height: 206px; }
+.sh-lat-chart svg { height: 180px; }
 
 .sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }
 .sh-lat-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--console-ink); cursor: pointer; }
@@ -442,7 +444,7 @@
 
 @media (max-width: 1024px) {
   .sh-two-col { grid-template-columns: 1fr; }
-  .sh-two-col > .sh-card { min-height: 0; height: auto; }
+  .sh-two-col > .sh-card { height: auto; }
   .sh-tile-stack > .sh-tile,
   .sh-tile-stack > .sh-tile-row { flex: none; }
   .sh-tile { justify-content: flex-start; }

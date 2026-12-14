@@ -74,7 +74,7 @@ function LatencyChart({
     [series, hiddenTaskIds],
   )
 
-  const height = 206
+  const height = 180
   const left = 46
   const right = 14
   const top = 14

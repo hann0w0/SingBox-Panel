@@ -315,10 +315,11 @@ export interface NotificationSettingsBody {
   webhook_secret?: string
   clear_webhook_secret?: boolean
   server_offline_enabled?: boolean
+  offline_grace_minutes?: number
   latency_down_enabled?: boolean
+  latency_grace_minutes?: number
   traffic_alert_enabled?: boolean
   traffic_threshold_percent?: number
-  grace_minutes?: number
   notify_recovery?: boolean
 }
 export const getNotificationSettings = (signal?: AbortSignal) =>

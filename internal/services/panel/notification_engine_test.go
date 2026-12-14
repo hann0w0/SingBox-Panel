@@ -50,7 +50,7 @@ func setupEngineTest(t *testing.T, settings notificationSettings) (*App, *notifi
 
 func TestNotificationEngineServerOfflineGraceAndRecovery(t *testing.T) {
 	settings := defaultNotificationSettings()
-	settings.GraceMinutes = 5
+	settings.OfflineGraceMinutes = 5
 	settings.ServerOfflineEnabled = true
 	settings.LatencyDownEnabled = false
 	settings.TrafficAlertEnabled = false
@@ -126,7 +126,7 @@ func TestNotificationEngineServerOfflineGraceAndRecovery(t *testing.T) {
 
 func TestNotificationEngineLatencyUnreachableAndRecovery(t *testing.T) {
 	settings := defaultNotificationSettings()
-	settings.GraceMinutes = 3
+	settings.LatencyGraceMinutes = 3
 	settings.ServerOfflineEnabled = false
 	settings.LatencyDownEnabled = true
 	settings.TrafficAlertEnabled = false

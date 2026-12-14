@@ -16,7 +16,7 @@ vi.mock('../../../lib/api', () => ({
 }))
 
 const baseConfig = {
-  enabled: false,
+  enabled: true,
   telegram_enabled: false,
   telegram_bot_token_set: false,
   telegram_chat_id: '',
@@ -25,10 +25,11 @@ const baseConfig = {
   webhook_url: '',
   webhook_secret_set: false,
   server_offline_enabled: true,
+  offline_grace_minutes: 5,
   latency_down_enabled: true,
+  latency_grace_minutes: 5,
   traffic_alert_enabled: true,
   traffic_threshold_percent: 80,
-  grace_minutes: 5,
   notify_recovery: true,
 }
 
@@ -49,12 +50,16 @@ afterEach(() => {
 })
 
 describe('NotificationSettingsPanel', () => {
-  it('enables notification, configures Telegram + Webhook + grace period, tests and saves', async () => {
+  it('starts enabled and collapsed, expands on click, configures separate grace periods, tests and saves', async () => {
     render(<NotificationSettingsPanel />)
 
     const master = await screen.findByRole('switch', { name: '告警通知开关' })
     await waitFor(() => expect((master as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(master)
+    expect(master.getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('switch', { name: 'Telegram 通知开关' })).toBeNull()
+
+    // Expand collapsible card
+    fireEvent.click(screen.getByText('告警通知'))
 
     fireEvent.click(screen.getByRole('switch', { name: 'Telegram 通知开关' }))
     fireEvent.change(screen.getByLabelText('Bot Token'), { target: { value: '123:TOKEN' } })
@@ -63,7 +68,8 @@ describe('NotificationSettingsPanel', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Webhook 通知开关' }))
     fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.example.com/alert' } })
 
-    fireEvent.change(screen.getByLabelText('宽限期（分钟）'), { target: { value: '10' } })
+    fireEvent.change(screen.getByLabelText('服务器离线宽限期（分钟）'), { target: { value: '10' } })
+    fireEvent.change(screen.getByLabelText('线路阻断宽限期（分钟）'), { target: { value: '3' } })
     fireEvent.change(screen.getByLabelText('流量告警阈值'), { target: { value: '90' } })
 
     fireEvent.click(screen.getByRole('button', { name: '测试发送' }))
@@ -75,7 +81,8 @@ describe('NotificationSettingsPanel', () => {
           telegram_chat_id: '-100999',
           webhook_enabled: true,
           webhook_url: 'https://hooks.example.com/alert',
-          grace_minutes: 10,
+          offline_grace_minutes: 10,
+          latency_grace_minutes: 3,
           traffic_threshold_percent: 90,
         }),
       ),
@@ -89,9 +96,10 @@ describe('NotificationSettingsPanel', () => {
           telegram_enabled: true,
           webhook_enabled: true,
           server_offline_enabled: true,
+          offline_grace_minutes: 10,
           latency_down_enabled: true,
+          latency_grace_minutes: 3,
           traffic_alert_enabled: true,
-          grace_minutes: 10,
           traffic_threshold_percent: 90,
         }),
       ),

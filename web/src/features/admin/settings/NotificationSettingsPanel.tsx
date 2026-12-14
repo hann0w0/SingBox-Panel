@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Send } from 'lucide-react'
+import { ChevronDown, Send } from 'lucide-react'
 import { Alert, Button, Input, Switch, message } from '../../../components/kit'
 import {
   errMsg,
@@ -12,7 +12,7 @@ import {
 import type { NotificationSettings } from '../../../lib/types'
 
 const DEFAULT_SETTINGS: NotificationSettings = {
-  enabled: false,
+  enabled: true,
   telegram_enabled: false,
   telegram_bot_token_set: false,
   telegram_chat_id: '',
@@ -21,10 +21,11 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   webhook_url: '',
   webhook_secret_set: false,
   server_offline_enabled: true,
+  offline_grace_minutes: 5,
   latency_down_enabled: true,
+  latency_grace_minutes: 5,
   traffic_alert_enabled: true,
   traffic_threshold_percent: 80,
-  grace_minutes: 5,
   notify_recovery: true,
 }
 
@@ -32,10 +33,11 @@ export default function NotificationSettingsPanel() {
   const [saved, setSaved] = useState<NotificationSettings>(DEFAULT_SETTINGS)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
 
-  const [enabled, setEnabled] = useState(false)
+  const [enabled, setEnabled] = useState(true)
   const [telegramEnabled, setTelegramEnabled] = useState(false)
   const [telegramBotToken, setTelegramBotToken] = useState('')
   const [telegramChatID, setTelegramChatID] = useState('')
@@ -46,10 +48,11 @@ export default function NotificationSettingsPanel() {
   const [webhookSecret, setWebhookSecret] = useState('')
 
   const [serverOfflineEnabled, setServerOfflineEnabled] = useState(true)
+  const [offlineGraceMinutes, setOfflineGraceMinutes] = useState('5')
   const [latencyDownEnabled, setLatencyDownEnabled] = useState(true)
+  const [latencyGraceMinutes, setLatencyGraceMinutes] = useState('5')
   const [trafficAlertEnabled, setTrafficAlertEnabled] = useState(true)
   const [trafficThreshold, setTrafficThreshold] = useState('80')
-  const [graceMinutes, setGraceMinutes] = useState('5')
   const [notifyRecovery, setNotifyRecovery] = useState(true)
 
   const applyFromServer = useCallback((cfg: NotificationSettings) => {
@@ -63,10 +66,11 @@ export default function NotificationSettingsPanel() {
     setWebhookURL(cfg.webhook_url || '')
     setWebhookSecret('')
     setServerOfflineEnabled(cfg.server_offline_enabled)
+    setOfflineGraceMinutes(String(cfg.offline_grace_minutes ?? 5))
     setLatencyDownEnabled(cfg.latency_down_enabled)
+    setLatencyGraceMinutes(String(cfg.latency_grace_minutes ?? 5))
     setTrafficAlertEnabled(cfg.traffic_alert_enabled)
     setTrafficThreshold(String(cfg.traffic_threshold_percent || 80))
-    setGraceMinutes(String(cfg.grace_minutes ?? 5))
     setNotifyRecovery(cfg.notify_recovery)
   }, [])
 
@@ -92,9 +96,13 @@ export default function NotificationSettingsPanel() {
   }, [load])
 
   const buildPayload = (): { body?: NotificationSettingsBody; error?: string } => {
-    const grace = Number(graceMinutes)
-    if (!Number.isFinite(grace) || !Number.isInteger(grace) || grace < 0 || grace > 1440) {
-      return { error: '宽限期需为 0 到 1440 的整数分钟' }
+    const offlineGrace = Number(offlineGraceMinutes)
+    if (!Number.isFinite(offlineGrace) || !Number.isInteger(offlineGrace) || offlineGrace < 0 || offlineGrace > 1440) {
+      return { error: '服务器离线宽限期需为 0 到 1440 的整数分钟' }
+    }
+    const latencyGrace = Number(latencyGraceMinutes)
+    if (!Number.isFinite(latencyGrace) || !Number.isInteger(latencyGrace) || latencyGrace < 0 || latencyGrace > 1440) {
+      return { error: '线路阻断宽限期需为 0 到 1440 的整数分钟' }
     }
     const threshold = Number(trafficThreshold)
     if (!Number.isFinite(threshold) || !Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
@@ -119,10 +127,11 @@ export default function NotificationSettingsPanel() {
       webhook_enabled: webhookEnabled,
       webhook_url: webhookURL.trim(),
       server_offline_enabled: serverOfflineEnabled,
+      offline_grace_minutes: offlineGrace,
       latency_down_enabled: latencyDownEnabled,
+      latency_grace_minutes: latencyGrace,
       traffic_alert_enabled: trafficAlertEnabled,
       traffic_threshold_percent: threshold,
-      grace_minutes: grace,
       notify_recovery: notifyRecovery,
     }
     if (telegramBotToken.trim()) {
@@ -135,19 +144,21 @@ export default function NotificationSettingsPanel() {
   }
 
   const onToggleMaster = async (checked: boolean) => {
+    const prev = enabled
     setEnabled(checked)
-    if (!checked && saved.enabled) {
-      setSaving(true)
-      try {
-        const res = await updateNotificationSettings({ enabled: false })
-        applyFromServer(res)
-        message.success('已关闭告警通知')
-      } catch (err) {
-        setEnabled(true)
-        message.error(errMsg(err))
-      } finally {
-        setSaving(false)
-      }
+    if (!checked) {
+      setExpanded(false)
+    }
+    setSaving(true)
+    try {
+      const res = await updateNotificationSettings({ enabled: checked })
+      applyFromServer(res)
+      message.success(checked ? '已开启告警通知' : '已关闭告警通知')
+    } catch (err) {
+      setEnabled(prev)
+      message.error(errMsg(err))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -192,17 +203,41 @@ export default function NotificationSettingsPanel() {
 
   return (
     <div className="ui-card settings-card settings-rows">
-      <div className="settings-row">
+      <div
+        className={enabled ? 'settings-row settings-row-toggle' : 'settings-row'}
+        role={enabled ? 'button' : undefined}
+        tabIndex={enabled ? 0 : undefined}
+        aria-expanded={enabled ? expanded : undefined}
+        onClick={enabled ? () => setExpanded((prev) => !prev) : undefined}
+        onKeyDown={
+          enabled
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  setExpanded((prev) => !prev)
+                }
+              }
+            : undefined
+        }
+      >
         <div className="settings-row-main">
           <b>告警通知</b>
         </div>
-        <div className="settings-actions">
+        <div className="settings-actions" onClick={(e) => e.stopPropagation()}>
           <Switch
             checked={enabled}
             disabled={loading || saving}
             aria-label="告警通知开关"
             onChange={(checked) => void onToggleMaster(checked)}
           />
+          {enabled && (
+            <ChevronDown
+              size={16}
+              className={`settings-row-chev${expanded ? ' is-open' : ''}`}
+              aria-hidden="true"
+              onClick={() => setExpanded((prev) => !prev)}
+            />
+          )}
         </div>
       </div>
 
@@ -218,7 +253,7 @@ export default function NotificationSettingsPanel() {
         </div>
       )}
 
-      {enabled && !loadError && (
+      {enabled && expanded && !loadError && (
         <>
           <div className="settings-notify-section">
             <div className="settings-row">
@@ -309,6 +344,18 @@ export default function NotificationSettingsPanel() {
               <b>服务器离线</b>
             </div>
             <div className="settings-actions">
+              {serverOfflineEnabled && (
+                <div className="settings-notify-inline-num">
+                  <Input
+                    aria-label="服务器离线宽限期（分钟）"
+                    className="settings-notify-num"
+                    inputMode="numeric"
+                    value={offlineGraceMinutes}
+                    onChange={(e) => setOfflineGraceMinutes(e.target.value)}
+                  />
+                  <span className="settings-row-meta">分钟</span>
+                </div>
+              )}
               <Switch
                 size="small"
                 checked={serverOfflineEnabled}
@@ -320,13 +367,25 @@ export default function NotificationSettingsPanel() {
 
           <div className="settings-row">
             <div className="settings-row-main">
-              <b>延迟监测不通</b>
+              <b>线路阻断</b>
             </div>
             <div className="settings-actions">
+              {latencyDownEnabled && (
+                <div className="settings-notify-inline-num">
+                  <Input
+                    aria-label="线路阻断宽限期（分钟）"
+                    className="settings-notify-num"
+                    inputMode="numeric"
+                    value={latencyGraceMinutes}
+                    onChange={(e) => setLatencyGraceMinutes(e.target.value)}
+                  />
+                  <span className="settings-row-meta">分钟</span>
+                </div>
+              )}
               <Switch
                 size="small"
                 checked={latencyDownEnabled}
-                aria-label="延迟监测不通通知"
+                aria-label="线路阻断通知"
                 onChange={setLatencyDownEnabled}
               />
             </div>
@@ -368,21 +427,6 @@ export default function NotificationSettingsPanel() {
                 checked={notifyRecovery}
                 aria-label="恢复通知开关"
                 onChange={setNotifyRecovery}
-              />
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <div className="settings-row-main">
-              <b>宽限期（分钟）</b>
-            </div>
-            <div className="settings-actions">
-              <Input
-                aria-label="宽限期（分钟）"
-                className="settings-notify-num"
-                inputMode="numeric"
-                value={graceMinutes}
-                onChange={(e) => setGraceMinutes(e.target.value)}
               />
             </div>
           </div>

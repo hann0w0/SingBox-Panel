@@ -65,7 +65,7 @@ beforeEach(() => {
   } as never)
   vi.mocked(getMonitorSettings).mockResolvedValue({ host_monitor_enabled: true })
   vi.mocked(getNotificationSettings).mockResolvedValue({
-    enabled: false,
+    enabled: true,
     telegram_enabled: false,
     telegram_bot_token_set: false,
     telegram_chat_id: '',
@@ -74,10 +74,11 @@ beforeEach(() => {
     webhook_url: '',
     webhook_secret_set: false,
     server_offline_enabled: true,
+    offline_grace_minutes: 5,
     latency_down_enabled: true,
+    latency_grace_minutes: 5,
     traffic_alert_enabled: true,
     traffic_threshold_percent: 80,
-    grace_minutes: 5,
     notify_recovery: true,
   })
   vi.mocked(listLatencyTasks).mockResolvedValue([])

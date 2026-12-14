@@ -44,7 +44,7 @@ func TestNotificationSettingsCRUDAndSecretEncryption(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &defResp); err != nil {
 		t.Fatalf("unmarshal default: %v", err)
 	}
-	if defResp.Enabled || defResp.GraceMinutes != defaultGraceMinutes || defResp.TrafficThresholdPercent != defaultTrafficThreshold {
+	if !defResp.Enabled || defResp.OfflineGraceMinutes != defaultGraceMinutes || defResp.LatencyGraceMinutes != defaultGraceMinutes || defResp.TrafficThresholdPercent != defaultTrafficThreshold {
 		t.Fatalf("unexpected defaults: %+v", defResp)
 	}
 	if defResp.TelegramBotTokenSet || defResp.WebhookSecretSet {
@@ -61,10 +61,11 @@ func TestNotificationSettingsCRUDAndSecretEncryption(t *testing.T) {
 		"webhook_url": "https://hooks.example.com/notify",
 		"webhook_secret": "whsec_super_secret",
 		"server_offline_enabled": true,
+		"offline_grace_minutes": 10,
 		"latency_down_enabled": true,
+		"latency_grace_minutes": 3,
 		"traffic_alert_enabled": true,
 		"traffic_threshold_percent": 85,
-		"grace_minutes": 10,
 		"notify_recovery": true
 	}`
 	req := httptest.NewRequest(http.MethodPut, "/notifications/settings", strings.NewReader(body))
@@ -81,7 +82,7 @@ func TestNotificationSettingsCRUDAndSecretEncryption(t *testing.T) {
 	if !savedResp.Enabled || !savedResp.TelegramEnabled || !savedResp.TelegramBotTokenSet || !savedResp.WebhookEnabled || !savedResp.WebhookSecretSet {
 		t.Fatalf("unexpected saved resp: %+v", savedResp)
 	}
-	if savedResp.GraceMinutes != 10 || savedResp.TrafficThresholdPercent != 85 {
+	if savedResp.OfflineGraceMinutes != 10 || savedResp.LatencyGraceMinutes != 3 || savedResp.TrafficThresholdPercent != 85 {
 		t.Fatalf("unexpected thresholds: %+v", savedResp)
 	}
 
@@ -98,7 +99,7 @@ func TestNotificationSettingsCRUDAndSecretEncryption(t *testing.T) {
 	}
 
 	// 3. Partial update without secrets preserves existing secrets
-	req = httptest.NewRequest(http.MethodPut, "/notifications/settings", strings.NewReader(`{"grace_minutes": 3}`))
+	req = httptest.NewRequest(http.MethodPut, "/notifications/settings", strings.NewReader(`{"offline_grace_minutes": 2}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -109,7 +110,7 @@ func TestNotificationSettingsCRUDAndSecretEncryption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadNotificationSettings: %v", err)
 	}
-	if loaded.GraceMinutes != 3 || loaded.TelegramBotToken != "123456:ABC-SECRET-TOKEN" || loaded.WebhookSecret != "whsec_super_secret" {
+	if loaded.OfflineGraceMinutes != 2 || loaded.LatencyGraceMinutes != 3 || loaded.TelegramBotToken != "123456:ABC-SECRET-TOKEN" || loaded.WebhookSecret != "whsec_super_secret" {
 		t.Fatalf("partial update corrupted secrets or grace: %+v", loaded)
 	}
 
@@ -137,8 +138,10 @@ func TestNotificationSettingsValidation(t *testing.T) {
 		name string
 		body string
 	}{
-		{"negative grace", `{"grace_minutes": -1}`},
-		{"too large grace", `{"grace_minutes": 1441}`},
+		{"negative offline grace", `{"offline_grace_minutes": -1}`},
+		{"too large offline grace", `{"offline_grace_minutes": 1441}`},
+		{"negative latency grace", `{"latency_grace_minutes": -1}`},
+		{"too large latency grace", `{"latency_grace_minutes": 1441}`},
 		{"threshold too low", `{"traffic_threshold_percent": 0}`},
 		{"threshold too high", `{"traffic_threshold_percent": 101}`},
 		{"telegram missing token", `{"telegram_enabled": true, "telegram_chat_id": "123"}`},

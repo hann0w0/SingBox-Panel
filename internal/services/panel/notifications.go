@@ -47,10 +47,11 @@ type notificationSettings struct {
 	WebhookURL              string `json:"webhook_url"`
 	WebhookSecret           string `json:"-"`
 	ServerOfflineEnabled    bool   `json:"server_offline_enabled"`
+	OfflineGraceMinutes     int    `json:"offline_grace_minutes"`
 	LatencyDownEnabled      bool   `json:"latency_down_enabled"`
+	LatencyGraceMinutes     int    `json:"latency_grace_minutes"`
 	TrafficAlertEnabled     bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent int    `json:"traffic_threshold_percent"`
-	GraceMinutes            int    `json:"grace_minutes"`
 	NotifyRecovery          bool   `json:"notify_recovery"`
 }
 
@@ -64,10 +65,12 @@ type notificationStoredSettings struct {
 	WebhookURL                string `json:"webhook_url,omitempty"`
 	EncryptedWebhookSecret    string `json:"encrypted_webhook_secret,omitempty"`
 	ServerOfflineEnabled      bool   `json:"server_offline_enabled"`
+	OfflineGraceMinutes       *int   `json:"offline_grace_minutes,omitempty"`
 	LatencyDownEnabled        bool   `json:"latency_down_enabled"`
+	LatencyGraceMinutes       *int   `json:"latency_grace_minutes,omitempty"`
 	TrafficAlertEnabled       bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent   int    `json:"traffic_threshold_percent"`
-	GraceMinutes              int    `json:"grace_minutes"`
+	GraceMinutes              *int   `json:"grace_minutes,omitempty"` // legacy fallback
 	NotifyRecovery            bool   `json:"notify_recovery"`
 }
 
@@ -81,10 +84,11 @@ type notificationSettingsResponse struct {
 	WebhookURL              string `json:"webhook_url"`
 	WebhookSecretSet        bool   `json:"webhook_secret_set"`
 	ServerOfflineEnabled    bool   `json:"server_offline_enabled"`
+	OfflineGraceMinutes     int    `json:"offline_grace_minutes"`
 	LatencyDownEnabled      bool   `json:"latency_down_enabled"`
+	LatencyGraceMinutes     int    `json:"latency_grace_minutes"`
 	TrafficAlertEnabled     bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent int    `json:"traffic_threshold_percent"`
-	GraceMinutes            int    `json:"grace_minutes"`
 	NotifyRecovery          bool   `json:"notify_recovery"`
 }
 
@@ -100,10 +104,11 @@ type updateNotificationSettingsReq struct {
 	WebhookSecret           *string `json:"webhook_secret"`
 	ClearWebhookSecret      bool    `json:"clear_webhook_secret"`
 	ServerOfflineEnabled    *bool   `json:"server_offline_enabled"`
+	OfflineGraceMinutes     *int    `json:"offline_grace_minutes"`
 	LatencyDownEnabled      *bool   `json:"latency_down_enabled"`
+	LatencyGraceMinutes     *int    `json:"latency_grace_minutes"`
 	TrafficAlertEnabled     *bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent *int    `json:"traffic_threshold_percent"`
-	GraceMinutes            *int    `json:"grace_minutes"`
 	NotifyRecovery          *bool   `json:"notify_recovery"`
 }
 
@@ -118,12 +123,13 @@ type notificationMessage struct {
 
 func defaultNotificationSettings() notificationSettings {
 	return notificationSettings{
-		Enabled:                 false,
+		Enabled:                 true,
 		ServerOfflineEnabled:    true,
+		OfflineGraceMinutes:     defaultGraceMinutes,
 		LatencyDownEnabled:      true,
+		LatencyGraceMinutes:     defaultGraceMinutes,
 		TrafficAlertEnabled:     true,
 		TrafficThresholdPercent: defaultTrafficThreshold,
-		GraceMinutes:            defaultGraceMinutes,
 		NotifyRecovery:          true,
 	}
 }
@@ -139,10 +145,11 @@ func (s notificationSettings) toResponse() notificationSettingsResponse {
 		WebhookURL:              s.WebhookURL,
 		WebhookSecretSet:        strings.TrimSpace(s.WebhookSecret) != "",
 		ServerOfflineEnabled:    s.ServerOfflineEnabled,
+		OfflineGraceMinutes:     s.OfflineGraceMinutes,
 		LatencyDownEnabled:      s.LatencyDownEnabled,
+		LatencyGraceMinutes:     s.LatencyGraceMinutes,
 		TrafficAlertEnabled:     s.TrafficAlertEnabled,
 		TrafficThresholdPercent: s.TrafficThresholdPercent,
-		GraceMinutes:            s.GraceMinutes,
 		NotifyRecovery:          s.NotifyRecovery,
 	}
 }
@@ -247,8 +254,15 @@ func (a *App) loadNotificationSettings() (notificationSettings, error) {
 	if stored.TrafficThresholdPercent >= 1 && stored.TrafficThresholdPercent <= 100 {
 		settings.TrafficThresholdPercent = stored.TrafficThresholdPercent
 	}
-	if stored.GraceMinutes >= 0 && stored.GraceMinutes <= maxGraceMinutes {
-		settings.GraceMinutes = stored.GraceMinutes
+	if stored.GraceMinutes != nil && *stored.GraceMinutes >= 0 && *stored.GraceMinutes <= maxGraceMinutes {
+		settings.OfflineGraceMinutes = *stored.GraceMinutes
+		settings.LatencyGraceMinutes = *stored.GraceMinutes
+	}
+	if stored.OfflineGraceMinutes != nil && *stored.OfflineGraceMinutes >= 0 && *stored.OfflineGraceMinutes <= maxGraceMinutes {
+		settings.OfflineGraceMinutes = *stored.OfflineGraceMinutes
+	}
+	if stored.LatencyGraceMinutes != nil && *stored.LatencyGraceMinutes >= 0 && *stored.LatencyGraceMinutes <= maxGraceMinutes {
+		settings.LatencyGraceMinutes = *stored.LatencyGraceMinutes
 	}
 	settings.NotifyRecovery = stored.NotifyRecovery
 
@@ -270,6 +284,8 @@ func (a *App) loadNotificationSettings() (notificationSettings, error) {
 }
 
 func (a *App) saveNotificationSettings(settings notificationSettings) error {
+	offlineGrace := settings.OfflineGraceMinutes
+	latencyGrace := settings.LatencyGraceMinutes
 	stored := notificationStoredSettings{
 		Enabled:                 settings.Enabled,
 		TelegramEnabled:         settings.TelegramEnabled,
@@ -278,10 +294,11 @@ func (a *App) saveNotificationSettings(settings notificationSettings) error {
 		WebhookEnabled:          settings.WebhookEnabled,
 		WebhookURL:              settings.WebhookURL,
 		ServerOfflineEnabled:    settings.ServerOfflineEnabled,
+		OfflineGraceMinutes:     &offlineGrace,
 		LatencyDownEnabled:      settings.LatencyDownEnabled,
+		LatencyGraceMinutes:     &latencyGrace,
 		TrafficAlertEnabled:     settings.TrafficAlertEnabled,
 		TrafficThresholdPercent: settings.TrafficThresholdPercent,
-		GraceMinutes:            settings.GraceMinutes,
 		NotifyRecovery:          settings.NotifyRecovery,
 	}
 	if strings.TrimSpace(settings.TelegramBotToken) != "" {
@@ -358,8 +375,14 @@ func applyNotificationSettingsReq(base notificationSettings, req updateNotificat
 	if req.ServerOfflineEnabled != nil {
 		next.ServerOfflineEnabled = *req.ServerOfflineEnabled
 	}
+	if req.OfflineGraceMinutes != nil {
+		next.OfflineGraceMinutes = *req.OfflineGraceMinutes
+	}
 	if req.LatencyDownEnabled != nil {
 		next.LatencyDownEnabled = *req.LatencyDownEnabled
+	}
+	if req.LatencyGraceMinutes != nil {
+		next.LatencyGraceMinutes = *req.LatencyGraceMinutes
 	}
 	if req.TrafficAlertEnabled != nil {
 		next.TrafficAlertEnabled = *req.TrafficAlertEnabled
@@ -367,15 +390,15 @@ func applyNotificationSettingsReq(base notificationSettings, req updateNotificat
 	if req.TrafficThresholdPercent != nil {
 		next.TrafficThresholdPercent = *req.TrafficThresholdPercent
 	}
-	if req.GraceMinutes != nil {
-		next.GraceMinutes = *req.GraceMinutes
-	}
 	if req.NotifyRecovery != nil {
 		next.NotifyRecovery = *req.NotifyRecovery
 	}
 
-	if next.GraceMinutes < 0 || next.GraceMinutes > maxGraceMinutes {
-		return next, fmt.Sprintf("宽限期需在 0 到 %d 分钟之间", maxGraceMinutes)
+	if next.OfflineGraceMinutes < 0 || next.OfflineGraceMinutes > maxGraceMinutes {
+		return next, fmt.Sprintf("离线宽限期需在 0 到 %d 分钟之间", maxGraceMinutes)
+	}
+	if next.LatencyGraceMinutes < 0 || next.LatencyGraceMinutes > maxGraceMinutes {
+		return next, fmt.Sprintf("线路阻断宽限期需在 0 到 %d 分钟之间", maxGraceMinutes)
 	}
 	if next.TrafficThresholdPercent < 1 || next.TrafficThresholdPercent > 100 {
 		return next, "流量告警阈值需在 1% 到 100% 之间"

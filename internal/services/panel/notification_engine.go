@@ -173,8 +173,8 @@ func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.
 		msg := notificationMessage{
 			Event:     "latency.recovered",
 			Severity:  "info",
-			Title:     fmt.Sprintf("延迟监测恢复：%s · %s", srvName, task.Name),
-			Message:   fmt.Sprintf("服务器 %s 对 %s（%s %s）的延迟监测已恢复正常。", srvName, task.Name, strings.ToUpper(task.Type), task.Target),
+			Title:     fmt.Sprintf("线路恢复：%s · %s", srvName, task.Name),
+			Message:   fmt.Sprintf("服务器 %s 对 %s（%s %s）已恢复连通。", srvName, task.Name, strings.ToUpper(task.Type), task.Target),
 			Timestamp: now,
 			Details: map[string]any{
 				"server_id":   serverID,
@@ -259,14 +259,15 @@ func (e *notificationEngine) tick(ctx context.Context) {
 		return
 	}
 	now := e.now()
-	grace := time.Duration(settings.GraceMinutes) * time.Minute
+	offlineGrace := time.Duration(settings.OfflineGraceMinutes) * time.Minute
+	latencyGrace := time.Duration(settings.LatencyGraceMinutes) * time.Minute
 
 	var messages []notificationMessage
 	if settings.ServerOfflineEnabled {
-		messages = append(messages, e.checkOfflineServers(now, grace, settings.NotifyRecovery)...)
+		messages = append(messages, e.checkOfflineServers(now, offlineGrace, settings.NotifyRecovery)...)
 	}
 	if settings.LatencyDownEnabled && e.app.hostMonitorEnabled() {
-		messages = append(messages, e.checkLatencyFailures(now, grace)...)
+		messages = append(messages, e.checkLatencyFailures(now, latencyGrace)...)
 	}
 	if settings.TrafficAlertEnabled {
 		messages = append(messages, e.checkTrafficAlerts(now, settings.TrafficThresholdPercent)...)
@@ -428,14 +429,14 @@ func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Dura
 		}
 		e.latencyAlerted[key] = true
 		mins := int(elapsed.Minutes())
-		body := fmt.Sprintf("服务器 %s 对 %s（%s %s）探测不通", srv.Name, task.Name, strings.ToUpper(task.Type), task.Target)
+		body := fmt.Sprintf("服务器 %s 对 %s（%s %s）持续不通", srv.Name, task.Name, strings.ToUpper(task.Type), task.Target)
 		if mins > 0 {
 			body += fmt.Sprintf("，已持续 %d 分钟", mins)
 		}
 		out = append(out, notificationMessage{
 			Event:     "latency.unreachable",
 			Severity:  "warn",
-			Title:     fmt.Sprintf("延迟监测不通：%s · %s", srv.Name, task.Name),
+			Title:     fmt.Sprintf("线路阻断：%s · %s", srv.Name, task.Name),
 			Message:   body,
 			Timestamp: now,
 			Details: map[string]any{

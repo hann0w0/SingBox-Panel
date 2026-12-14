@@ -212,10 +212,11 @@ export interface NotificationSettings {
   webhook_url: string
   webhook_secret_set: boolean
   server_offline_enabled: boolean
+  offline_grace_minutes: number
   latency_down_enabled: boolean
+  latency_grace_minutes: number
   traffic_alert_enabled: boolean
   traffic_threshold_percent: number
-  grace_minutes: number
   notify_recovery: boolean
 }
 

@@ -12,6 +12,71 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
+func overlayHasClashAPI(raw []byte) bool {
+	var root struct {
+		Experimental struct {
+			ClashAPI struct {
+				ExternalController string `json:"external_controller"`
+			} `json:"clash_api"`
+		} `json:"experimental"`
+	}
+	if json.Unmarshal(raw, &root) != nil {
+		return false
+	}
+	return strings.TrimSpace(root.Experimental.ClashAPI.ExternalController) != ""
+}
+
+func overlayHasStatsAPI(raw []byte) bool {
+	var root struct {
+		Services []struct {
+			Type       string `json:"type"`
+			Tag        string `json:"tag"`
+			ListenPort int    `json:"listen_port"`
+			Secret     string `json:"secret"`
+		} `json:"services"`
+	}
+	if json.Unmarshal(raw, &root) != nil {
+		return false
+	}
+	for _, svc := range root.Services {
+		if svc.Tag == singbox.StatsServiceTag {
+			return true
+		}
+		if svc.Type == "api" && svc.ListenPort > 0 && strings.TrimSpace(svc.Secret) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func overlayUsesPort(raw []byte, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	var root struct {
+		Inbounds []struct {
+			ListenPort int `json:"listen_port"`
+		} `json:"inbounds"`
+		Services []struct {
+			ListenPort int `json:"listen_port"`
+		} `json:"services"`
+	}
+	if json.Unmarshal(raw, &root) != nil {
+		return false
+	}
+	for _, in := range root.Inbounds {
+		if in.ListenPort == port {
+			return true
+		}
+	}
+	for _, svc := range root.Services {
+		if svc.ListenPort == port {
+			return true
+		}
+	}
+	return false
+}
+
 // initializeConfigOverlay runs inside the import transaction after structured
 // rows have been synchronized. A failed snapshot rolls back the entire import.
 func initializeConfigOverlay(tx *gorm.DB, serverID uint, parsed *singbox.ParsedConfig, raw []byte) error {

@@ -132,7 +132,19 @@ func (a *App) importRemoteConfig(c *gin.Context) {
 		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
+	// If the panel needs to inject missing loopback stats hooks (or active
+	// forward rules) compared to the raw file just imported, mark the server's
+	// config dirty so the admin knows to click "Apply" to activate them.
 	if a.orch != nil {
+		var updated model.Server
+		if err := a.db.First(&updated, srv.ID).Error; err == nil {
+			if rendered, buildErr := a.orch.buildServerConfigReadOnly(&updated, nil); buildErr == nil && !equivalentJSON([]byte(raw), rendered) {
+				if bumpErr := a.db.Model(&model.Server{}).Where("id = ?", srv.ID).
+					Update("config_revision", gorm.Expr("config_revision + 1")).Error; bumpErr == nil && a.hub != nil {
+					a.hub.publishConfigDirty(srv.ID, true)
+				}
+			}
+		}
 		a.reconcileNodeConsumers(srv.ID)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "summary": buildImportSummary(parsed, &resolved)})

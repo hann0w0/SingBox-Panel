@@ -538,9 +538,9 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 			Rules:           rules,
 			RuleSets:        rsets,
 			Final:           srv.FinalOutbound,
-			StatsController: protocol.LocalTrafficAddress,
+			StatsController: statsControllerAddress(srv, inbounds, nil),
 			StatsSecret:     statsSecret(srv.AgentToken),
-			StatsAPI:        statsAPIAddress(srv, inbounds),
+			StatsAPI:        statsAPIAddress(srv, inbounds, nil),
 		}
 		if singbox.HasConfigOverlay(srv.ConfigOverlay) {
 			input.ProjectionOnly = true
@@ -548,11 +548,24 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 			if err := json.Unmarshal(srv.ConfigOverlay, &overlay); err != nil {
 				return nil, fmt.Errorf("decode preserved config: %w", err)
 			}
-			// Imported configurations keep their existing control endpoints. Do not
-			// replace a custom service or claim ports the original did not use.
-			input.StatsController = overlay.Baseline.Input.StatsController
-			input.StatsAPI = overlay.Baseline.Input.StatsAPI
-			input.StatsSecret = overlay.Baseline.Input.StatsSecret
+			// Preserve an imported config's own control endpoints when present;
+			// when none were configured, inject the panel's loopback stats hooks
+			// so traffic rate, history, and per-port/per-user usage still work.
+			hasClashAPI := overlayHasClashAPI(overlay.Original)
+			if projection != nil || hasClashAPI {
+				input.StatsController = overlay.Baseline.Input.StatsController
+				input.StatsSecret = overlay.Baseline.Input.StatsSecret
+			} else {
+				input.StatsController = statsControllerAddress(srv, inbounds, overlay.Original)
+			}
+			if projection != nil || overlayHasStatsAPI(overlay.Original) {
+				input.StatsAPI = overlay.Baseline.Input.StatsAPI
+			} else {
+				input.StatsAPI = statsAPIAddress(srv, inbounds, overlay.Original)
+				if input.StatsAPI != "" && input.StatsSecret == "" {
+					input.StatsSecret = statsSecret(srv.AgentToken)
+				}
+			}
 		}
 		p := singbox.ConfigProjection{Input: input, IDs: make(map[string][]string)}
 		for _, row := range inbounds {
@@ -659,11 +672,28 @@ func statsSecret(agentToken string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// statsControllerAddress enables the loopback Clash API unless an enabled
+// inbound or preserved overlay entry already listens on its port.
+func statsControllerAddress(srv *model.Server, inbounds []model.Inbound, overlayOriginal []byte) string {
+	port := addressPort(protocol.LocalTrafficAddress)
+	for _, inbound := range inbounds {
+		if inbound.ListenPort == port {
+			log.Printf("orchestrator: skip clash_api on server %d because inbound %q uses port %d", srv.ID, inbound.Tag, port)
+			return ""
+		}
+	}
+	if len(overlayOriginal) > 0 && overlayUsesPort(overlayOriginal, port) {
+		log.Printf("orchestrator: skip clash_api on server %d because preserved config uses port %d", srv.ID, port)
+		return ""
+	}
+	return protocol.LocalTrafficAddress
+}
+
 // statsAPIAddress enables the sing-box API service only when the node runs a
 // release that has it (1.14.0+), the node has a secret, and no enabled
-// inbound already listens on the service port. Otherwise the Agent keeps the
-// Clash-only (per-port) accounting.
-func statsAPIAddress(srv *model.Server, inbounds []model.Inbound) string {
+// inbound or preserved overlay entry already listens on the service port.
+// Otherwise the Agent keeps the Clash-only (per-port) accounting.
+func statsAPIAddress(srv *model.Server, inbounds []model.Inbound, overlayOriginal []byte) string {
 	if !statsAPISupported(srv.SingboxVersion) || srv.AgentToken == "" {
 		return ""
 	}
@@ -672,6 +702,9 @@ func statsAPIAddress(srv *model.Server, inbounds []model.Inbound) string {
 		if inbound.ListenPort == port {
 			return ""
 		}
+	}
+	if len(overlayOriginal) > 0 && overlayUsesPort(overlayOriginal, port) {
+		return ""
 	}
 	return protocol.LocalStatsAPIAddress
 }

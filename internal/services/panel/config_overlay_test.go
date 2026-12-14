@@ -19,6 +19,59 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
+func stripInjectedPanelStats(t *testing.T, got, orig []byte) []byte {
+	t.Helper()
+	if overlayHasClashAPI(orig) {
+		return got
+	}
+	var root map[string]any
+	if err := json.Unmarshal(got, &root); err != nil {
+		t.Fatalf("unmarshal generated config: %v", err)
+	}
+	exp, _ := root["experimental"].(map[string]any)
+	clash, _ := exp["clash_api"].(map[string]any)
+	if clash["external_controller"] != "127.0.0.1:29091" || clash["secret"] == "" {
+		t.Fatalf("expected injected loopback clash_api, got: %s", got)
+	}
+	delete(exp, "clash_api")
+	if len(exp) == 0 {
+		delete(root, "experimental")
+	}
+	if route, ok := root["route"].(map[string]any); ok {
+		if rules, ok := route["rules"].([]any); ok && len(rules) > 0 {
+			if last, ok := rules[len(rules)-1].(map[string]any); ok && singbox.IsLoopbackGuardRule(last) {
+				if len(rules) == 1 {
+					delete(route, "rules")
+				} else {
+					route["rules"] = rules[:len(rules)-1]
+				}
+			}
+		}
+		if len(route) == 0 {
+			delete(root, "route")
+		}
+	}
+	if services, ok := root["services"].([]any); ok {
+		kept := make([]any, 0, len(services))
+		for _, item := range services {
+			if svc, ok := item.(map[string]any); ok && svc["tag"] == singbox.StatsServiceTag {
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if len(kept) == 0 {
+			delete(root, "services")
+		} else {
+			root["services"] = kept
+		}
+	}
+	cleaned, err := json.Marshal(root)
+	if err != nil {
+		t.Fatalf("marshal stripped config: %v", err)
+	}
+	return cleaned
+}
+
 func importedConfigMode(t *testing.T, parsed *singbox.ParsedConfig, raw []byte) string {
 	t.Helper()
 	db := testDB(t)
@@ -34,7 +87,7 @@ func importedConfigMode(t *testing.T, parsed *singbox.ParsedConfig, raw []byte) 
 		t.Fatal(err)
 	}
 	got, err := app.orch.BuildServerConfig(&srv)
-	if err != nil || !equivalentJSON(got, raw) {
+	if err != nil || !equivalentJSON(stripInjectedPanelStats(t, got, raw), raw) {
 		t.Fatalf("import changed original: %s, %v", got, err)
 	}
 	return srv.EffectiveConfigMode()
@@ -70,7 +123,7 @@ func TestImportedConfigEditsPreserveUnknownFieldsAndEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !equivalentJSON(generated, raw) {
+	if !equivalentJSON(stripInjectedPanelStats(t, generated, raw), raw) {
 		t.Fatalf("no-op import changed config: %s", generated)
 	}
 	var inbound model.Inbound
@@ -117,7 +170,7 @@ func TestImportedConfigEditsPreserveUnknownFieldsAndEntries(t *testing.T) {
 	if err := json.Unmarshal(generated, &root); err != nil {
 		t.Fatal(err)
 	}
-	if len(root.Route.Rules) != 4 || string(root.Route.Rules[0]["override_port"]) != "8443" || !equivalentJSON(root.Route.Rules[0]["port"], []byte(`[80]`)) {
+	if len(root.Route.Rules) != 5 || string(root.Route.Rules[0]["override_port"]) != "8443" || !equivalentJSON(root.Route.Rules[0]["port"], []byte(`[80]`)) {
 		t.Fatalf("reorder mixed rule fields: %s", generated)
 	}
 	if err := db.Delete(&rules[2]).Error; err != nil {
@@ -154,9 +207,225 @@ func TestMigrateRawConfigOverlayRetainsSourceAndUnlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(raw) {
+	if !equivalentJSON(stripInjectedPanelStats(t, got, raw), raw) {
 		t.Fatalf("source changed: %s", got)
 	}
+}
+
+func TestImportedConfigInjectsLoopbackStatsUnlessCustomClashAPI(t *testing.T) {
+	t.Run("injects loopback clash_api when imported config has none", func(t *testing.T) {
+		db := testDB(t)
+		srv := model.Server{Name: "bwh-import", AgentToken: "bwh-token"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"ss","listen":"::","listen_port":8080,"method":"2022-blake3-aes-128-gcm","password":"Gn1JUS14bLUHgv1cWDDp4A=="}],"outbounds":[{"type":"direct","tag":"direct"}]}`)
+		parsed, err := singbox.ParseServerConfig(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+		if err := app.applyImport(&srv, parsed, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := app.orch.BuildServerConfig(&srv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Experimental struct {
+				ClashAPI struct {
+					ExternalController string `json:"external_controller"`
+					Secret             string `json:"secret"`
+				} `json:"clash_api"`
+			} `json:"experimental"`
+		}
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Experimental.ClashAPI.ExternalController != "127.0.0.1:29091" || doc.Experimental.ClashAPI.Secret == "" {
+			t.Fatalf("expected panel loopback clash_api, got: %s", got)
+		}
+	})
+
+	t.Run("preserves custom clash_api from imported config", func(t *testing.T) {
+		db := testDB(t)
+		srv := model.Server{Name: "custom-clash", AgentToken: "custom-token"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(`{"experimental":{"clash_api":{"external_controller":"127.0.0.1:9090","secret":"user-secret"}},"inbounds":[{"type":"socks","tag":"in","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"}]}`)
+		parsed, err := singbox.ParseServerConfig(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+		if err := app.applyImport(&srv, parsed, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := app.orch.BuildServerConfig(&srv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !equivalentJSON(got, raw) {
+			t.Fatalf("custom clash_api was altered: %s", got)
+		}
+	})
+
+	t.Run("injects external_controller when clash_api object omits it", func(t *testing.T) {
+		db := testDB(t)
+		srv := model.Server{Name: "clash-no-controller", AgentToken: "tok-1"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(`{"experimental":{"clash_api":{"store_selected":true}},"inbounds":[{"type":"socks","tag":"in","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"}]}`)
+		parsed, err := singbox.ParseServerConfig(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+		if err := app.applyImport(&srv, parsed, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := app.orch.BuildServerConfig(&srv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Experimental struct {
+				ClashAPI struct {
+					ExternalController string `json:"external_controller"`
+					Secret             string `json:"secret"`
+					StoreSelected      bool   `json:"store_selected"`
+				} `json:"clash_api"`
+			} `json:"experimental"`
+		}
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if !doc.Experimental.ClashAPI.StoreSelected || doc.Experimental.ClashAPI.ExternalController != "127.0.0.1:29091" || doc.Experimental.ClashAPI.Secret == "" {
+			t.Fatalf("expected merged clash_api with store_selected + loopback controller, got: %s", got)
+		}
+	})
+
+	t.Run("injects panel-stats api service alongside custom clash_api and non-api services on 1.14+", func(t *testing.T) {
+		db := testDB(t)
+		srv := model.Server{Name: "custom-clash-114", AgentToken: "tok-114", SingboxVersion: "1.14.9"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(`{"experimental":{"clash_api":{"external_controller":"127.0.0.1:9090","secret":"user-secret"}},"services":[{"type":"ssm-api","tag":"ssm","listen":"127.0.0.1","listen_port":9999}],"inbounds":[{"type":"socks","tag":"in","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"}]}`)
+		parsed, err := singbox.ParseServerConfig(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+		if err := app.applyImport(&srv, parsed, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := app.orch.BuildServerConfig(&srv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Experimental struct {
+				ClashAPI struct {
+					ExternalController string `json:"external_controller"`
+					Secret             string `json:"secret"`
+				} `json:"clash_api"`
+			} `json:"experimental"`
+			Services []struct {
+				Type       string `json:"type"`
+				Tag        string `json:"tag"`
+				ListenPort int    `json:"listen_port"`
+				Secret     string `json:"secret"`
+			} `json:"services"`
+		}
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Experimental.ClashAPI.ExternalController != "127.0.0.1:9090" || doc.Experimental.ClashAPI.Secret != "user-secret" {
+			t.Fatalf("custom clash_api was altered: %s", got)
+		}
+		var foundSSM, foundPanelStats bool
+		for _, svc := range doc.Services {
+			if svc.Tag == "ssm" && svc.Type == "ssm-api" {
+				foundSSM = true
+			}
+			if svc.Tag == singbox.StatsServiceTag && svc.Type == "api" && svc.ListenPort == 29092 && svc.Secret != "" {
+				foundPanelStats = true
+			}
+		}
+		if !foundSSM || !foundPanelStats {
+			t.Fatalf("expected both ssm-api and panel-stats in services, got: %s", got)
+		}
+	})
+
+	t.Run("skips clash_api injection when port 29091 is already used by an imported inbound", func(t *testing.T) {
+		db := testDB(t)
+		srv := model.Server{Name: "port-29091-conflict", AgentToken: "tok-conflict"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(`{"inbounds":[{"type":"socks","tag":"in-29091","listen_port":29091}],"outbounds":[{"type":"direct","tag":"direct"}]}`)
+		parsed, err := singbox.ParseServerConfig(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, orch: NewOrchestrator(db, NewHub(db))}
+		if err := app.applyImport(&srv, parsed, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := app.orch.BuildServerConfig(&srv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !equivalentJSON(got, raw) {
+			t.Fatalf("expected clash_api injection to be skipped on port 29091 conflict, got: %s", got)
+		}
+	})
+
+	t.Run("importRemoteConfig marks config dirty when panel injects missing stats", func(t *testing.T) {
+		db := testDB(t)
+		hub := NewHub(db)
+		srv := model.Server{Name: "import-dirty", AgentToken: "tok-dirty"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, hub: hub, orch: NewOrchestrator(db, hub)}
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		router.POST("/servers/:id/import-config", app.importRemoteConfig)
+
+		body, _ := json.Marshal(map[string]any{
+			"config": `{"inbounds":[{"type":"socks","tag":"in","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"}]}`,
+		})
+		rec := serveJSONRequest(t, router, http.MethodPost, fmt.Sprintf("/servers/%d/import-config", srv.ID), string(body))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("import-config failed: %d %s", rec.Code, rec.Body.String())
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if srv.ConfigRevision <= srv.ConfigAppliedRevision {
+			t.Fatalf("expected config_dirty after importing config without clash_api (rev=%d applied=%d)", srv.ConfigRevision, srv.ConfigAppliedRevision)
+		}
+	})
 }
 
 func TestMigrateRawConfigOverlaySkipsNullAndBlankRawConfig(t *testing.T) {

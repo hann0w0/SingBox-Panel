@@ -29,6 +29,7 @@ import { PageHeader, Pills, Status } from '../../../components/kit/Page'
 import { RequestState } from '../../../components/RequestState'
 import type { PanelRelease } from '../../../lib/api'
 import MonitorSettingsPanel from './MonitorSettingsPanel'
+import NotificationSettingsPanel from './NotificationSettingsPanel'
 import PanelLogsPanel from './PanelLogsPanel'
 import '../../../styles/settings-user.css'
 
@@ -794,6 +795,7 @@ export default function Settings() {
         {view === 'general' ? (
           <div className="settings-general-stack">
             <MonitorSettingsPanel />
+            <NotificationSettingsPanel />
             {versionView}
           </div>
         ) : view === 'backup' ? (

@@ -7,6 +7,7 @@ import type {
   InboundType,
   LatencyProbeType,
   LatencyTask,
+  NotificationSettings,
   Outbound,
   OutboundSettings,
   OutboundType,
@@ -302,6 +303,30 @@ export const getMonitorSettings = (signal?: AbortSignal) =>
   http.get<MonitorSettings>('/api/admin/monitor/settings', { signal }).then((r) => r.data)
 export const updateMonitorSettings = (host_monitor_enabled: boolean) =>
   http.put<MonitorSettings>('/api/admin/monitor/settings', { host_monitor_enabled }).then((r) => r.data)
+export interface NotificationSettingsBody {
+  enabled?: boolean
+  telegram_enabled?: boolean
+  telegram_bot_token?: string
+  clear_telegram_bot_token?: boolean
+  telegram_chat_id?: string
+  telegram_api_base?: string
+  webhook_enabled?: boolean
+  webhook_url?: string
+  webhook_secret?: string
+  clear_webhook_secret?: boolean
+  server_offline_enabled?: boolean
+  latency_down_enabled?: boolean
+  traffic_alert_enabled?: boolean
+  traffic_threshold_percent?: number
+  grace_minutes?: number
+  notify_recovery?: boolean
+}
+export const getNotificationSettings = (signal?: AbortSignal) =>
+  http.get<NotificationSettings>('/api/admin/notifications/settings', { signal }).then((r) => r.data)
+export const updateNotificationSettings = (body: NotificationSettingsBody) =>
+  http.put<NotificationSettings>('/api/admin/notifications/settings', body).then((r) => r.data)
+export const testNotification = (body?: NotificationSettingsBody) =>
+  http.post<{ ok: boolean }>('/api/admin/notifications/test', body ?? {}).then((r) => r.data)
 export const getServerLatency = (id: number, range: TrafficRange = '24h', signal?: AbortSignal) =>
   http.get<ServerLatencyResponse>(`/api/admin/servers/${id}/latency`, { params: { range }, signal }).then((r) => r.data)
 export const listLatencyTasks = (signal?: AbortSignal) =>

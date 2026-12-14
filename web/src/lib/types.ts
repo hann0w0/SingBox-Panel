@@ -202,6 +202,23 @@ export interface LatencyTask {
   updated_at: string
 }
 
+export interface NotificationSettings {
+  enabled: boolean
+  telegram_enabled: boolean
+  telegram_bot_token_set: boolean
+  telegram_chat_id: string
+  telegram_api_base: string
+  webhook_enabled: boolean
+  webhook_url: string
+  webhook_secret_set: boolean
+  server_offline_enabled: boolean
+  latency_down_enabled: boolean
+  traffic_alert_enabled: boolean
+  traffic_threshold_percent: number
+  grace_minutes: number
+  notify_recovery: boolean
+}
+
 export interface LatencyPoint {
   time: string
   latency_ms: number

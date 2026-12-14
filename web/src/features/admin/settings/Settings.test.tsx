@@ -6,6 +6,7 @@ import {
   downloadBackup,
   getMaintenanceInfo,
   getMonitorSettings,
+  getNotificationSettings,
   getOneDriveStatus,
   listLatencyTasks,
   listPanelReleases,
@@ -17,6 +18,9 @@ vi.mock('../../../lib/api', () => ({
   getMaintenanceInfo: vi.fn(),
   getMonitorSettings: vi.fn(),
   updateMonitorSettings: vi.fn(),
+  getNotificationSettings: vi.fn(),
+  updateNotificationSettings: vi.fn(),
+  testNotification: vi.fn(),
   listLatencyTasks: vi.fn(),
   createLatencyTask: vi.fn(),
   updateLatencyTask: vi.fn(),
@@ -60,6 +64,22 @@ beforeEach(() => {
     files: [],
   } as never)
   vi.mocked(getMonitorSettings).mockResolvedValue({ host_monitor_enabled: true })
+  vi.mocked(getNotificationSettings).mockResolvedValue({
+    enabled: false,
+    telegram_enabled: false,
+    telegram_bot_token_set: false,
+    telegram_chat_id: '',
+    telegram_api_base: '',
+    webhook_enabled: false,
+    webhook_url: '',
+    webhook_secret_set: false,
+    server_offline_enabled: true,
+    latency_down_enabled: true,
+    traffic_alert_enabled: true,
+    traffic_threshold_percent: 80,
+    grace_minutes: 5,
+    notify_recovery: true,
+  })
   vi.mocked(listLatencyTasks).mockResolvedValue([])
   vi.mocked(listServers).mockResolvedValue([])
   vi.mocked(listPanelReleases).mockResolvedValue([])

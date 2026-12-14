@@ -501,6 +501,9 @@ export interface Overview {
   mem_total: number
   mem_percent: number
   uptime_seconds: number
+  today_traffic_upload?: number
+  today_traffic_download?: number
+  today_traffic_total?: number
 }
 
 export interface InboundBrief {

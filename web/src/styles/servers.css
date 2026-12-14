@@ -1,5 +1,7 @@
 /* Servers list (design A) */
 .srv-stat-total { color: var(--console-faint); font-weight: 500; font-size: 16px; }
+.srv-stat-rate { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; }
+.srv-stat-rate-up { color: var(--console-muted); font-weight: 500; }
 .srv-list { border: 1px solid var(--console-border); border-radius: var(--app-radius); background: var(--console-container); overflow: hidden; }
 .srv-row { position: relative; display: grid; grid-template-columns: 20px minmax(180px, 1.7fr) 72px minmax(120px, 1fr) 100px minmax(120px, .9fr) auto; align-items: center; gap: 12px; padding: 14px 16px 14px 10px; border-top: 1px solid var(--console-border); cursor: pointer; transition: background .12s; }
 .srv-row:first-child { border-top: 0; }

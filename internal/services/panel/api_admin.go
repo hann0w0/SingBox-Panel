@@ -127,21 +127,37 @@ func (a *App) adminOverview(c *gin.Context) {
 
 	memUsed, memTotal, memPct := hostMem()
 
+	a.flushTraffic()
+	loc := a.location()
+	localNow := time.Now().In(loc)
+	todayStartUTC := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).UTC()
+	var todayTraffic struct {
+		Upload   uint64
+		Download uint64
+	}
+	_ = a.db.Model(&model.TrafficHourly{}).
+		Select("COALESCE(SUM(upload), 0) AS upload, COALESCE(SUM(download), 0) AS download").
+		Where("inbound_id = 0 AND bucket >= ?", todayStartUTC).
+		Scan(&todayTraffic).Error
+
 	c.JSON(http.StatusOK, gin.H{
-		"servers_total":   len(servers),
-		"servers_online":  len(a.hub.OnlineServerIDs()),
-		"users_total":     users,
-		"users_enabled":   usersEnabled,
-		"users_expiring":  usersExpiring,
-		"inbounds_total":  inbounds,
-		"outbounds_total": outbounds,
-		"rules_total":     rules,
-		"cpu_percent":     a.host.CPUPercent(),
-		"mem_used":        memUsed,
-		"mem_total":       memTotal,
-		"mem_percent":     memPct,
-		"uptime_seconds":  int64(time.Since(a.startedAt).Seconds()),
-		"nodes":           nodes,
+		"servers_total":          len(servers),
+		"servers_online":         len(a.hub.OnlineServerIDs()),
+		"users_total":            users,
+		"users_enabled":          usersEnabled,
+		"users_expiring":         usersExpiring,
+		"inbounds_total":         inbounds,
+		"outbounds_total":        outbounds,
+		"rules_total":            rules,
+		"cpu_percent":            a.host.CPUPercent(),
+		"mem_used":               memUsed,
+		"mem_total":              memTotal,
+		"mem_percent":            memPct,
+		"uptime_seconds":         int64(time.Since(a.startedAt).Seconds()),
+		"today_traffic_upload":   todayTraffic.Upload,
+		"today_traffic_download": todayTraffic.Download,
+		"today_traffic_total":    todayTraffic.Upload + todayTraffic.Download,
+		"nodes":                  nodes,
 	})
 }
 

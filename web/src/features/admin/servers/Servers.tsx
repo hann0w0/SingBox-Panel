@@ -37,6 +37,7 @@ export default function Servers() {
   const [dropTarget, setDropTarget] = useState<{ id: number; after: boolean } | null>(null)
   const [sortAnnouncement, setSortAnnouncement] = useState('')
   const [usersTotal, setUsersTotal] = useState<number | null>(null)
+  const [todayTraffic, setTodayTraffic] = useState<number | null>(null)
   const [filter, setFilter] = useState('all')
   const pointerDragRef = useRef<{ id: number; pointerId: number } | null>(null)
   const pointerDropRef = useRef<{ id: number; after: boolean } | null>(null)
@@ -184,7 +185,12 @@ export default function Servers() {
       })
     getOverview(controller.signal)
       .then((o) => {
-        if (generation === loadRef.current.generation) setUsersTotal(o.users_total)
+        if (generation === loadRef.current.generation) {
+          setUsersTotal(o.users_total)
+          if (typeof o.today_traffic_total === 'number') {
+            setTodayTraffic(o.today_traffic_total)
+          }
+        }
       })
       .catch(() => {
         // Only feeds the summary strip; the list does not depend on it.
@@ -434,10 +440,18 @@ export default function Servers() {
         title="服务器"
       />
       <Stats items={[
-        { label: '在线', value: <>{online.length}<span className="srv-stat-total"> / {servers.length}</span></> },
-        { label: '下行速率', value: rate(totalDown) },
-        { label: '上行速率', value: rate(totalUp) },
-        { label: '用户', value: usersTotal !== null ? <Link className="entity-link" to="/admin/users">{usersTotal}</Link> : '—' },
+        { label: '在线节点', value: <>{online.length}<span className="srv-stat-total"> / {servers.length}</span></> },
+        {
+          label: '实时速率',
+          value: (
+            <span className="srv-stat-rate">
+              <span>↓ {rate(totalDown)}</span>
+              <span className="srv-stat-rate-up">↑ {rate(totalUp)}</span>
+            </span>
+          ),
+        },
+        { label: '今日流量', value: todayTraffic !== null ? formatBytes(todayTraffic) : '—' },
+        { label: '用户数量', value: usersTotal !== null ? <Link className="entity-link" to="/admin/users">{usersTotal}</Link> : '—' },
       ]} />
       <Pills
         label="筛选"

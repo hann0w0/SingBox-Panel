@@ -61,8 +61,10 @@ type App struct {
 	oneDriveSyncMu  sync.Mutex
 	// Settings updates are stored as one JSON value. Serialize read-modify-write
 	// operations so token rotation cannot overwrite sync metadata (or vice versa).
-	oneDriveSettingsMu sync.Mutex
-	oneDriveTokenMu    sync.Mutex
+	oneDriveSettingsMu     sync.Mutex
+	oneDriveTokenMu        sync.Mutex
+	notificationSettingsMu sync.Mutex
+	notifyHTTPClient       *http.Client
 
 	agentInstallMu       sync.Mutex
 	agentInstallCodes    map[string]agentInstallCode
@@ -281,6 +283,9 @@ func (a *App) routes() *gin.Engine {
 		admin.GET("/servers/:id/latency", a.serverLatency)
 		admin.GET("/monitor/settings", a.getMonitorSettings)
 		admin.PUT("/monitor/settings", a.updateMonitorSettings)
+		admin.GET("/notifications/settings", a.getNotificationSettings)
+		admin.PUT("/notifications/settings", a.updateNotificationSettings)
+		admin.POST("/notifications/test", a.testNotification)
 		admin.GET("/latency-tasks", a.listLatencyTasks)
 		admin.POST("/latency-tasks", a.createLatencyTask)
 		admin.PUT("/latency-tasks/:id", a.updateLatencyTask)

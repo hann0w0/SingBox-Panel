@@ -302,7 +302,7 @@ type Server struct {
 	// ConfigInitialized distinguishes a brand-new node (whose existing
 	// sing-box config must not be touched) from a deliberately empty managed
 	// config after the administrator deletes the last structured record.
-	ConfigInitialized bool `gorm:"default:false" json:"-"`
+	ConfigInitialized bool `gorm:"default:false" json:"config_initialized"`
 
 	// A subscription reset queues a durable credential revision in the same
 	// transaction as the new seeds. Only an Agent acknowledgement can settle it.

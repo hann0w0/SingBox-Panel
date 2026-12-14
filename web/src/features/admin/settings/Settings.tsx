@@ -495,58 +495,66 @@ export default function Settings() {
   const authLink = authPending ? (authPending.verification_uri_complete || authPending.verification_uri) : ''
 
   const versionView = (
-    <RequestState loading={loading && !info} error={infoError} hasData={!!info} onRetry={() => load()}>
-      {info && (
-        <div className="ui-card settings-card settings-ver-card">
-          <div className="settings-ver-head">
-            <b>系统版本</b>
-            <div className="settings-actions">
-              {info.has_update && <Status tone="warn">可更新</Status>}
-              {!info.has_update && info.source_has_update && <Status tone="warn">有新提交</Status>}
-              {!info.has_update && !info.source_has_update && info.latest_version && <Status tone="ok">已是最新</Status>}
-              <Button
-                type="text"
-                size="small"
-                icon={<RefreshCw size={14} />}
-                aria-label="检查更新"
-                loading={loading}
-                onClick={() => {
-                  load(true)
-                  if (!dockerDeployment) loadReleases(true)
-                }}
-              />
-            </div>
-          </div>
+    <div className="ui-card settings-card settings-ver-card">
+      <div className="settings-ver-head">
+        <b>系统版本</b>
+        <div className="settings-actions">
+          {info?.has_update && <Status tone="warn">可更新</Status>}
+          {info && !info.has_update && info.source_has_update && <Status tone="warn">有新提交</Status>}
+          {info && !info.has_update && !info.source_has_update && info.latest_version && <Status tone="ok">已是最新</Status>}
+          <Button
+            type="text"
+            size="small"
+            icon={<RefreshCw size={14} />}
+            aria-label="检查更新"
+            loading={loading}
+            onClick={() => {
+              load(true)
+              if (!dockerDeployment) loadReleases(true)
+            }}
+          />
+        </div>
+      </div>
 
+      {infoError && !info ? (
+        <Alert
+          type="error"
+          showIcon
+          message="加载失败"
+          description={infoError}
+          action={<Button size="small" type="text" onClick={() => load()}>重试</Button>}
+        />
+      ) : (
+        <>
           <div className="settings-ver-tiles">
             <div className="settings-ver-tile">
               <span className="settings-ver-tile-k"><Tag size={13} />当前版本</span>
               <div className="settings-ver-tile-v mono">
-                {info.current_version}
+                {info?.current_version || '—'}
                 {dockerDeployment && <span className="ui-tag">Docker</span>}
               </div>
             </div>
             <div className="settings-ver-tile">
               <span className="settings-ver-tile-k"><ArrowUpCircle size={13} />最新版本</span>
-              <div className="settings-ver-tile-v mono">{info.latest_version || '—'}</div>
+              <div className="settings-ver-tile-v mono">{info?.latest_version || '—'}</div>
             </div>
             <div className="settings-ver-tile">
               <span className="settings-ver-tile-k"><Database size={13} />数据库</span>
-              <div className="settings-ver-tile-v mono">{info.db_driver}</div>
+              <div className="settings-ver-tile-v mono">{info?.db_driver || '—'}</div>
             </div>
             <div className="settings-ver-tile">
               <span className="settings-ver-tile-k"><Clock size={13} />已运行</span>
-              <div className="settings-ver-tile-v">{formatDuration(info.uptime_seconds)}</div>
+              <div className="settings-ver-tile-v">{info ? formatDuration(info.uptime_seconds) : '—'}</div>
             </div>
           </div>
 
-          {!info.has_update && !info.latest_version && info.latest_error && (
+          {info && !info.has_update && !info.latest_version && info.latest_error && (
             <div className="settings-ver-note">{info.latest_error}</div>
           )}
 
           {dockerDeployment ? (
             <div className="settings-ver-foot">
-              <Alert type="info" showIcon message="通过 Docker 更新面板" description={info.update_reason || '更新镜像并重建容器即可升级。请保留数据卷，并在升级前下载备份。'} />
+              <Alert type="info" showIcon message="通过 Docker 更新面板" description={info?.update_reason || '更新镜像并重建容器即可升级。请保留数据卷，并在升级前下载备份。'} />
             </div>
           ) : (
             <div className="settings-ver-foot settings-release-picker">
@@ -557,6 +565,7 @@ export default function Settings() {
                   aria-label="选择版本"
                   placeholder={releasesError ? '获取失败' : '选择版本'}
                   loading={releasesLoading}
+                  disabled={!info}
                   value={pickedVersion}
                   onChange={setPickedVersion}
                   onDropdownVisibleChange={(open) => { if (open && releasesError) loadReleases(true) }}
@@ -571,10 +580,10 @@ export default function Settings() {
                     </span>,
                   }))}
                 />
-                <Button disabled={!pickedVersion || !info.update_supported} title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')} loading={updating} onClick={() => pickedVersion && installVersion(pickedVersion)}>
-                  {pickedVersion && info.current_version && pickedVersion.replace(/^v/, '') !== info.current_version.replace(/^v/, '') && compareVersions(pickedVersion, info.current_version) <= 0 ? '回退' : '安装'}
+                <Button disabled={!info || !pickedVersion || !info.update_supported} title={!info || info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')} loading={updating} onClick={() => pickedVersion && installVersion(pickedVersion)}>
+                  {pickedVersion && info?.current_version && pickedVersion.replace(/^v/, '') !== info.current_version.replace(/^v/, '') && compareVersions(pickedVersion, info.current_version) <= 0 ? '回退' : '安装'}
                 </Button>
-                {info.has_update ? (
+                {info?.has_update ? (
                   <Button
                     type="primary"
                     loading={updating}
@@ -587,8 +596,8 @@ export default function Settings() {
                 ) : (
                   <Button
                     loading={updating}
-                    disabled={!info.update_supported || !info.reinstall_supported}
-                    title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
+                    disabled={!info || !info.update_supported || !info.reinstall_supported}
+                    title={!info || info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
                     onClick={() => doUpdate(true)}
                   >
                     重新安装
@@ -615,9 +624,9 @@ export default function Settings() {
               )}
             </div>
           )}
-        </div>
+        </>
       )}
-    </RequestState>
+    </div>
   )
 
   const cloudBackupView = (

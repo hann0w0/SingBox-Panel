@@ -46,6 +46,7 @@ type Hub struct {
 	AfterStatsCapabilityChange func(serverID uint)
 	AfterAddressChange         func(serverID uint)
 	AfterDisconnect            func(serverID uint)
+	AfterLatencyReport         func(serverID uint, samples []protocol.LatencySample, now time.Time)
 	LatestAgentVersion         func() string
 }
 
@@ -604,8 +605,12 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 	case protocol.EvtLatencyReport:
 		var e protocol.LatencyReportEvt
 		if len(env.Payload) <= 64<<10 && env.Decode(&e) == nil && len(e.Samples) > 0 {
-			if err := recordLatencySamples(h.db, serverID, e.Samples, time.Now()); err != nil {
+			now := time.Now()
+			if err := recordLatencySamples(h.db, serverID, e.Samples, now); err != nil {
 				log.Printf("latency: record server %d: %v", serverID, err)
+			}
+			if h.AfterLatencyReport != nil {
+				h.AfterLatencyReport(serverID, e.Samples, now)
 			}
 		}
 	}

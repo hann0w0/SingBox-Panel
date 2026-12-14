@@ -24,6 +24,7 @@ import (
 
 	"github.com/hann0w0/singbox-panel/internal/assets"
 	"github.com/hann0w0/singbox-panel/internal/config"
+	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
 )
 
 // App is the panel HTTP server and its dependencies.
@@ -65,6 +66,7 @@ type App struct {
 	oneDriveTokenMu        sync.Mutex
 	notificationSettingsMu sync.Mutex
 	notifyHTTPClient       *http.Client
+	notifier               *notificationEngine
 
 	agentInstallMu       sync.Mutex
 	agentInstallCodes    map[string]agentInstallCode
@@ -136,9 +138,15 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	// The orchestrator resolves node-imported outbounds against the live panel
 	// state (source inbound, external node, or their removal).
 	orch.app = a
+	a.notifier = newNotificationEngine(a)
 	a.customSubscriptions.onNodesChanged = a.pushCustomNodeConsumers
 	a.customSubscriptions.onServersChanged = a.pushManagedServers
-	hub.AfterDisconnect = a.clearLogStreamActive
+	hub.AfterDisconnect = func(serverID uint) {
+		a.clearLogStreamActive(serverID)
+		if a.notifier != nil {
+			a.notifier.OnServerOffline(serverID)
+		}
+	}
 	hub.LatestAgentVersion = a.latestAgentVersion
 	hub.AfterRegister = func(serverID uint) {
 		// onRegister runs in the Agent read pump. Every command that waits for a
@@ -146,6 +154,14 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		a.runCallback(orch.PushConfigOnReconnect, serverID)
 		a.runCallback(a.resumeLogStream, serverID)
 		a.runCallback(a.syncLatencyTasksForServer, serverID)
+		if a.notifier != nil {
+			a.runCallback(a.notifier.OnServerOnline, serverID)
+		}
+	}
+	hub.AfterLatencyReport = func(serverID uint, samples []protocol.LatencySample, now time.Time) {
+		if a.notifier != nil {
+			a.notifier.OnLatencySamples(serverID, samples, now)
+		}
 	}
 	hub.AfterStatsCapabilityChange = func(serverID uint) {
 		a.runCallback(orch.PushConfigOnReconnect, serverID)
@@ -625,6 +641,9 @@ func (a *App) runWithListener(ctx context.Context, ln net.Listener) error {
 		startBG(func() { a.customSubscriptions.run(runCtx) })
 	}
 	startBG(func() { a.runOneDriveBackupScheduler(runCtx) })
+	if a.notifier != nil {
+		startBG(func() { a.notifier.run(runCtx) })
+	}
 
 	srv := newPanelHTTPServer(ln.Addr().String(), a.engine)
 	srv.BaseContext = func(net.Listener) context.Context { return runCtx }

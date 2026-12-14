@@ -216,8 +216,6 @@
   pointer-events: none;
   transition: width 200ms ease;
 }
-.sh-tile-fill.is-warn { background: color-mix(in srgb, var(--console-warning) 14%, transparent); }
-.sh-tile-fill.is-danger { background: color-mix(in srgb, var(--console-danger) 14%, transparent); }
 
 .sh-tile-top {
   position: relative;

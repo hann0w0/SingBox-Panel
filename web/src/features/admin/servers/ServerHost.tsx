@@ -489,7 +489,7 @@ export default function ServerHost({
             <div className="sh-tile">
               {hostData && hostData.limit > 0 && (
                 <div
-                  className={`sh-tile-fill ${barTone(quotaPct, hostData.exceeded)}`}
+                  className="sh-tile-fill"
                   style={{ width: `${quotaPct}%` }}
                 />
               )}

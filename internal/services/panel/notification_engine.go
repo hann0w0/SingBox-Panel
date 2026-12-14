@@ -109,16 +109,24 @@ func (e *notificationEngine) OnServerOnline(serverID uint) {
 		return
 	}
 	name := serverLabel(e.app.db, serverID)
+	var srv model.Server
+	_ = e.app.db.Select("address").First(&srv, serverID).Error
+	lines := []string{"📡 状态：节点已重新连接"}
+	if srv.Address != "" {
+		lines = append([]string{"🌐 地址：" + srv.Address}, lines...)
+	}
 	msg := notificationMessage{
 		Event:     "server.online",
 		Severity:  "info",
-		Title:     fmt.Sprintf("离线恢复：%s", name),
-		Message:   fmt.Sprintf("服务器 %s 已重新连接。", name),
+		Title:     "离线恢复",
+		Message:   strings.Join(lines, "\n"),
 		Target:    name,
 		Timestamp: e.now(),
 		Details: map[string]any{
+			"scope":       "server",
 			"server_id":   serverID,
 			"server_name": name,
+			"address":     srv.Address,
 		},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), notificationHTTPTimeout)
@@ -174,11 +182,12 @@ func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.
 		msg := notificationMessage{
 			Event:     "latency.recovered",
 			Severity:  "info",
-			Title:     fmt.Sprintf("线路恢复：%s · %s", srvName, task.Name),
-			Message:   fmt.Sprintf("服务器 %s 对 %s（%s %s）已恢复连通。", srvName, task.Name, strings.ToUpper(task.Type), task.Target),
+			Title:     "线路恢复",
+			Message:   fmt.Sprintf("🎯 任务：%s\n🌐 目标：%s · %s", task.Name, strings.ToUpper(task.Type), task.Target),
 			Target:    srvName,
 			Timestamp: now,
 			Details: map[string]any{
+				"scope":       "server",
 				"server_id":   serverID,
 				"server_name": srvName,
 				"task_id":     task.ID,
@@ -308,14 +317,19 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 			if e.offlineAlerted[srv.ID] {
 				delete(e.offlineAlerted, srv.ID)
 				if notifyRecovery {
+					lines := []string{"📡 状态：节点已重新连接"}
+					if srv.Address != "" {
+						lines = append([]string{"🌐 地址：" + srv.Address}, lines...)
+					}
 					out = append(out, notificationMessage{
 						Event:     "server.online",
 						Severity:  "info",
-						Title:     fmt.Sprintf("离线恢复：%s", srv.Name),
-						Message:   fmt.Sprintf("服务器 %s 已重新连接。", srv.Name),
+						Title:     "离线恢复",
+						Message:   strings.Join(lines, "\n"),
 						Target:    srv.Name,
 						Timestamp: now,
 						Details: map[string]any{
+							"scope":       "server",
 							"server_id":   srv.ID,
 							"server_name": srv.Name,
 							"address":     srv.Address,
@@ -347,21 +361,24 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 		}
 		e.offlineAlerted[srv.ID] = true
 		mins := int(elapsed.Minutes())
-		body := fmt.Sprintf("服务器 %s 已离线", srv.Name)
-		if mins > 0 {
-			body = fmt.Sprintf("服务器 %s 已离线 %d 分钟", srv.Name, mins)
-		}
+		var lines []string
 		if srv.Address != "" {
-			body += fmt.Sprintf("（%s）", srv.Address)
+			lines = append(lines, "🌐 地址："+srv.Address)
+		}
+		if mins > 0 {
+			lines = append(lines, fmt.Sprintf("⏱️ 持续：%d 分钟", mins))
+		} else {
+			lines = append(lines, "⏱️ 持续：刚刚断开")
 		}
 		out = append(out, notificationMessage{
 			Event:     "server.offline",
 			Severity:  "critical",
-			Title:     fmt.Sprintf("离线告警：%s", srv.Name),
-			Message:   body,
+			Title:     "离线告警",
+			Message:   strings.Join(lines, "\n"),
 			Target:    srv.Name,
 			Timestamp: now,
 			Details: map[string]any{
+				"scope":         "server",
 				"server_id":     srv.ID,
 				"server_name":   srv.Name,
 				"address":       srv.Address,
@@ -433,18 +450,22 @@ func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Dura
 		}
 		e.latencyAlerted[key] = true
 		mins := int(elapsed.Minutes())
-		body := fmt.Sprintf("服务器 %s 对 %s（%s %s）持续不通", srv.Name, task.Name, strings.ToUpper(task.Type), task.Target)
+		lines := []string{
+			fmt.Sprintf("🎯 任务：%s", task.Name),
+			fmt.Sprintf("🌐 目标：%s · %s", strings.ToUpper(task.Type), task.Target),
+		}
 		if mins > 0 {
-			body += fmt.Sprintf("，已持续 %d 分钟", mins)
+			lines = append(lines, fmt.Sprintf("⏱️ 持续：%d 分钟", mins))
 		}
 		out = append(out, notificationMessage{
 			Event:     "latency.unreachable",
-			Severity:  "warn",
-			Title:     fmt.Sprintf("线路告警：%s · %s", srv.Name, task.Name),
-			Message:   body,
+			Severity:  "critical",
+			Title:     "线路告警",
+			Message:   strings.Join(lines, "\n"),
 			Target:    srv.Name,
 			Timestamp: now,
 			Details: map[string]any{
+				"scope":         "server",
 				"server_id":     srv.ID,
 				"server_name":   srv.Name,
 				"task_id":       task.ID,
@@ -551,8 +572,8 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 				out = append(out, notificationMessage{
 					Event:     "traffic.server",
 					Severity:  severity,
-					Title:     fmt.Sprintf("流量告警：%s", srv.Name),
-					Message:   fmt.Sprintf("服务器 %s 本周期流量已使用 %.1f%%（%s / %s），达到 %d%% 告警阈值。", srv.Name, pct, formatBytesHuman(used), formatBytesHuman(srv.HostTrafficLimit), thresholdPercent),
+					Title:     fmt.Sprintf("流量告警 (%.1f%%)", pct),
+					Message:   fmt.Sprintf("📊 已用：%s / %s\n⚠️ 阈值：%d%%", formatBytesHuman(used), formatBytesHuman(srv.HostTrafficLimit), thresholdPercent),
 					Target:    srv.Name,
 					Timestamp: now,
 					Details: map[string]any{
@@ -600,8 +621,8 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 				out = append(out, notificationMessage{
 					Event:     "traffic.user",
 					Severity:  severity,
-					Title:     fmt.Sprintf("流量告警：%s", u.Email),
-					Message:   fmt.Sprintf("用户 %s 当前周期流量已使用 %.1f%%（%s / %s），达到 %d%% 告警阈值。", u.Email, pct, formatBytesHuman(q.Used), formatBytesHuman(q.Limit), thresholdPercent),
+					Title:     fmt.Sprintf("流量告警 (%.1f%%)", pct),
+					Message:   fmt.Sprintf("📊 已用：%s / %s\n⚠️ 阈值：%d%%", formatBytesHuman(q.Used), formatBytesHuman(q.Limit), thresholdPercent),
 					Target:    u.Email,
 					Timestamp: now,
 					Details: map[string]any{

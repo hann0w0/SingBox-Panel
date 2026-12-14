@@ -503,9 +503,12 @@ func (a *App) testNotification(c *gin.Context) {
 		Event:     "test",
 		Severity:  "info",
 		Title:     "测试通知",
-		Message:   "SingBox Panel 通知渠道配置正常。",
+		Message:   "📡 状态：通知渠道配置正常",
 		Target:    "SingBox Panel",
 		Timestamp: now,
+		Details: map[string]any{
+			"scope": "panel",
+		},
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), notificationHTTPTimeout)
 	defer cancel()
@@ -541,9 +544,44 @@ func (a *App) deliverNotification(ctx context.Context, settings notificationSett
 	return nil
 }
 
-const defaultNotificationMessageTemplate = "[SingBox Panel] {{title}}\n{{message}}\n时间：{{time}}"
+func notificationStatusBadge(msg notificationMessage) string {
+	switch msg.Severity {
+	case "critical":
+		return "🔴"
+	case "warn":
+		return "🟡"
+	default:
+		return "🟢"
+	}
+}
 
-func renderNotificationTemplate(tpl string, msg notificationMessage, loc *time.Location) string {
+func notificationTarget(msg notificationMessage) string {
+	if msg.Target != "" {
+		return msg.Target
+	}
+	if v, ok := msg.Details["server_name"].(string); ok && v != "" {
+		return v
+	}
+	if v, ok := msg.Details["user_email"].(string); ok && v != "" {
+		return v
+	}
+	return "SingBox Panel"
+}
+
+func notificationHeaderLine(msg notificationMessage) string {
+	target := notificationTarget(msg)
+	scope, _ := msg.Details["scope"].(string)
+	switch {
+	case scope == "user" || msg.Event == "traffic.user":
+		return "👤 用户：" + target
+	case scope == "panel" || msg.Event == "test":
+		return "🖥️ 面板：" + target
+	default:
+		return "🖥️ 服务器：" + target
+	}
+}
+
+func formatDefaultNotification(msg notificationMessage, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC
 	}
@@ -551,23 +589,40 @@ func renderNotificationTemplate(tpl string, msg notificationMessage, loc *time.L
 	if ts.IsZero() {
 		ts = time.Now()
 	}
-	if strings.TrimSpace(tpl) == "" {
-		tpl = defaultNotificationMessageTemplate
+	var b strings.Builder
+	b.WriteString(notificationHeaderLine(msg))
+	b.WriteString("\n\n")
+	b.WriteString(notificationStatusBadge(msg))
+	b.WriteString(" ")
+	b.WriteString(msg.Title)
+	b.WriteString("\n\n")
+	if body := strings.TrimSpace(msg.Message); body != "" {
+		b.WriteString(body)
+		b.WriteString("\n")
 	}
-	target := msg.Target
-	if target == "" {
-		if v, ok := msg.Details["server_name"].(string); ok && v != "" {
-			target = v
-		} else if v, ok := msg.Details["user_email"].(string); ok && v != "" {
-			target = v
-		}
+	b.WriteString("🕒 时间：")
+	b.WriteString(ts.In(loc).Format("2006-01-02 15:04:05"))
+	return b.String()
+}
+
+func renderNotificationTemplate(tpl string, msg notificationMessage, loc *time.Location) string {
+	if strings.TrimSpace(tpl) == "" {
+		return formatDefaultNotification(msg, loc)
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	ts := msg.Timestamp
+	if ts.IsZero() {
+		ts = time.Now()
 	}
 	replacer := strings.NewReplacer(
 		"{{title}}", msg.Title,
 		"{{message}}", msg.Message,
 		"{{event}}", msg.Event,
 		"{{severity}}", msg.Severity,
-		"{{target}}", target,
+		"{{status}}", notificationStatusBadge(msg),
+		"{{target}}", notificationTarget(msg),
 		"{{time}}", ts.In(loc).Format("2006-01-02 15:04:05"),
 	)
 	return replacer.Replace(tpl)
@@ -582,14 +637,17 @@ func formatTelegramHTML(msg notificationMessage, loc *time.Location) string {
 		ts = time.Now()
 	}
 	var b strings.Builder
-	b.WriteString("<b>[SingBox Panel] ")
+	b.WriteString(html.EscapeString(notificationHeaderLine(msg)))
+	b.WriteString("\n\n")
+	b.WriteString(notificationStatusBadge(msg))
+	b.WriteString(" <b>")
 	b.WriteString(html.EscapeString(msg.Title))
-	b.WriteString("</b>\n")
-	if strings.TrimSpace(msg.Message) != "" {
-		b.WriteString(html.EscapeString(msg.Message))
+	b.WriteString("</b>\n\n")
+	if body := strings.TrimSpace(msg.Message); body != "" {
+		b.WriteString(html.EscapeString(body))
 		b.WriteString("\n")
 	}
-	b.WriteString("时间：")
+	b.WriteString("🕒 时间：")
 	b.WriteString(ts.In(loc).Format("2006-01-02 15:04:05"))
 	return b.String()
 }

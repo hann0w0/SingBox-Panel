@@ -11,8 +11,8 @@ import {
 } from '../../../lib/api'
 import type { NotificationSettings } from '../../../lib/types'
 
-const DEFAULT_TEMPLATE = '[SingBox Panel] {{title}}\n{{message}}\n时间：{{time}}'
-const TEMPLATE_VARS = ['{{title}}', '{{message}}', '{{target}}', '{{time}}'] as const
+const DEFAULT_TEMPLATE = '🖥️ {{target}}\n\n{{status}} {{title}}\n\n{{message}}\n🕒 时间：{{time}}'
+const TEMPLATE_VARS = ['{{target}}', '{{status}}', '{{title}}', '{{message}}', '{{time}}'] as const
 
 const DEFAULT_SETTINGS: NotificationSettings = {
   enabled: true,
@@ -376,7 +376,7 @@ export default function NotificationSettingsPanel() {
             </div>
             <Input.TextArea
               aria-label="信息模板"
-              rows={3}
+              rows={5}
               className="mono"
               value={messageTemplate}
               onChange={(e) => setMessageTemplate(e.target.value)}

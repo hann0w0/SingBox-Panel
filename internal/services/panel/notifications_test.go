@@ -238,7 +238,7 @@ func TestNotificationDeliveryTelegramAndWebhook(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST test with template status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	wantText := "ALERT [SingBox Panel] 测试通知 :: SingBox Panel 通知渠道配置正常。"
+	wantText := "ALERT [SingBox Panel] 测试通知 :: 📡 状态：通知渠道配置正常"
 	if tgBody["text"] != wantText {
 		t.Fatalf("expected custom telegram text %q, got %v", wantText, tgBody["text"])
 	}

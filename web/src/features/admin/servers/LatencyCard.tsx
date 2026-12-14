@@ -6,11 +6,14 @@ import type { LatencySeries, TrafficRange } from '../../../lib/types'
 import { useForegroundQuery } from '../../../hooks/useForegroundQuery'
 
 const LINE_PALETTE = [
-  { color: 'var(--console-ink)', dash: undefined },
-  { color: 'color-mix(in srgb, var(--console-ink) 55%, transparent)', dash: undefined },
-  { color: 'color-mix(in srgb, var(--console-ink) 32%, transparent)', dash: undefined },
-  { color: 'var(--console-ink)', dash: '4 3' },
-  { color: 'color-mix(in srgb, var(--console-ink) 55%, transparent)', dash: '4 3' },
+  { color: '#3b82f6', dash: undefined },
+  { color: '#10b981', dash: undefined },
+  { color: '#f59e0b', dash: undefined },
+  { color: '#8b5cf6', dash: undefined },
+  { color: '#ef4444', dash: undefined },
+  { color: '#06b6d4', dash: undefined },
+  { color: '#ec4899', dash: undefined },
+  { color: '#6366f1', dash: undefined },
 ]
 
 const LATENCY_RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
@@ -71,7 +74,7 @@ function LatencyChart({
     [series, focusedTaskId],
   )
 
-  const height = 210
+  const height = 206
   const left = 46
   const right = 14
   const top = 14
@@ -198,7 +201,7 @@ function LatencyChart({
                   points={seg}
                   fill="none"
                   stroke={style.color}
-                  strokeWidth={1.6}
+                  strokeWidth={1.8}
                   strokeDasharray={style.dash}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -232,10 +235,13 @@ function LatencyChart({
             <text x={tooltipX + 10} y={tooltipY + 17} className="tr-tooltip-time">
               {formatTooltipTime(hoverTime, range)}
             </text>
-            {hoveredRows.map(({ s, pt }, idx) => (
-              <text key={s.task_id} x={tooltipX + 10} y={tooltipY + 37 + idx * 20} className="tr-tooltip-value">
-                {s.name}：{pt ? formatMs(pt.loss ? -1 : pt.ms) : '—'}
-              </text>
+            {hoveredRows.map(({ s, style, pt }, idx) => (
+              <g key={s.task_id}>
+                <circle cx={tooltipX + 13} cy={tooltipY + 33 + idx * 20} r={3} fill={style.color} />
+                <text x={tooltipX + 21} y={tooltipY + 37 + idx * 20} className="tr-tooltip-value">
+                  {s.name}：{pt ? formatMs(pt.loss ? -1 : pt.ms) : '—'}
+                </text>
+              </g>
             ))}
           </g>
         )}

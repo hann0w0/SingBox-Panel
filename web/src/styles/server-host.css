@@ -70,9 +70,10 @@
   box-sizing: border-box;
   height: 288px;
 }
-.sh-card .tr-chart { margin-top: 4px; }
-.sh-card .tr-chart:not(.sh-lat-chart) svg { height: 208px; }
-.sh-card .tr-chart-empty { height: 216px; }
+.sh-card .tr-chart { flex: 1; min-height: 0; margin-top: 4px; }
+.sh-card .tr-chart:not(.sh-lat-chart) svg { height: 100%; max-height: 208px; }
+.sh-card .tr-chart.sh-lat-chart svg { height: 100%; max-height: 180px; }
+.sh-card .tr-chart-empty { height: 100%; min-height: 180px; }
 
 .sh-card {
   display: flex;
@@ -372,6 +373,7 @@
 
 .sh-lat-chips {
   display: flex;
+  flex: none;
   flex-wrap: nowrap;
   gap: 6px;
   margin-bottom: 4px;
@@ -421,7 +423,6 @@
   font-family: var(--app-mono);
   color: var(--console-danger);
 }
-.sh-lat-chart svg { height: 180px; }
 
 .sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }
 .sh-lat-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--console-ink); cursor: pointer; }
@@ -483,5 +484,6 @@
   .sh-port-table th:nth-child(1) { width: 40% !important; }
   .sh-port-table th:nth-child(2) { width: 33% !important; }
   .sh-port-table th:nth-child(5) { width: 27% !important; }
-  .sh-lat-chart svg { height: 188px; }
+  .sh-card .tr-chart.sh-lat-chart svg { height: 188px; max-height: none; }
+  .sh-card .tr-chart:not(.sh-lat-chart) svg { height: 220px; max-height: none; }
 }

@@ -50,6 +50,12 @@
 .settings-notify-inline-num { display: inline-flex; align-items: center; gap: 6px; }
 .settings-notify-num { width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
 .settings-notify-alert { width: 100%; padding: 8px 12px; align-items: center; }
+.settings-notify-tpl { display: flex; flex-direction: column; gap: 10px; padding: 16px 20px; border-top: 1px solid var(--console-border); }
+.settings-notify-tpl-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.settings-notify-tpl-head > b { font-weight: 500; color: var(--console-ink); }
+.settings-notify-vars { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.settings-notify-var { padding: 2px 7px; border: 1px solid var(--console-border); border-radius: calc(var(--app-radius) - 2px); background: var(--console-surface); color: var(--console-muted); font-size: 12px; line-height: 1.5; cursor: pointer; transition: border-color .15s ease, color .15s ease; }
+.settings-notify-var:hover { border-color: var(--console-border-strong); color: var(--console-ink); }
 .settings-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
 .settings-row-main > b { font-weight: 500; color: var(--console-ink); }
 .settings-row-meta { color: var(--console-faint); font-size: 12.5px; overflow-wrap: anywhere; }
@@ -133,6 +139,7 @@
   .settings-ver-tile { padding: 9px 10px; }
   .settings-row { padding: 14px 16px; }
   .settings-notify-fields { grid-template-columns: minmax(0, 1fr); padding: 0 16px 14px; }
+  .settings-notify-tpl { padding: 14px 16px; }
   .settings-card-foot { padding: 12px 16px; }
   .settings-actions { margin-left: 0; }
   .settings-file { padding: 10px 8px 10px 16px; }

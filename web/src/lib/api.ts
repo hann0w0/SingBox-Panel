@@ -321,6 +321,7 @@ export interface NotificationSettingsBody {
   traffic_alert_enabled?: boolean
   traffic_threshold_percent?: number
   notify_recovery?: boolean
+  message_template?: string
 }
 export const getNotificationSettings = (signal?: AbortSignal) =>
   http.get<NotificationSettings>('/api/admin/notifications/settings', { signal }).then((r) => r.data)

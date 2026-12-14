@@ -53,6 +53,7 @@ type notificationSettings struct {
 	TrafficAlertEnabled     bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent int    `json:"traffic_threshold_percent"`
 	NotifyRecovery          bool   `json:"notify_recovery"`
+	MessageTemplate         string `json:"message_template"`
 }
 
 type notificationStoredSettings struct {
@@ -72,6 +73,7 @@ type notificationStoredSettings struct {
 	TrafficThresholdPercent   int    `json:"traffic_threshold_percent"`
 	GraceMinutes              *int   `json:"grace_minutes,omitempty"` // legacy fallback
 	NotifyRecovery            bool   `json:"notify_recovery"`
+	MessageTemplate           string `json:"message_template,omitempty"`
 }
 
 type notificationSettingsResponse struct {
@@ -90,6 +92,7 @@ type notificationSettingsResponse struct {
 	TrafficAlertEnabled     bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent int    `json:"traffic_threshold_percent"`
 	NotifyRecovery          bool   `json:"notify_recovery"`
+	MessageTemplate         string `json:"message_template"`
 }
 
 type updateNotificationSettingsReq struct {
@@ -110,6 +113,7 @@ type updateNotificationSettingsReq struct {
 	TrafficAlertEnabled     *bool   `json:"traffic_alert_enabled"`
 	TrafficThresholdPercent *int    `json:"traffic_threshold_percent"`
 	NotifyRecovery          *bool   `json:"notify_recovery"`
+	MessageTemplate         *string `json:"message_template"`
 }
 
 type notificationMessage struct {
@@ -117,6 +121,8 @@ type notificationMessage struct {
 	Severity  string         `json:"severity"`
 	Title     string         `json:"title"`
 	Message   string         `json:"message"`
+	Target    string         `json:"target,omitempty"`
+	Text      string         `json:"text,omitempty"`
 	Timestamp time.Time      `json:"timestamp"`
 	Details   map[string]any `json:"details,omitempty"`
 }
@@ -151,6 +157,7 @@ func (s notificationSettings) toResponse() notificationSettingsResponse {
 		TrafficAlertEnabled:     s.TrafficAlertEnabled,
 		TrafficThresholdPercent: s.TrafficThresholdPercent,
 		NotifyRecovery:          s.NotifyRecovery,
+		MessageTemplate:         s.MessageTemplate,
 	}
 }
 
@@ -265,6 +272,7 @@ func (a *App) loadNotificationSettings() (notificationSettings, error) {
 		settings.LatencyGraceMinutes = *stored.LatencyGraceMinutes
 	}
 	settings.NotifyRecovery = stored.NotifyRecovery
+	settings.MessageTemplate = stored.MessageTemplate
 
 	if stored.EncryptedTelegramBotToken != "" {
 		token, err := a.decryptNotificationSecret(stored.EncryptedTelegramBotToken)
@@ -300,6 +308,7 @@ func (a *App) saveNotificationSettings(settings notificationSettings) error {
 		TrafficAlertEnabled:     settings.TrafficAlertEnabled,
 		TrafficThresholdPercent: settings.TrafficThresholdPercent,
 		NotifyRecovery:          settings.NotifyRecovery,
+		MessageTemplate:         settings.MessageTemplate,
 	}
 	if strings.TrimSpace(settings.TelegramBotToken) != "" {
 		enc, err := a.encryptNotificationSecret(settings.TelegramBotToken)
@@ -392,6 +401,13 @@ func applyNotificationSettingsReq(base notificationSettings, req updateNotificat
 	}
 	if req.NotifyRecovery != nil {
 		next.NotifyRecovery = *req.NotifyRecovery
+	}
+	if req.MessageTemplate != nil {
+		next.MessageTemplate = strings.TrimSpace(*req.MessageTemplate)
+	}
+
+	if len([]rune(next.MessageTemplate)) > 2000 {
+		return next, "信息模板不能超过 2000 字符"
 	}
 
 	if next.OfflineGraceMinutes < 0 || next.OfflineGraceMinutes > maxGraceMinutes {
@@ -488,6 +504,7 @@ func (a *App) testNotification(c *gin.Context) {
 		Severity:  "info",
 		Title:     "测试通知",
 		Message:   "SingBox Panel 通知渠道配置正常。",
+		Target:    "SingBox Panel",
 		Timestamp: now,
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), notificationHTTPTimeout)
@@ -524,6 +541,38 @@ func (a *App) deliverNotification(ctx context.Context, settings notificationSett
 	return nil
 }
 
+const defaultNotificationMessageTemplate = "[SingBox Panel] {{title}}\n{{message}}\n时间：{{time}}"
+
+func renderNotificationTemplate(tpl string, msg notificationMessage, loc *time.Location) string {
+	if loc == nil {
+		loc = time.UTC
+	}
+	ts := msg.Timestamp
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	if strings.TrimSpace(tpl) == "" {
+		tpl = defaultNotificationMessageTemplate
+	}
+	target := msg.Target
+	if target == "" {
+		if v, ok := msg.Details["server_name"].(string); ok && v != "" {
+			target = v
+		} else if v, ok := msg.Details["user_email"].(string); ok && v != "" {
+			target = v
+		}
+	}
+	replacer := strings.NewReplacer(
+		"{{title}}", msg.Title,
+		"{{message}}", msg.Message,
+		"{{event}}", msg.Event,
+		"{{severity}}", msg.Severity,
+		"{{target}}", target,
+		"{{time}}", ts.In(loc).Format("2006-01-02 15:04:05"),
+	)
+	return replacer.Replace(tpl)
+}
+
 func formatTelegramHTML(msg notificationMessage, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC
@@ -553,9 +602,13 @@ func (a *App) sendTelegramNotification(ctx context.Context, settings notificatio
 	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", apiBase, url.PathEscape(settings.TelegramBotToken))
 	payload := map[string]any{
 		"chat_id":                  settings.TelegramChatID,
-		"text":                     formatTelegramHTML(msg, a.location()),
-		"parse_mode":               "HTML",
 		"disable_web_page_preview": true,
+	}
+	if strings.TrimSpace(settings.MessageTemplate) != "" {
+		payload["text"] = renderNotificationTemplate(settings.MessageTemplate, msg, a.location())
+	} else {
+		payload["text"] = formatTelegramHTML(msg, a.location())
+		payload["parse_mode"] = "HTML"
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -596,6 +649,7 @@ func (a *App) sendWebhookNotification(ctx context.Context, settings notification
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now().UTC()
 	}
+	msg.Text = renderNotificationTemplate(settings.MessageTemplate, msg, a.location())
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return err

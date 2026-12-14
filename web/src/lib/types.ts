@@ -218,6 +218,7 @@ export interface NotificationSettings {
   traffic_alert_enabled: boolean
   traffic_threshold_percent: number
   notify_recovery: boolean
+  message_template: string
 }
 
 export interface LatencyPoint {

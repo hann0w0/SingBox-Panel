@@ -31,6 +31,7 @@ const baseConfig = {
   traffic_alert_enabled: true,
   traffic_threshold_percent: 80,
   notify_recovery: true,
+  message_template: '',
 }
 
 beforeEach(() => {
@@ -50,15 +51,15 @@ afterEach(() => {
 })
 
 describe('NotificationSettingsPanel', () => {
-  it('starts collapsed without master switch, expands on click, configures separate grace periods, tests and saves', async () => {
+  it('starts collapsed, hides alert rule switches and recovery row, configures template and saves', async () => {
     render(<NotificationSettingsPanel />)
 
     await waitFor(() => expect(getNotificationSettings).toHaveBeenCalled())
-    expect(screen.queryByRole('switch', { name: '告警通知开关' })).toBeNull()
     expect(screen.queryByRole('switch', { name: 'Telegram 通知开关' })).toBeNull()
 
     // Expand collapsible card
     fireEvent.click(screen.getByText('告警通知'))
+    expect(screen.queryByText('恢复通知')).toBeNull()
 
     fireEvent.click(screen.getByRole('switch', { name: 'Telegram 通知开关' }))
     fireEvent.change(screen.getByLabelText('Bot Token'), { target: { value: '123:TOKEN' } })
@@ -67,9 +68,10 @@ describe('NotificationSettingsPanel', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Webhook 通知开关' }))
     fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.example.com/alert' } })
 
-    fireEvent.change(screen.getByLabelText('服务器离线宽限期（分钟）'), { target: { value: '10' } })
-    fireEvent.change(screen.getByLabelText('线路阻断宽限期（分钟）'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('离线告警宽限期（分钟）'), { target: { value: '10' } })
+    fireEvent.change(screen.getByLabelText('线路告警宽限期（分钟）'), { target: { value: '3' } })
     fireEvent.change(screen.getByLabelText('流量告警阈值'), { target: { value: '90' } })
+    fireEvent.change(screen.getByLabelText('信息模板'), { target: { value: '{{title}} - {{message}}' } })
 
     fireEvent.click(screen.getByRole('button', { name: '测试发送' }))
     await waitFor(() =>
@@ -83,6 +85,7 @@ describe('NotificationSettingsPanel', () => {
           offline_grace_minutes: 10,
           latency_grace_minutes: 3,
           traffic_threshold_percent: 90,
+          message_template: '{{title}} - {{message}}',
         }),
       ),
     )
@@ -92,14 +95,14 @@ describe('NotificationSettingsPanel', () => {
       expect(updateNotificationSettings).toHaveBeenCalledWith(
         expect.objectContaining({
           enabled: true,
-          telegram_enabled: true,
-          webhook_enabled: true,
           server_offline_enabled: true,
           offline_grace_minutes: 10,
           latency_down_enabled: true,
           latency_grace_minutes: 3,
           traffic_alert_enabled: true,
           traffic_threshold_percent: 90,
+          notify_recovery: true,
+          message_template: '{{title}} - {{message}}',
         }),
       ),
     )

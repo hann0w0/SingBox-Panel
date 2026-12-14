@@ -11,6 +11,9 @@ import {
 } from '../../../lib/api'
 import type { NotificationSettings } from '../../../lib/types'
 
+const DEFAULT_TEMPLATE = '[SingBox Panel] {{title}}\n{{message}}\n时间：{{time}}'
+const TEMPLATE_VARS = ['{{title}}', '{{message}}', '{{target}}', '{{time}}'] as const
+
 const DEFAULT_SETTINGS: NotificationSettings = {
   enabled: true,
   telegram_enabled: false,
@@ -27,6 +30,7 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   traffic_alert_enabled: true,
   traffic_threshold_percent: 80,
   notify_recovery: true,
+  message_template: '',
 }
 
 export default function NotificationSettingsPanel() {
@@ -45,13 +49,10 @@ export default function NotificationSettingsPanel() {
   const [webhookURL, setWebhookURL] = useState('')
   const [webhookSecret, setWebhookSecret] = useState('')
 
-  const [serverOfflineEnabled, setServerOfflineEnabled] = useState(true)
   const [offlineGraceMinutes, setOfflineGraceMinutes] = useState('5')
-  const [latencyDownEnabled, setLatencyDownEnabled] = useState(true)
   const [latencyGraceMinutes, setLatencyGraceMinutes] = useState('5')
-  const [trafficAlertEnabled, setTrafficAlertEnabled] = useState(true)
   const [trafficThreshold, setTrafficThreshold] = useState('80')
-  const [notifyRecovery, setNotifyRecovery] = useState(true)
+  const [messageTemplate, setMessageTemplate] = useState('')
 
   const applyFromServer = useCallback((cfg: NotificationSettings) => {
     setSaved(cfg)
@@ -62,13 +63,10 @@ export default function NotificationSettingsPanel() {
     setWebhookEnabled(cfg.webhook_enabled)
     setWebhookURL(cfg.webhook_url || '')
     setWebhookSecret('')
-    setServerOfflineEnabled(cfg.server_offline_enabled)
     setOfflineGraceMinutes(String(cfg.offline_grace_minutes ?? 5))
-    setLatencyDownEnabled(cfg.latency_down_enabled)
     setLatencyGraceMinutes(String(cfg.latency_grace_minutes ?? 5))
-    setTrafficAlertEnabled(cfg.traffic_alert_enabled)
     setTrafficThreshold(String(cfg.traffic_threshold_percent || 80))
-    setNotifyRecovery(cfg.notify_recovery)
+    setMessageTemplate(cfg.message_template || '')
   }, [])
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -92,11 +90,11 @@ export default function NotificationSettingsPanel() {
   const buildPayload = (): { body?: NotificationSettingsBody; error?: string } => {
     const offlineGrace = Number(offlineGraceMinutes)
     if (!Number.isFinite(offlineGrace) || !Number.isInteger(offlineGrace) || offlineGrace < 0 || offlineGrace > 1440) {
-      return { error: '服务器离线宽限期需为 0 到 1440 的整数分钟' }
+      return { error: '离线告警宽限期需为 0 到 1440 的整数分钟' }
     }
     const latencyGrace = Number(latencyGraceMinutes)
     if (!Number.isFinite(latencyGrace) || !Number.isInteger(latencyGrace) || latencyGrace < 0 || latencyGrace > 1440) {
-      return { error: '线路阻断宽限期需为 0 到 1440 的整数分钟' }
+      return { error: '线路告警宽限期需为 0 到 1440 的整数分钟' }
     }
     const threshold = Number(trafficThreshold)
     if (!Number.isFinite(threshold) || !Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
@@ -120,13 +118,14 @@ export default function NotificationSettingsPanel() {
       telegram_api_base: telegramAPIBase.trim(),
       webhook_enabled: webhookEnabled,
       webhook_url: webhookURL.trim(),
-      server_offline_enabled: serverOfflineEnabled,
+      server_offline_enabled: true,
       offline_grace_minutes: offlineGrace,
-      latency_down_enabled: latencyDownEnabled,
+      latency_down_enabled: true,
       latency_grace_minutes: latencyGrace,
-      traffic_alert_enabled: trafficAlertEnabled,
+      traffic_alert_enabled: true,
       traffic_threshold_percent: threshold,
-      notify_recovery: notifyRecovery,
+      notify_recovery: true,
+      message_template: messageTemplate.trim(),
     }
     if (telegramBotToken.trim()) {
       body.telegram_bot_token = telegramBotToken.trim()
@@ -174,6 +173,10 @@ export default function NotificationSettingsPanel() {
     } finally {
       setTesting(false)
     }
+  }
+
+  const appendTemplateVar = (token: string) => {
+    setMessageTemplate((prev) => (prev ? `${prev}${token}` : `${DEFAULT_TEMPLATE}\n${token}`))
   }
 
   return (
@@ -303,53 +306,37 @@ export default function NotificationSettingsPanel() {
 
           <div className="settings-row">
             <div className="settings-row-main">
-              <b>服务器离线</b>
+              <b>离线告警</b>
             </div>
             <div className="settings-actions">
-              {serverOfflineEnabled && (
-                <div className="settings-notify-inline-num">
-                  <Input
-                    aria-label="服务器离线宽限期（分钟）"
-                    className="settings-notify-num"
-                    inputMode="numeric"
-                    value={offlineGraceMinutes}
-                    onChange={(e) => setOfflineGraceMinutes(e.target.value)}
-                  />
-                  <span className="settings-row-meta">分钟</span>
-                </div>
-              )}
-              <Switch
-                size="small"
-                checked={serverOfflineEnabled}
-                aria-label="服务器离线通知"
-                onChange={setServerOfflineEnabled}
-              />
+              <div className="settings-notify-inline-num">
+                <Input
+                  aria-label="离线告警宽限期（分钟）"
+                  className="settings-notify-num"
+                  inputMode="numeric"
+                  value={offlineGraceMinutes}
+                  onChange={(e) => setOfflineGraceMinutes(e.target.value)}
+                />
+                <span className="settings-row-meta">分钟</span>
+              </div>
             </div>
           </div>
 
           <div className="settings-row">
             <div className="settings-row-main">
-              <b>线路阻断</b>
+              <b>线路告警</b>
             </div>
             <div className="settings-actions">
-              {latencyDownEnabled && (
-                <div className="settings-notify-inline-num">
-                  <Input
-                    aria-label="线路阻断宽限期（分钟）"
-                    className="settings-notify-num"
-                    inputMode="numeric"
-                    value={latencyGraceMinutes}
-                    onChange={(e) => setLatencyGraceMinutes(e.target.value)}
-                  />
-                  <span className="settings-row-meta">分钟</span>
-                </div>
-              )}
-              <Switch
-                size="small"
-                checked={latencyDownEnabled}
-                aria-label="线路阻断通知"
-                onChange={setLatencyDownEnabled}
-              />
+              <div className="settings-notify-inline-num">
+                <Input
+                  aria-label="线路告警宽限期（分钟）"
+                  className="settings-notify-num"
+                  inputMode="numeric"
+                  value={latencyGraceMinutes}
+                  onChange={(e) => setLatencyGraceMinutes(e.target.value)}
+                />
+                <span className="settings-row-meta">分钟</span>
+              </div>
             </div>
           </div>
 
@@ -358,39 +345,43 @@ export default function NotificationSettingsPanel() {
               <b>流量告警</b>
             </div>
             <div className="settings-actions">
-              {trafficAlertEnabled && (
-                <div className="settings-notify-inline-num">
-                  <Input
-                    aria-label="流量告警阈值"
-                    className="settings-notify-num"
-                    inputMode="numeric"
-                    value={trafficThreshold}
-                    onChange={(e) => setTrafficThreshold(e.target.value)}
-                  />
-                  <span className="settings-row-meta">%</span>
-                </div>
-              )}
-              <Switch
-                size="small"
-                checked={trafficAlertEnabled}
-                aria-label="流量告警通知"
-                onChange={setTrafficAlertEnabled}
-              />
+              <div className="settings-notify-inline-num">
+                <Input
+                  aria-label="流量告警阈值"
+                  className="settings-notify-num"
+                  inputMode="numeric"
+                  value={trafficThreshold}
+                  onChange={(e) => setTrafficThreshold(e.target.value)}
+                />
+                <span className="settings-row-meta">%</span>
+              </div>
             </div>
           </div>
 
-          <div className="settings-row">
-            <div className="settings-row-main">
-              <b>恢复通知</b>
+          <div className="settings-notify-tpl">
+            <div className="settings-notify-tpl-head">
+              <b>信息模板</b>
+              <div className="settings-notify-vars">
+                {TEMPLATE_VARS.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className="settings-notify-var mono"
+                    onClick={() => appendTemplateVar(v)}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="settings-actions">
-              <Switch
-                size="small"
-                checked={notifyRecovery}
-                aria-label="恢复通知开关"
-                onChange={setNotifyRecovery}
-              />
-            </div>
+            <Input.TextArea
+              aria-label="信息模板"
+              rows={3}
+              className="mono"
+              value={messageTemplate}
+              onChange={(e) => setMessageTemplate(e.target.value)}
+              placeholder={DEFAULT_TEMPLATE}
+            />
           </div>
 
           <div className="settings-card-foot">

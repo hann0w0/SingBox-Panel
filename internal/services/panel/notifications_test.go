@@ -171,6 +171,7 @@ func TestNotificationDeliveryTelegramAndWebhook(t *testing.T) {
 	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		tgPath = req.URL.Path
 		raw, _ := io.ReadAll(req.Body)
+		tgBody = nil
 		_ = json.Unmarshal(raw, &tgBody)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -218,5 +219,37 @@ func TestNotificationDeliveryTelegramAndWebhook(t *testing.T) {
 	expectedSig := signWebhookPayload("signing-secret", whRaw)
 	if whSig != expectedSig {
 		t.Fatalf("webhook signature mismatch: got %q want %q", whSig, expectedSig)
+	}
+
+	// Custom message template renders variables cleanly for both Telegram and Webhook
+	tplPayload, _ := json.Marshal(map[string]any{
+		"telegram_enabled":   true,
+		"telegram_bot_token": "999:MYTOKEN",
+		"telegram_chat_id":   "424242",
+		"telegram_api_base":  tgSrv.URL,
+		"webhook_enabled":    true,
+		"webhook_url":        whSrv.URL + "/hook",
+		"message_template":   "ALERT [{{target}}] {{title}} :: {{message}}",
+	})
+	req = httptest.NewRequest(http.MethodPost, "/notifications/test", strings.NewReader(string(tplPayload)))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST test with template status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	wantText := "ALERT [SingBox Panel] 测试通知 :: SingBox Panel 通知渠道配置正常。"
+	if tgBody["text"] != wantText {
+		t.Fatalf("expected custom telegram text %q, got %v", wantText, tgBody["text"])
+	}
+	if _, hasParseMode := tgBody["parse_mode"]; hasParseMode {
+		t.Fatalf("expected plain text (no parse_mode) for custom template, got %v", tgBody["parse_mode"])
+	}
+	var whMsg notificationMessage
+	if err := json.Unmarshal(whRaw, &whMsg); err != nil {
+		t.Fatalf("unmarshal webhook body: %v", err)
+	}
+	if whMsg.Text != wantText {
+		t.Fatalf("expected webhook text %q, got %q", wantText, whMsg.Text)
 	}
 }

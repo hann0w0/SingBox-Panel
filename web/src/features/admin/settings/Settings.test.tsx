@@ -80,6 +80,7 @@ beforeEach(() => {
     traffic_alert_enabled: true,
     traffic_threshold_percent: 80,
     notify_recovery: true,
+    message_template: '',
   })
   vi.mocked(listLatencyTasks).mockResolvedValue([])
   vi.mocked(listServers).mockResolvedValue([])

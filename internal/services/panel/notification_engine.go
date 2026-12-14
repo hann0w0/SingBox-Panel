@@ -112,8 +112,9 @@ func (e *notificationEngine) OnServerOnline(serverID uint) {
 	msg := notificationMessage{
 		Event:     "server.online",
 		Severity:  "info",
-		Title:     fmt.Sprintf("服务器恢复在线：%s", name),
+		Title:     fmt.Sprintf("离线恢复：%s", name),
 		Message:   fmt.Sprintf("服务器 %s 已重新连接。", name),
+		Target:    name,
 		Timestamp: e.now(),
 		Details: map[string]any{
 			"server_id":   serverID,
@@ -175,6 +176,7 @@ func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.
 			Severity:  "info",
 			Title:     fmt.Sprintf("线路恢复：%s · %s", srvName, task.Name),
 			Message:   fmt.Sprintf("服务器 %s 对 %s（%s %s）已恢复连通。", srvName, task.Name, strings.ToUpper(task.Type), task.Target),
+			Target:    srvName,
 			Timestamp: now,
 			Details: map[string]any{
 				"server_id":   serverID,
@@ -309,8 +311,9 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 					out = append(out, notificationMessage{
 						Event:     "server.online",
 						Severity:  "info",
-						Title:     fmt.Sprintf("服务器恢复在线：%s", srv.Name),
+						Title:     fmt.Sprintf("离线恢复：%s", srv.Name),
 						Message:   fmt.Sprintf("服务器 %s 已重新连接。", srv.Name),
+						Target:    srv.Name,
 						Timestamp: now,
 						Details: map[string]any{
 							"server_id":   srv.ID,
@@ -354,8 +357,9 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 		out = append(out, notificationMessage{
 			Event:     "server.offline",
 			Severity:  "critical",
-			Title:     fmt.Sprintf("服务器离线：%s", srv.Name),
+			Title:     fmt.Sprintf("离线告警：%s", srv.Name),
 			Message:   body,
+			Target:    srv.Name,
 			Timestamp: now,
 			Details: map[string]any{
 				"server_id":     srv.ID,
@@ -436,8 +440,9 @@ func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Dura
 		out = append(out, notificationMessage{
 			Event:     "latency.unreachable",
 			Severity:  "warn",
-			Title:     fmt.Sprintf("线路阻断：%s · %s", srv.Name, task.Name),
+			Title:     fmt.Sprintf("线路告警：%s · %s", srv.Name, task.Name),
 			Message:   body,
+			Target:    srv.Name,
 			Timestamp: now,
 			Details: map[string]any{
 				"server_id":     srv.ID,
@@ -546,8 +551,9 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 				out = append(out, notificationMessage{
 					Event:     "traffic.server",
 					Severity:  severity,
-					Title:     fmt.Sprintf("服务器流量告警：%s", srv.Name),
+					Title:     fmt.Sprintf("流量告警：%s", srv.Name),
 					Message:   fmt.Sprintf("服务器 %s 本周期流量已使用 %.1f%%（%s / %s），达到 %d%% 告警阈值。", srv.Name, pct, formatBytesHuman(used), formatBytesHuman(srv.HostTrafficLimit), thresholdPercent),
+					Target:    srv.Name,
 					Timestamp: now,
 					Details: map[string]any{
 						"scope":             "server",
@@ -594,8 +600,9 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 				out = append(out, notificationMessage{
 					Event:     "traffic.user",
 					Severity:  severity,
-					Title:     fmt.Sprintf("用户流量告警：%s", u.Email),
+					Title:     fmt.Sprintf("流量告警：%s", u.Email),
 					Message:   fmt.Sprintf("用户 %s 当前周期流量已使用 %.1f%%（%s / %s），达到 %d%% 告警阈值。", u.Email, pct, formatBytesHuman(q.Used), formatBytesHuman(q.Limit), thresholdPercent),
+					Target:    u.Email,
 					Timestamp: now,
 					Details: map[string]any{
 						"scope":             "user",

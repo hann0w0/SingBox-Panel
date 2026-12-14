@@ -48,11 +48,11 @@ function formatTooltipTime(ts: number, range: TrafficRange): string {
 function LatencyChart({
   series,
   range,
-  focusedTaskId,
+  hiddenTaskIds,
 }: {
   series: LatencySeries[]
   range: TrafficRange
-  focusedTaskId: number | null
+  hiddenTaskIds: Set<number>
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -70,8 +70,8 @@ function LatencyChart({
   }, [])
 
   const visibleSeries = useMemo(
-    () => (focusedTaskId === null ? series : series.filter((s) => s.task_id === focusedTaskId)),
-    [series, focusedTaskId],
+    () => series.filter((s) => !hiddenTaskIds.has(s.task_id)),
+    [series, hiddenTaskIds],
   )
 
   const height = 206
@@ -147,6 +147,9 @@ function LatencyChart({
     })
   }, [hoverTime, geom.parsed])
 
+  if (visibleSeries.length === 0) {
+    return <div className="sh-port-empty">已隐藏全部监测项</div>
+  }
   if (!hasAnyPoints) {
     return <div className="sh-port-empty">暂无延迟采样数据</div>
   }
@@ -252,10 +255,19 @@ function LatencyChart({
 
 export default function LatencyCard({ serverId }: { serverId: number }) {
   const [range, setRange] = useState<TrafficRange>('24h')
-  const [focusedTaskId, setFocusedTaskId] = useState<number | null>(null)
+  const [hiddenTaskIds, setHiddenTaskIds] = useState<Set<number>>(() => new Set())
   const { data, loading, error, refresh } = useForegroundQuery(useCallback((signal: AbortSignal) =>
     getServerLatency(serverId, range, signal), [serverId, range]), 30000)
   const series = data?.series ?? []
+
+  const toggleTask = (taskId: number) => {
+    setHiddenTaskIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(taskId)) next.delete(taskId)
+      else next.add(taskId)
+      return next
+    })
+  }
 
   return (
     <section className="sh-card" aria-label="延迟监测">
@@ -290,7 +302,7 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
           <div className="sh-lat-chips">
             {series.map((s, idx) => {
               const style = LINE_PALETTE[idx % LINE_PALETTE.length]
-              const active = focusedTaskId === s.task_id
+              const hidden = hiddenTaskIds.has(s.task_id)
               const displayMs = s.avg_ms > 0 ? s.avg_ms : s.latest_ms
               const detailTitle = s.avg_ms > 0
                 ? `${s.name} (${s.type.toUpperCase()} · ${s.target})\n均值 ${formatMs(s.avg_ms)} · 最新 ${formatMs(s.latest_ms)} · 最小 ${formatMs(s.min_ms)} · 最大 ${formatMs(s.max_ms)} · 丢包 ${s.loss_rate.toFixed(1)}%`
@@ -300,10 +312,11 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
                   key={s.task_id}
                   type="button"
                   title={detailTitle}
-                  className={`sh-lat-chip${active ? ' is-active' : ''}`}
-                  onClick={() => setFocusedTaskId(active ? null : s.task_id)}
+                  aria-pressed={!hidden}
+                  className={`sh-lat-chip${hidden ? ' is-hidden' : ''}`}
+                  onClick={() => toggleTask(s.task_id)}
                 >
-                  <i className="sh-lat-dot" style={{ background: style.color }} />
+                  <i className="sh-lat-dot" style={{ background: hidden ? 'var(--console-faint)' : style.color }} />
                   <span className="sh-lat-name">{s.name}</span>
                   <span className="sh-lat-val">{formatMs(displayMs)}</span>
                   {s.loss_rate > 0 && <span className="sh-lat-loss">{s.loss_rate.toFixed(1)}%</span>}
@@ -311,7 +324,7 @@ export default function LatencyCard({ serverId }: { serverId: number }) {
               )
             })}
           </div>
-          <LatencyChart series={series} range={range} focusedTaskId={focusedTaskId} />
+          <LatencyChart series={series} range={range} hiddenTaskIds={hiddenTaskIds} />
         </>
       )}
     </section>

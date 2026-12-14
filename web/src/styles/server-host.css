@@ -394,10 +394,13 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 .sh-lat-chip:hover { border-color: var(--console-border-hover); }
-.sh-lat-chip.is-active {
-  border-color: var(--console-ink);
-  background: var(--console-container);
+.sh-lat-chip.is-hidden {
+  opacity: 0.45;
+  background: transparent;
 }
+.sh-lat-chip.is-hidden .sh-lat-name,
+.sh-lat-chip.is-hidden .sh-lat-val,
+.sh-lat-chip.is-hidden .sh-lat-loss { color: var(--console-faint); }
 .sh-lat-dot {
   display: inline-block;
   width: 6px;

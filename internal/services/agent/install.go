@@ -70,6 +70,11 @@ func InstallSingbox(ctx context.Context, channel, version, method string) (strin
 			_, err := ServiceAction(ctx, protocol.SvcRestart)
 			return err
 		},
+		stopService: func(ctx context.Context) error {
+			_, err := ServiceAction(ctx, protocol.SvcStop)
+			return err
+		},
+		configPath: ConfigFile,
 	}
 	return installer.install(ctx, channel, version, method)
 }
@@ -82,6 +87,8 @@ type singboxInstaller struct {
 	installAlpine  func(context.Context, string, string) (string, error)
 	serviceActive  func(context.Context) bool
 	restartService func(context.Context) error
+	stopService    func(context.Context) error
+	configPath     string
 }
 
 func (i singboxInstaller) install(ctx context.Context, channel, version, method string) (string, error) {
@@ -101,6 +108,11 @@ func (i singboxInstaller) install(ctx context.Context, channel, version, method 
 	wasActive := false
 	if i.serviceActive != nil {
 		wasActive = i.serviceActive(ctx)
+	}
+	hadConfig := false
+	if i.configPath != "" {
+		_, statErr := os.Stat(i.configPath)
+		hadConfig = statErr == nil
 	}
 	var output string
 	var err error
@@ -137,6 +149,20 @@ func (i singboxInstaller) install(ctx context.Context, channel, version, method 
 	if i.prepareService != nil {
 		if err := i.prepareService(ctx); err != nil {
 			return output, fmt.Errorf("prepare sing-box service: %w", err)
+		}
+	}
+	// Official OS packages drop a sample /etc/sing-box/config.json containing a
+	// publicly known shadowsocks password. On a fresh install where no config
+	// existed before, remove that sample file so it is neither started at boot
+	// nor mistaken for a hand-written config during import.
+	if !hadConfig && !wasActive && i.configPath != "" {
+		if _, statErr := os.Stat(i.configPath); statErr == nil {
+			if i.serviceActive != nil && i.serviceActive(ctx) && i.stopService != nil {
+				_ = i.stopService(ctx)
+			}
+			if removeErr := os.Remove(i.configPath); removeErr != nil && !os.IsNotExist(removeErr) {
+				return output, fmt.Errorf("remove package sample config: %w", removeErr)
+			}
 		}
 	}
 	if wasActive && i.restartService != nil {

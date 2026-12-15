@@ -359,3 +359,69 @@ func TestVerifySagerNetAPTGPGKeyScriptBehavior(t *testing.T) {
 		}
 	})
 }
+
+func TestSingboxInstallerRemovesPackageSampleConfigOnFreshInstall(t *testing.T) {
+	t.Run("removes sample config dropped during fresh install", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "config.json")
+		active := false
+		stopped := 0
+		installer := singboxInstaller{
+			run: func(_ context.Context, command string, args ...string) (string, error) {
+				if command == "curl" {
+					return "", os.WriteFile(args[2], []byte("#!/bin/sh\nexit 0\n"), 0o600)
+				}
+				if err := os.WriteFile(cfgPath, []byte(`{"inbounds":[{"type":"shadowsocks","listen_port":8080}]}`), 0o600); err != nil {
+					return "", err
+				}
+				active = true
+				return "", nil
+			},
+			detectVersion: func(context.Context) (bool, string) { return true, "1.14.9" },
+			serviceActive: func(context.Context) bool { return active },
+			stopService: func(context.Context) error {
+				stopped++
+				active = false
+				return nil
+			},
+			configPath: cfgPath,
+		}
+		if _, err := installer.install(context.Background(), protocol.ChannelStable, "", "script"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+			t.Fatalf("expected package sample config to be removed, stat err = %v", err)
+		}
+		if stopped != 1 {
+			t.Fatalf("expected service started by package to be stopped once, got %d", stopped)
+		}
+	})
+
+	t.Run("preserves pre-existing config on upgrade or reinstall", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "config.json")
+		original := `{"inbounds":[{"type":"vless","tag":"keep","listen_port":443}]}`
+		if err := os.WriteFile(cfgPath, []byte(original), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		installer := singboxInstaller{
+			run: func(_ context.Context, command string, args ...string) (string, error) {
+				if command == "curl" {
+					return "", os.WriteFile(args[2], []byte("#!/bin/sh\nexit 0\n"), 0o600)
+				}
+				return "", nil
+			},
+			detectVersion: func(context.Context) (bool, string) { return true, "1.14.9" },
+			serviceActive: func(context.Context) bool { return false },
+			configPath:    cfgPath,
+		}
+		if _, err := installer.install(context.Background(), protocol.ChannelStable, "", "script"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("expected existing config to remain: %v", err)
+		}
+		if string(got) != original {
+			t.Fatalf("existing config was altered: got %s", got)
+		}
+	})
+}

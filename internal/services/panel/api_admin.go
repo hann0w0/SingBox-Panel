@@ -18,6 +18,7 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/assets"
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
+	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
 // ---------- overview ----------
@@ -245,6 +246,7 @@ func (a *App) listServers(c *gin.Context) {
 			servers[i].LogLevel = "info"
 		}
 		servers[i].ConfigDirty = servers[i].ConfigRevision > servers[i].ConfigAppliedRevision
+		servers[i].HasConfigOverlay = singbox.HasConfigOverlay(servers[i].ConfigOverlay)
 		setServerAddressAvailability(&servers[i])
 		servers[i].Online = a.hub.IsOnline(servers[i].ID)
 		if !servers[i].Online {
@@ -323,6 +325,7 @@ func (a *App) getServer(c *gin.Context) {
 		srv.LogLevel = "info"
 	}
 	srv.ConfigDirty = srv.ConfigRevision > srv.ConfigAppliedRevision
+	srv.HasConfigOverlay = singbox.HasConfigOverlay(srv.ConfigOverlay)
 	srv.Online = a.hub.IsOnline(srv.ID)
 	setServerAddressAvailability(&srv)
 	if srv.SingboxInstalled && srv.SingboxVersion != "" {

@@ -314,6 +314,7 @@ func (a *App) routes() *gin.Engine {
 		admin.POST("/servers/:id/apply-raw", a.applyRawConfig)
 		admin.POST("/servers/:id/import-config", a.importRemoteConfig)
 		admin.POST("/servers/:id/config-mode", a.setConfigMode)
+		admin.POST("/servers/:id/config-overlay/reset", a.resetConfigOverlay)
 		admin.GET("/servers/:id/node-formats", a.serverNodeFormats)
 
 		admin.GET("/servers/:id/inbounds", a.listInbounds)

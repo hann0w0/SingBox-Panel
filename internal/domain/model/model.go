@@ -298,7 +298,8 @@ type Server struct {
 	ConfigResidual JSONText `json:"-"`
 	// ConfigOverlay stores the original JSON, panel input baseline and stable
 	// array identities. Both projections use the current renderer on every push.
-	ConfigOverlay JSONText `json:"-"`
+	ConfigOverlay    JSONText `json:"-"`
+	HasConfigOverlay bool     `gorm:"-" json:"has_config_overlay,omitempty"`
 	// ConfigInitialized distinguishes a brand-new node (whose existing
 	// sing-box config must not be touched) from a deliberately empty managed
 	// config after the administrator deletes the last structured record.

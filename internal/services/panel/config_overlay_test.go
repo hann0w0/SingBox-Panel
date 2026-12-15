@@ -426,6 +426,65 @@ func TestImportedConfigInjectsLoopbackStatsUnlessCustomClashAPI(t *testing.T) {
 			t.Fatalf("expected config_dirty after importing config without clash_api (rev=%d applied=%d)", srv.ConfigRevision, srv.ConfigAppliedRevision)
 		}
 	})
+
+	t.Run("resetConfigOverlay clears overlay and rejects when rules depend on overlay-only outbound", func(t *testing.T) {
+		db := testDB(t)
+		hub := NewHub(db)
+		srv := model.Server{Name: "reset-overlay", AgentToken: "tok-reset"}
+		if err := db.Create(&srv).Error; err != nil {
+			t.Fatal(err)
+		}
+		app := &App{db: db, hub: hub, orch: NewOrchestrator(db, hub)}
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		router.POST("/servers/:id/config-overlay/reset", app.resetConfigOverlay)
+
+		// 1. Overlay with a route referencing an overlay-only outbound blocks reset.
+		rawBlocked := []byte(`{"inbounds":[{"type":"socks","tag":"in","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"},{"type":"future-outbound","tag":"custom-exit"}]}`)
+		parsedBlocked, err := singbox.ParseServerConfig(rawBlocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.applyImport(&srv, parsedBlocked, rawBlocked); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.RouteRule{ServerID: srv.ID, Outbound: "custom-exit", Enabled: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		rec := serveJSONRequest(t, router, http.MethodPost, fmt.Sprintf("/servers/%d/config-overlay/reset", srv.ID), `{}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when final references overlay-only outbound, got %d %s", rec.Code, rec.Body.String())
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !singbox.HasConfigOverlay(srv.ConfigOverlay) {
+			t.Fatal("overlay should remain intact after rejected reset")
+		}
+
+		// 2. Clean overlay (no dangling overlay-only references) resets cleanly.
+		rawClean := []byte(`{"dns":{"servers":[{"tag":"local","type":"local"}]},"inbounds":[{"type":"socks","tag":"in","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"}]}`)
+		parsedClean, err := singbox.ParseServerConfig(rawClean)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.applyImport(&srv, parsedClean, rawClean); err != nil {
+			t.Fatal(err)
+		}
+		rec2 := serveJSONRequest(t, router, http.MethodPost, fmt.Sprintf("/servers/%d/config-overlay/reset", srv.ID), `{}`)
+		if rec2.Code != http.StatusOK {
+			t.Fatalf("expected 200 on clean reset, got %d %s", rec2.Code, rec2.Body.String())
+		}
+		if err := db.First(&srv, srv.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if singbox.HasConfigOverlay(srv.ConfigOverlay) {
+			t.Fatalf("expected config_overlay to be cleared, got %s", string(srv.ConfigOverlay))
+		}
+		if srv.ConfigRevision <= srv.ConfigAppliedRevision {
+			t.Fatalf("expected pending dirty revision when offline after reset (rev=%d applied=%d)", srv.ConfigRevision, srv.ConfigAppliedRevision)
+		}
+	})
 }
 
 func TestMigrateRawConfigOverlaySkipsNullAndBlankRawConfig(t *testing.T) {

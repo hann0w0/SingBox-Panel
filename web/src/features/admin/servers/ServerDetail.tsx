@@ -24,6 +24,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   applyRawConfig,
+  resetConfigOverlay,
   applyServerConfig,
   deleteInbound,
   deleteOutbound,
@@ -140,6 +141,7 @@ export default function ServerDetail() {
   const [cfgPreview, setCfgPreview] = useState(true)
   const [cfgLoading, setCfgLoading] = useState(false)
   const [cfgSaving, setCfgSaving] = useState(false)
+  const [cfgResetting, setCfgResetting] = useState(false)
   const [cfgSessionID, setCfgSessionID] = useState(0)
   const cfgSessionRef = useRef<{
     serverID: number
@@ -840,6 +842,45 @@ export default function ServerDetail() {
     }
   }
 
+  const resetOverlay = async () => {
+    const session = cfgSessionRef.current
+    if (!session || session.saving || session.request || cfgResetting) return
+    const targetSID = session.serverID
+    if (targetSID !== sid || currentSIDRef.current !== targetSID) {
+      message.error('服务器已切换，请重新打开配置编辑器')
+      closeConfigEditor()
+      return
+    }
+    const isCurrentSession = () => cfgSessionRef.current === session && currentSIDRef.current === targetSID
+    session.saving = true
+    setCfgResetting(true)
+    try {
+      const result = await resetConfigOverlay(targetSID)
+      if (!isCurrentSession()) return
+      setServer((prev) => (prev && prev.id === targetSID ? {
+        ...prev,
+        has_config_overlay: false,
+        config_dirty: result.config_dirty ?? prev.config_dirty,
+      } : prev))
+      if (result.apply_state === 'failed' && result.apply_error) {
+        message.error(`已重置为面板生成配置，但下发失败：${result.apply_error}`)
+      } else if (result.apply_state === 'pending') {
+        message.success('已重置为面板生成配置，节点上线后将自动应用')
+      } else {
+        message.success('已重置并应用面板生成配置')
+      }
+      closeConfigEditor()
+      void load().catch(() => {})
+    } catch (e) {
+      if (isCurrentSession()) message.error(errMsg(e))
+    } finally {
+      if (isCurrentSession()) {
+        session.saving = false
+        setCfgResetting(false)
+      }
+    }
+  }
+
   const loadCurrentServer = () => {
     if (currentSIDRef.current !== sid) return
     void load().catch((error) => {
@@ -1332,10 +1373,13 @@ export default function ServerDetail() {
         loading={cfgLoading}
         saving={cfgSaving}
         preview={cfgPreview}
+        hasOverlay={Boolean(server.has_config_overlay)}
+        resetting={cfgResetting}
         text={cfgText}
         onText={setCfgText}
         onCancel={closeConfigEditor}
         onSave={saveConfig}
+        onResetOverlay={resetOverlay}
       />
 
       <InstallSingboxModal

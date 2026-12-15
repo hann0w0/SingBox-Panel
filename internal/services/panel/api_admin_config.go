@@ -172,3 +172,68 @@ func (a *App) setConfigMode(c *gin.Context) {
 	a.reconcileNodeConsumers(id)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "config_mode": model.ConfigModeManaged})
 }
+
+// resetConfigOverlay discards preserved imported/raw overlay fields so future
+// config pushes render purely from the panel's structured tables, then applies
+// (or stages if offline) the clean configuration.
+func (a *App) resetConfigOverlay(c *gin.Context) {
+	id, ok := uintParam(c, "id")
+	if !ok {
+		return
+	}
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
+
+	var srv model.Server
+	if err := a.db.First(&srv, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
+		return
+	}
+
+	// Verify the pure panel-generated config is valid before clearing the
+	// overlay (e.g. catch route rules referencing overlay-only outbounds).
+	pure := srv
+	pure.ConfigMode = model.ConfigModeManaged
+	pure.ConfigOverlay = nil
+	pure.ConfigResidual = nil
+	if _, err := a.orch.buildServerConfigReadOnly(&pure, nil); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无法重置为面板生成配置：" + err.Error()})
+		return
+	}
+
+	if err := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{
+		"config_mode":        model.ConfigModeManaged,
+		"config_overlay":     model.JSONText(nil),
+		"config_residual":    model.JSONText(nil),
+		"config_initialized": true,
+		"config_revision":    gorm.Expr("config_revision + 1"),
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if a.hub != nil {
+		a.hub.publishConfigDirty(id, true)
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	apply := a.orch.ApplyDesiredConfig(ctx, id)
+	var updated model.Server
+	_ = a.db.Select("config_revision", "config_applied_revision").First(&updated, id).Error
+	dirty := updated.ConfigRevision > updated.ConfigAppliedRevision
+	if a.hub != nil {
+		a.hub.publishConfigDirty(id, dirty)
+	}
+	a.reconcileNodeConsumers(id)
+	c.JSON(http.StatusOK, gin.H{
+		"ok":                 true,
+		"apply_state":        apply.ApplyState,
+		"apply_error":        apply.ApplyError,
+		"config_dirty":       dirty,
+		"has_config_overlay": false,
+	})
+}

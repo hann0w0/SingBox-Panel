@@ -25,6 +25,16 @@ it('keeps the host configuration editable when online', () => {
   render(<ConfigEditorModal open loading={false} saving={false} text={'{"inbounds":[]}'} onText={vi.fn()} onCancel={vi.fn()} onSave={vi.fn()} />)
   expect((screen.getByRole('textbox', { name: 'config.json' }) as HTMLTextAreaElement).readOnly).toBe(false)
   expect(screen.getByRole('button', { name: '校验并下发' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '重置为面板生成' })).toBeNull()
+})
+
+it('shows the reset-overlay button only when hasOverlay is true and invokes onResetOverlay after confirmation', () => {
+  const onResetOverlay = vi.fn()
+  render(<ConfigEditorModal open loading={false} saving={false} hasOverlay text={'{"inbounds":[]}'} onText={vi.fn()} onCancel={vi.fn()} onSave={vi.fn()} onResetOverlay={onResetOverlay} />)
+  const resetBtn = screen.getByRole('button', { name: '重置为面板生成' })
+  fireEvent.click(resetBtn)
+  fireEvent.click(screen.getByRole('button', { name: '确认重置' }))
+  expect(onResetOverlay).toHaveBeenCalledTimes(1)
 })
 
 it('shows only stable/beta tracks and a version selector without install method options', async () => {

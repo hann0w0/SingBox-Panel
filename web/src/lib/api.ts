@@ -352,6 +352,8 @@ export const remoteConfig = (id: number, signal?: AbortSignal) =>
   http.get<RemoteConfig>(`/api/admin/servers/${id}/remote-config`, { signal }).then((r) => r.data)
 export const applyRawConfig = (id: number, config: string) =>
   http.post<{ ok: boolean; output: string; summary: ImportSummary; config_mode: 'managed' | 'raw'; warnings?: string[] }>(`/api/admin/servers/${id}/apply-raw`, { config }).then((r) => r.data)
+export const resetConfigOverlay = (id: number) =>
+  http.post<Partial<ConfigApplyResult> & { ok: boolean; has_config_overlay?: boolean }>(`/api/admin/servers/${id}/config-overlay/reset`).then((r) => r.data)
 
 // ---- admin: inbounds ----
 interface InboundBody {

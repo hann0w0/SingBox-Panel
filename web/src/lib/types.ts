@@ -111,6 +111,7 @@ export interface Server {
   host_traffic_adjust_cycle?: string
   config_mode: 'managed' | 'raw' | ''
   config_initialized?: boolean
+  has_config_overlay?: boolean
   agent_url: string
   inbounds?: Inbound[]
   created_at: string

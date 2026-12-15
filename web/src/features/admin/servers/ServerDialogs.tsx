@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { JsonCodeEditor } from '../../../components/JsonCodeEditor'
-import { Button, Form, Modal, Segmented, Select, Table, type FormInstance } from '../../../components/kit'
+import { Button, Form, Modal, Popconfirm, Segmented, Select, Table, type FormInstance } from '../../../components/kit'
 import { getSingboxReleases, type ImportSummary, type SingboxReleases } from '../../../lib/api'
 import '../../../styles/forms.css'
 import { MODAL_LG, MODAL_SM } from '../../../components/kit/modal'
@@ -92,16 +92,19 @@ export function ImportPreviewModal({
 }
 
 export function ConfigEditorModal({
-  open, loading, saving, preview = false, text, onText, onCancel, onSave,
+  open, loading, saving, preview = false, hasOverlay = false, resetting = false, text, onText, onCancel, onSave, onResetOverlay,
 }: {
   open: boolean
   loading: boolean
   saving: boolean
   preview?: boolean
+  hasOverlay?: boolean
+  resetting?: boolean
   text: string
   onText: (value: string) => void
   onCancel: () => void
   onSave: () => void
+  onResetOverlay?: () => void
 }) {
   const initialTextRef = useRef(text)
   const readyRef = useRef(false)
@@ -116,9 +119,38 @@ export function ConfigEditorModal({
     }
   }, [open, loading, text])
   const isDirty = !preview && !loading && text !== initialTextRef.current
+  const busy = saving || resetting
+
+  const resetBtn = hasOverlay && onResetOverlay ? (
+    <Popconfirm
+      title="重置为面板生成配置？"
+      description="将清除导入或手动编辑保留的额外字段，按当前面板表单重新生成配置。"
+      okText="确认重置"
+      cancelText="取消"
+      onConfirm={onResetOverlay}
+    >
+      <Button disabled={loading || busy} loading={resetting}>重置为面板生成</Button>
+    </Popconfirm>
+  ) : null
+
+  const footer = resetBtn ? (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+      <div>{resetBtn}</div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        {preview ? (
+          <Button onClick={onCancel} disabled={busy}>关闭</Button>
+        ) : (
+          <>
+            <Button onClick={onCancel} disabled={busy}>取消</Button>
+            <Button type="primary" onClick={onSave} disabled={loading || busy} loading={saving}>校验并下发</Button>
+          </>
+        )}
+      </div>
+    </div>
+  ) : (preview ? <Button onClick={onCancel}>关闭</Button> : undefined)
 
   return (
-    <Modal className="fm-modal" title={preview ? '配置预览（未下发）' : '编辑配置'} open={open} onCancel={onCancel} onOk={onSave} maskClosable={!saving && !isDirty} okText="校验并下发" okButtonProps={{ disabled: loading }} confirmLoading={saving} width={MODAL_LG} footer={preview ? <Button onClick={onCancel}>关闭</Button> : undefined}>
+    <Modal className="fm-modal" title={preview ? '配置预览（未下发）' : '编辑配置'} open={open} onCancel={onCancel} onOk={onSave} maskClosable={!busy && !isDirty} okText="校验并下发" okButtonProps={{ disabled: loading }} confirmLoading={saving} width={MODAL_LG} footer={footer}>
       {loading ? (
         <div className="fm-loading">读取中…</div>
       ) : (
@@ -126,7 +158,7 @@ export function ConfigEditorModal({
           ariaLabel="config.json"
           value={text}
           readOnly={preview}
-          disabled={saving}
+          disabled={busy}
           onChange={onText}
         />
       )}

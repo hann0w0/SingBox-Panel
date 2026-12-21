@@ -20,32 +20,65 @@ func regionFromName(name string) string {
 }
 
 // nameServerNodes names the panel-managed nodes one server contributes to a
-// node list. A server's only node is named after the server alone; the protocol
-// (or a custom inbound tag) is appended only when the same server contributes
-// several nodes, so those entries stay distinguishable.
+// node list. A server's only node is named after the server alone; when the
+// same server contributes multiple nodes, a compact protocol short name is
+// appended (<server>-<proto>), and the client port is added when multiple
+// nodes on that server share the same protocol (<server>-<proto>-<port>).
 func nameServerNodes(serverName string, nodes []node) {
 	serverName = strings.TrimSpace(serverName)
+	if len(nodes) == 1 && serverName != "" {
+		nodes[0].name = serverName
+		return
+	}
+	protoCounts := make(map[string]int, len(nodes))
+	for _, n := range nodes {
+		protoCounts[strings.ToLower(strings.TrimSpace(n.typ))]++
+	}
 	for i := range nodes {
-		if len(nodes) == 1 && serverName != "" {
-			nodes[i].name = serverName
+		base := formatNodeDisplayName(serverName, nodes[i].typ)
+		protoKey := strings.ToLower(strings.TrimSpace(nodes[i].typ))
+		if protoCounts[protoKey] > 1 && nodes[i].port > 0 {
+			nodes[i].name = fmt.Sprintf("%s-%d", base, nodes[i].port)
 			continue
 		}
-		nodes[i].name = formatNodeDisplayName(serverName, nodes[i].tag, nodes[i].typ)
+		nodes[i].name = base
 	}
 }
 
-func formatNodeDisplayName(serverName, tag, typ string) string {
-	prefix := typ + "-"
-	if strings.HasPrefix(tag, prefix) && len(tag) == len(prefix)+6 {
-		return fmt.Sprintf("%s - %s", serverName, formatProtocolDisplayName(typ))
+func formatNodeDisplayName(serverName, typ string) string {
+	serverName = strings.TrimSpace(serverName)
+	proto := formatProtocolDisplayName(typ)
+	if serverName == "" {
+		return proto
 	}
-	return fmt.Sprintf("%s - %s", serverName, tag)
+	if proto == "" {
+		return serverName
+	}
+	return serverName + "-" + proto
+}
+
+func formatForwardDisplayName(entryName, outboundTag, remark string) string {
+	entryName = strings.TrimSpace(entryName)
+	outboundTag = strings.TrimSpace(outboundTag)
+	if remark = strings.TrimSpace(remark); remark != "" {
+		if entryName != "" {
+			return entryName + "→" + remark
+		}
+		return remark
+	}
+	if entryName == "" {
+		return outboundTag
+	}
+	if outboundTag == "" {
+		return entryName
+	}
+	return entryName + "→" + outboundTag
 }
 
 func formatProtocolDisplayName(typ string) string {
-	switch typ {
+	switch strings.ToLower(strings.TrimSpace(typ)) {
 	case "shadowsocks":
-		return "Shadowsocks"
+		return "SS"
 	case "socks":
 		return "SOCKS5"
 	case "http":
@@ -57,9 +90,9 @@ func formatProtocolDisplayName(typ string) string {
 	case "trojan":
 		return "Trojan"
 	case "hysteria2":
-		return "Hysteria2"
+		return "HY2"
 	case "hysteria":
-		return "Hysteria"
+		return "HY"
 	case "mixed":
 		return "Mixed"
 	case "tuic":
@@ -69,7 +102,7 @@ func formatProtocolDisplayName(typ string) string {
 	case "snell":
 		return "Snell"
 	default:
-		return strings.ToUpper(typ)
+		return strings.ToUpper(strings.TrimSpace(typ))
 	}
 }
 

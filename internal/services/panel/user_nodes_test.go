@@ -84,7 +84,7 @@ func TestMigrateUserLandingNodesAndSubscriptionEmission(t *testing.T) {
 	}
 	foundSyncedForward := false
 	for _, d := range details {
-		if d.Kind == userNodeTypeForward && d.Name == "🇭🇰 Po0 → Boil-HKT" {
+		if d.Kind == userNodeTypeForward && d.Name == "🇭🇰 Po0→Boil-HKT" {
 			foundSyncedForward = true
 		}
 	}

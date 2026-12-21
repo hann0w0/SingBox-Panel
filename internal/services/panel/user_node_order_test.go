@@ -54,7 +54,7 @@ func TestGatherNodesUsesPerUserMixedOrder(t *testing.T) {
 		t.Fatalf("gathered order = [%s:%d %s:%d %s:%d]", nodes[0].orderType, nodes[0].orderID,
 			nodes[1].orderType, nodes[1].orderID, nodes[2].orderType, nodes[2].orderID)
 	}
-	if nodes[2].name != "managed - managed-a" {
+	if nodes[2].name != "managed-VLESS" {
 		t.Fatalf("managed node name = %q; want original generated name", nodes[2].name)
 	}
 	if nodes[0].name != "custom-node" {

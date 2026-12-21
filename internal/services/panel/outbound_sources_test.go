@@ -150,7 +150,7 @@ func TestInboundOutboundImportFollowsLiveSourceAndIssuesCredential(t *testing.T)
 	if result.Outbound.Tag == "" || result.Outbound.Type != "vless" {
 		t.Fatalf("preview did not produce an outbound: %+v", result.Outbound)
 	}
-	if result.Outbound.Tag != "香港 - vless-in" {
+	if result.Outbound.Tag != "香港-VLESS" {
 		t.Fatalf("tag = %q", result.Outbound.Tag)
 	}
 

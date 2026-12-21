@@ -135,6 +135,7 @@ func (a *App) serverNodeFormats(c *gin.Context) {
 		})
 	}
 	nameServerNodes(srv.Name, nodes)
+	deduplicateNodeNames(nodes)
 
 	var uriLines []string
 	for _, n := range nodes {

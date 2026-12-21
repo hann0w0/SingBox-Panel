@@ -153,7 +153,7 @@ func inboundOutboundClientFromModels(srv *model.Server, ib *model.Inbound, consu
 		identity = st.SingleUserIdentity()
 	}
 	return singbox.ClientNode{
-		Name:       formatNodeDisplayName(srv.Name, ib.Tag, string(ib.Type)),
+		Name:       formatNodeDisplayName(srv.Name, string(ib.Type)),
 		Server:     host,
 		ServerPort: st.EffectiveClientPort(ib.ListenPort),
 		Type:       string(ib.Type),
@@ -218,7 +218,7 @@ func (a *App) outboundSourceRows(targetServerID uint) ([]outboundSource, error) 
 			row := outboundSource{
 				Kind:  model.OutboundSourceInbound,
 				ID:    ib.ID,
-				Name:  formatNodeDisplayName(srv.Name, ib.Tag, string(ib.Type)),
+				Name:  formatNodeDisplayName(srv.Name, string(ib.Type)),
 				Group: srv.Name,
 				Type:  string(ib.Type),
 			}

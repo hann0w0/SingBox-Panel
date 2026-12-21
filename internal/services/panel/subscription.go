@@ -238,6 +238,10 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 				})
 			}
 			nameServerNodes(srv.Name, out[first:])
+			entryNameByInboundID := make(map[uint]string, len(out)-first)
+			for _, n := range out[first:] {
+				entryNameByInboundID[n.inboundID] = n.name
+			}
 
 			// Each forward is a separate node with its own credential. The
 			// original inbound node above stays untouched. Forwarding is an
@@ -300,7 +304,11 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 				}
 				st.SingleUser = false
 				st.MultiUser = true
-				name := forwardNodeName(srv.Name, ib.Tag, outbound.Tag, forward.Remark)
+				entryName := entryNameByInboundID[forward.InboundID]
+				if entryName == "" {
+					entryName = formatNodeDisplayName(srv.Name, string(ib.Type))
+				}
+				name := formatForwardDisplayName(entryName, outbound.Tag, forward.Remark)
 				out = append(out, node{
 					orderType:          userNodeTypeForward,
 					orderID:            forward.ID,
@@ -400,7 +408,7 @@ func applyUserNodeOrder(db *gorm.DB, userID uint, nodes []node) {
 		if nodes[i].orderType == userNodeTypeForward && nodes[i].inboundID != 0 && nodes[i].outboundTag != "" {
 			parentKey := userNodeTypeManaged + ":" + strconv.FormatUint(uint64(nodes[i].inboundID), 10)
 			if parentCustom := customNames[parentKey]; parentCustom != "" {
-				nodes[i].name = parentCustom + " → " + nodes[i].outboundTag
+				nodes[i].name = formatForwardDisplayName(parentCustom, nodes[i].outboundTag, "")
 				if flagRegion := regionFromName(parentCustom); flagRegion != "" {
 					nodes[i].region = flagRegion
 				}

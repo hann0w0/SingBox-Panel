@@ -44,18 +44,31 @@ interface AccessNodeItem {
   enabled: boolean
 }
 
-function formatProtocolDisplayName(typ: string): string {
-  return nodeTypeLabel[typ.trim().toLowerCase()] || typ.trim().toLowerCase()
+const protocolShortLabel: Record<string, string> = {
+  shadowsocks: 'SS',
+  socks: 'SOCKS5',
+  http: 'HTTP',
+  vless: 'VLESS',
+  vmess: 'VMess',
+  trojan: 'Trojan',
+  hysteria2: 'HY2',
+  hysteria: 'HY',
+  mixed: 'Mixed',
+  tuic: 'TUIC',
+  anytls: 'AnyTLS',
+  snell: 'Snell',
 }
 
-function formatManagedNodeDisplayName(serverName: string, tag: string, typ: string, countOnServer: number): string {
+function formatProtocolDisplayName(typ: string): string {
+  const key = typ.trim().toLowerCase()
+  return protocolShortLabel[key] || nodeTypeLabel[key] || key.toUpperCase()
+}
+
+function formatManagedNodeDisplayName(serverName: string, typ: string, countOnServer: number): string {
   const trimmedServer = serverName.trim()
   if (countOnServer <= 1 && trimmedServer) return trimmedServer
-  const prefix = `${typ}-`
-  if (tag.startsWith(prefix) && tag.length === prefix.length + 6) {
-    return `${trimmedServer} - ${formatProtocolDisplayName(typ)}`
-  }
-  return `${trimmedServer} - ${tag}`
+  const proto = formatProtocolDisplayName(typ)
+  return trimmedServer ? `${trimmedServer}-${proto}` : proto
 }
 
 interface AccessGroup {
@@ -602,7 +615,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
               ? (item.kind === 'managed' && item.serverName
                 ? formatManagedNodeDisplayName(
                   item.serverName,
-                  item.name,
                   item.protocol,
                   (item.serverId != null ? selectedManagedPerServer.get(item.serverId) : undefined) ?? 1,
                 )

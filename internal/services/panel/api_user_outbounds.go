@@ -771,11 +771,12 @@ func (a *App) writeForwardsForUser(c *gin.Context, u *model.User) {
 		}
 		var st singbox.InboundSettings
 		enabled := inbound.Enabled && json.Unmarshal(inbound.Settings, &st) == nil && st.UseMultiUser(string(inbound.Type))
+		entryName := formatNodeDisplayName(serverNames[row.ServerID], string(inbound.Type))
 		forwards = append(forwards, UserForward{
 			ID: row.ID, ServerID: row.ServerID, ServerName: serverNames[row.ServerID],
 			InboundTag: inbound.Tag, OutboundID: row.OutboundID, OutboundTag: outboundTag,
 			BypassServerRoutes: row.BypassServerRoutes,
-			NodeName: forwardNodeName(serverNames[row.ServerID], inbound.Tag, outboundTag, row.Remark), Remark: row.Remark, Enabled: enabled,
+			NodeName: formatForwardDisplayName(entryName, outboundTag, row.Remark), Remark: row.Remark, Enabled: enabled,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"forwards": forwards})
@@ -810,13 +811,6 @@ type UserForward struct {
 	NodeName           string `json:"node_name"`
 	Remark             string `json:"remark"`
 	Enabled            bool   `json:"enabled"`
-}
-
-func forwardNodeName(serverName, inboundTag, outboundTag, remark string) string {
-	if remark = strings.TrimSpace(remark); remark != "" {
-		return serverName + " - " + remark
-	}
-	return serverName + " - " + inboundTag + " → " + outboundTag
 }
 
 // createUserForward derives a separately selectable node with its own

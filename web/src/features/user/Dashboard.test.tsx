@@ -288,10 +288,9 @@ describe('user subscription dashboard', () => {
     const errorToast = vi.spyOn(message, 'error')
     mount()
     fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
-    const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
-    if (mode === 'subscription') fireEvent.click(within(dialog).getByRole('radio', { name: '订阅导入' }))
+    const dialog = screen.getByRole('dialog', { name: '导入节点' })
     fireEvent.click(within(dialog).getByRole('button', { name: '导入' }))
-    await screen.findByText(mode === 'uri' ? '请输入节点 URI' : '请输入订阅地址')
+    await screen.findByText('请输入节点链接或订阅地址')
     expect(importUserOutbound).not.toHaveBeenCalled()
     expect(errorToast).not.toHaveBeenCalled()
     const value = mode === 'uri' ? 'vless://uuid@hk.example:443#HK' : 'https://example.com/sub'
@@ -411,10 +410,10 @@ describe('user subscription dashboard', () => {
     vi.mocked(importUserOutbound).mockResolvedValue({ outbounds: [{ id: 10, tag: 'HK-Confirmed', type: 'vless', remark: '' }] })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
-    const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
+    const dialog = screen.getByRole('dialog', { name: '导入节点' })
 
     const uri = 'vless://11111111-1111-1111-1111-111111111111@hk.example.com:8443#HK-Original'
-    fireEvent.change(within(dialog).getByLabelText(/^节点 URI/), { target: { value: uri } })
+    fireEvent.change(within(dialog).getByLabelText(/^节点或订阅链接/), { target: { value: uri } })
     fireEvent.click(within(dialog).getByRole('button', { name: '解析链接' }))
 
     await waitFor(() => expect(previewUserOutbound).toHaveBeenCalledWith(uri, expect.anything()))
@@ -429,26 +428,26 @@ describe('user subscription dashboard', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('creates a manual private outbound from the 手动配置 mode', async () => {
-    vi.mocked(createUserOutbound).mockResolvedValue({ id: 12, tag: 'manual-vless', type: 'vless', remark: '' })
+  it('creates a manual private outbound from the 手动配置 mode defaulting to snell', async () => {
+    vi.mocked(createUserOutbound).mockResolvedValue({ id: 12, tag: 'manual-snell', type: 'snell', remark: '' })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
-    const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
+    const dialog = screen.getByRole('dialog', { name: '导入节点' })
 
     fireEvent.click(within(dialog).getByRole('radio', { name: '手动配置' }))
-    fireEvent.change(within(dialog).getByLabelText(/^出站标签/), { target: { value: 'manual-vless' } })
+    fireEvent.change(within(dialog).getByLabelText(/^出站标签/), { target: { value: 'manual-snell' } })
     fireEvent.change(within(dialog).getByLabelText(/^服务器地址/), { target: { value: 'manual.example.com' } })
     fireEvent.change(within(dialog).getByLabelText(/^端口/), { target: { value: '443' } })
-    fireEvent.change(within(dialog).getByLabelText(/^UUID/), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+    fireEvent.change(within(dialog).getByLabelText(/^PSK/), { target: { value: 'secret-psk' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
 
     await waitFor(() => expect(createUserOutbound).toHaveBeenCalledWith(expect.objectContaining({
-      tag: 'manual-vless',
-      type: 'vless',
+      tag: 'manual-snell',
+      type: 'snell',
       settings: expect.objectContaining({
         server: 'manual.example.com',
         server_port: 443,
-        uuid: '11111111-1111-1111-1111-111111111111',
+        password: 'secret-psk',
       }),
     })))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

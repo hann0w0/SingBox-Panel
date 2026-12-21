@@ -18,11 +18,23 @@ import { SubscriptionSyncStatus } from './SubscriptionSyncStatus'
 import { useAuth } from '../../lib/store'
 import { RequestState } from '../../components/RequestState'
 import { Section } from '../../components/kit/Page'
+import '../../styles/forms.css'
 import '../../styles/settings-user.css'
 import { MODAL_MD, MODAL_SM } from '../../components/kit/modal'
 import { showConfigApplyResult } from '../../lib/configApply'
 
 const userNodeKey = (node: UserNode) => node.id || `${node.type}:${node.name}:${node.server}:${node.port}`
+
+function isSubscriptionURL(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed || /\s/.test(trimmed) || !/^https?:\/\//i.test(trimmed)) return false
+  try {
+    const parsed = new URL(trimmed)
+    return !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
 
 function useDashboardRequest<T>(request: (signal: AbortSignal) => Promise<T>, initialData: T, enabled = true) {
   const [data, setData] = useState(initialData)
@@ -79,7 +91,7 @@ export default function Dashboard() {
   const forwards = forwardRequest.data
   const [selectedNode, setSelectedNode] = useState<UserNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [importMode, setImportMode] = useState<'uri' | 'subscription' | 'manual'>('uri')
+  const [importMode, setImportMode] = useState<'link' | 'manual'>('link')
   const [importForm] = Form.useForm<Record<string, any>>()
   const [importing, setImporting] = useState(false)
   const [parsingUri, setParsingUri] = useState(false)
@@ -100,7 +112,8 @@ export default function Dashboard() {
   const forwardLock = useRef(false)
   const uriPreviewAbortRef = useRef<AbortController | null>(null)
   const watchedImportUri = Form.useWatch('value', importForm)
-  const watchedManualType = (Form.useWatch('type', importForm) || 'vless') as OutboundType
+  const watchedIsSubscription = isSubscriptionURL(String(watchedImportUri || ''))
+  const watchedManualType = (Form.useWatch('type', importForm) || 'snell') as OutboundType
   const watchedManualTlsMode = Form.useWatch('tls_mode', importForm) || 'none'
   const watchedManualTls = Form.useWatch('tls', importForm)
   const watchedSnellVer = Form.useWatch('snell_version', importForm) ?? 4
@@ -147,8 +160,8 @@ export default function Dashboard() {
   const openImportModal = () => {
     uriPreviewAbortRef.current?.abort()
     importForm.resetFields()
-    importForm.setFieldsValue({ type: 'vless', tls_mode: 'none', snell_version: 4, snell_obfs_mode: 'none', method: SHADOWSOCKS_METHODS[0] })
-    setImportMode('uri')
+    importForm.setFieldsValue({ type: 'snell', tls_mode: 'none', snell_version: 4, snell_obfs_mode: 'none', method: SHADOWSOCKS_METHODS[0] })
+    setImportMode('link')
     setUriPreview(null)
     setUriParseError('')
     setManualDirty(false)
@@ -197,12 +210,14 @@ export default function Dashboard() {
           type: built.type,
           settings: built.settings,
         })
-      } else if (importMode === 'uri') {
-        const uri = String(values.value || '').trim()
-        const tag = String(values.tag || '').trim()
-        await importUserOutbound(uriPreview && tag ? { uri, tag } : { uri })
       } else {
-        await importUserOutbound({ url: String(values.value || '').trim() })
+        const raw = String(values.value || '').trim()
+        if (isSubscriptionURL(raw)) {
+          await importUserOutbound({ url: raw })
+        } else {
+          const tag = String(values.tag || '').trim()
+          await importUserOutbound(uriPreview && tag ? { uri: raw, tag } : { uri: raw })
+        }
       }
       if (!mounted.current) return
       setImportOpen(false)
@@ -622,8 +637,8 @@ export default function Dashboard() {
           </RequestState>
         </Section>
         <Modal
-          title="导入落地节点"
-          width={importMode === 'manual' ? MODAL_MD : MODAL_SM}
+          title="导入节点"
+          width={MODAL_MD}
           open={importOpen}
           onCancel={closeImportModal}
           onOk={submitImport}
@@ -632,10 +647,9 @@ export default function Dashboard() {
           okText={importMode === 'manual' ? '保存' : '导入'}
         >
           <Form form={importForm} className="sub-form" onFinish={submitImport} onChange={() => { if (importMode === 'manual') setManualDirty(true) }} onInput={() => { if (importMode === 'manual') setManualDirty(true) }}>
-            <Segmented<'uri' | 'subscription' | 'manual'>
+            <Segmented<'link' | 'manual'>
               options={[
-                { value: 'uri', label: 'URI 导入' },
-                { value: 'subscription', label: '订阅导入' },
+                { value: 'link', label: '链接导入' },
                 { value: 'manual', label: '手动配置' },
               ]}
               value={importMode}
@@ -687,7 +701,7 @@ export default function Dashboard() {
                   </>
                 )}
                 {(watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualType === 'snell') && (
-                  <Form.Item name="password" label={watchedManualType === 'snell' ? 'PSK' : '密码'} rules={[{ required: true, whitespace: true, message: '请输入密码或 PSK' }]}>
+                  <Form.Item name="password" label={watchedManualType === 'snell' ? 'PSK' : '密码'} className="fm-full" rules={[{ required: true, whitespace: true, message: '请输入密码或 PSK' }]}>
                     <Input aria-label={watchedManualType === 'snell' ? 'PSK' : '密码'} className="mono" disabled={importing} />
                   </Form.Item>
                 )}
@@ -755,7 +769,7 @@ export default function Dashboard() {
               </div>
             ) : (
               <>
-                <Form.Item name="value" label={importMode === 'uri' ? '节点 URI' : '订阅地址'} rules={[{ required: true, whitespace: true, message: importMode === 'uri' ? '请输入节点 URI' : '请输入订阅地址' }]}>
+                <Form.Item name="value" label="节点或订阅链接" rules={[{ required: true, whitespace: true, message: '请输入节点链接或订阅地址' }]}>
                   <Input.TextArea
                     autoSize={{ minRows: 3, maxRows: 6 }}
                     className="mono"
@@ -771,7 +785,7 @@ export default function Dashboard() {
                     }}
                   />
                 </Form.Item>
-                {importMode === 'uri' && (
+                {!watchedIsSubscription && (
                   <>
                     <div className="mb-3 flex items-center gap-2">
                       <Button size="small" loading={parsingUri} disabled={importing || !String(watchedImportUri || '').trim()} onClick={() => void parseUriPreview()}>解析链接</Button>

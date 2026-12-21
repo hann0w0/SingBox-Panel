@@ -99,7 +99,7 @@ function ModalRoot({
     >
       <DialogContent
         className={cn('ui-modal', className)}
-        style={{ width, ...style }}
+        style={{ width: `min(${width}px, calc(100% - 24px))`, ...style }}
         showCloseButton={closable && !busy}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {

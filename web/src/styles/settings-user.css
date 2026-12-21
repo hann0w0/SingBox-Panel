@@ -228,6 +228,11 @@
 .sub-form { display: flex; flex-direction: column; gap: 16px; }
 .sub-form > label { display: flex; flex-direction: column; gap: 6px; color: var(--console-muted); font-size: 13px; }
 .sub-form > .ui-segmented { align-self: flex-start; }
+@media (max-width: 767px) {
+  .sub-form { gap: 12px; }
+  .sub-form .fm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 10px; }
+  .sub-form .fm-grid .ui-form-item { margin-bottom: 12px; }
+}
 
 /* Panel operation & error logs */
 .panel-logs-card {

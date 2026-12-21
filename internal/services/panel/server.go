@@ -263,6 +263,7 @@ func (a *App) routes() *gin.Engine {
 		user.POST("/user/forwards", a.createUserForward)
 		user.DELETE("/user/forwards/:forwardID", a.deleteUserForward)
 		user.POST("/user/outbounds/import", a.importUserOutbound)
+		user.PUT("/user/outbounds/:id/subscription", a.updateUserLandingNodeSubscription)
 		user.DELETE("/user/outbounds/:outboundID", a.deleteUserOutbound)
 		user.GET("/user/subscription-sync", a.handleSubscriptionSync)
 		user.POST("/user/reset-sub", a.handleResetSub)

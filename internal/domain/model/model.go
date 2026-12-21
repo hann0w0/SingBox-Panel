@@ -168,17 +168,36 @@ type UserNodeOrder struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// UserNode is a user-imported landing node decoupled from server-shared
+// Outbounds. It can optionally be emitted directly into the owner's
+// subscription and/or referenced by UserForward entries, where the orchestrator
+// projects it into an isolated runtime sing-box outbound.
+type UserNode struct {
+	ID                    uint      `gorm:"primaryKey" json:"id"`
+	UserID                uint      `gorm:"not null;index" json:"user_id"`
+	Name                  string    `gorm:"size:64;not null" json:"name"`
+	Type                  string    `gorm:"size:32;not null" json:"type"`
+	Settings              JSONText  `json:"settings"`
+	Remark                string    `gorm:"size:255" json:"remark"`
+	IncludeInSubscription bool      `gorm:"not null;default:false" json:"include_in_subscription"`
+	Sort                  int       `gorm:"not null;default:0" json:"sort"`
+	LegacyOutboundID      uint      `gorm:"index;not null;default:0" json:"-"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
+}
+
 // UserForward is one user-owned bridge: traffic entering an authorized
 // multi-user inbound with this record's dedicated identity is routed to the
-// user's private outbound. The derived identity is independent of the normal
-// inbound credential, so the original node stays unchanged and the forwarded
-// node can be selected separately in the subscription.
+// user's private outbound/landing node. The derived identity is independent of
+// the normal inbound credential, so the original node stays unchanged and the
+// forwarded node can be selected separately in the subscription.
 type UserForward struct {
 	ID                 uint      `gorm:"primaryKey" json:"id"`
 	UserID             uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:1" json:"user_id"`
 	ServerID           uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:2" json:"server_id"`
 	InboundID          uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:3" json:"inbound_id"`
 	OutboundID         uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:4" json:"outbound_id"`
+	UserNodeID         uint      `gorm:"index;not null;default:0" json:"user_node_id,omitempty"`
 	BypassServerRoutes bool      `gorm:"not null;default:false" json:"bypass_server_routes"`
 	Remark             string    `gorm:"size:255" json:"remark"`
 	CreatedAt          time.Time `json:"created_at"`
@@ -720,7 +739,7 @@ type PanelEvent struct {
 // AllModels lists every entity for AutoMigrate.
 func AllModels() []any {
 	return []any{
-		&User{}, &UserNodeOrder{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
+		&User{}, &UserNodeOrder{}, &UserNode{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
 		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &LatencyTask{}, &LatencyRecord{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{}, &PanelEvent{},
 	}
 }

@@ -340,6 +340,18 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 			out = append(out, n)
 		}
 	}
+	// User-owned landing nodes opted into direct subscription emission.
+	if user.ForwardingEnabled {
+		var landingNodes []model.UserNode
+		if err := a.db.Where("user_id = ? AND include_in_subscription = ?", user.ID, true).Order("sort, id").Find(&landingNodes).Error; err != nil {
+			return nil, err
+		}
+		for i := range landingNodes {
+			if n, ok := userLandingNodeToSubNode(&landingNodes[i]); ok {
+				out = append(out, n)
+			}
+		}
+	}
 	if len(out) == 0 && firstInboundErr != nil {
 		return nil, firstInboundErr
 	}

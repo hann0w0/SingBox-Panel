@@ -313,6 +313,9 @@ func (a *App) importUserOutbound(c *gin.Context) {
 			if err := tx.Create(&outbound).Error; err != nil {
 				return err
 			}
+			if _, err := syncUserNodeFromOutbound(tx, &outbound); err != nil {
+				return err
+			}
 			created = append(created, UserPrivateOutbound{
 				ID: outbound.ID, Tag: outbound.Tag, Type: outbound.Type, Remark: outbound.Remark,
 			})
@@ -437,6 +440,10 @@ func (a *App) createUserOutbound(c *gin.Context) {
 			statusCode = http.StatusInternalServerError
 			return err
 		}
+		if _, err := syncUserNodeFromOutbound(tx, &ob); err != nil {
+			statusCode = http.StatusInternalServerError
+			return err
+		}
 		created = UserPrivateOutbound{ID: ob.ID, Tag: ob.Tag, Type: ob.Type, Remark: ob.Remark}
 		return nil
 	})
@@ -501,6 +508,7 @@ func (a *App) deleteUserOutbound(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除专属出站失败"})
 		return
 	}
+	_ = deleteUserNodeByLegacyOutbound(a.db, ob.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -922,8 +930,11 @@ func (a *App) createUserForward(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "该入口与出站的转发已存在"})
 		return
 	}
+	var linkedUserNode model.UserNode
+	_ = a.db.Select("id").Where("legacy_outbound_id = ? AND user_id = ?", outbound.ID, u.ID).First(&linkedUserNode).Error
 	forward := model.UserForward{
 		UserID: u.ID, ServerID: inbound.ServerID, InboundID: inbound.ID, OutboundID: outbound.ID,
+		UserNodeID:         linkedUserNode.ID,
 		BypassServerRoutes: req.BypassServerRoutes,
 	}
 	if req.Remark != nil {

@@ -1,17 +1,20 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Button,
   Checkbox,
   Input,
+  Modal,
   message,
 } from '../../../components/kit'
 import {
   ChevronDown,
-  Pencil,
-  ChevronsUpDown,
   ChevronRight,
+  ChevronsUpDown,
+  Pencil,
+  RotateCcw,
+  Trash2,
   Undo2,
-  X,
 } from 'lucide-react'
 import {
   errMsg,
@@ -20,16 +23,17 @@ import {
   listServers,
   updateUserAccess,
 } from '../../../lib/api'
-import type { CustomNode, UserNodeOrderItem } from '../../../lib/api'
+import type { AdminPrivateOutbound, CustomNode, UserForward, UserNodeOrderItem } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import { nodeTypeLabel, protocolOf } from './nodeLabels'
+import { formatProtocolShortLabel } from '../../../lib/protocols'
 import { formatHostPort, inboundConnectionHost, inboundConnectionPort } from '../../../lib/nodeAddress'
 import { RequestState } from '../../../components/RequestState'
 import { Pills } from '../../../components/kit/Page'
+import { MODAL_LG, MODAL_SM } from '../../../components/kit/modal'
 import '../../../styles/users.css'
 
 // ======================= 节点分配 =======================
-
 
 type AccessKind = 'managed' | 'custom'
 
@@ -44,30 +48,10 @@ interface AccessNodeItem {
   enabled: boolean
 }
 
-const protocolShortLabel: Record<string, string> = {
-  shadowsocks: 'SS',
-  socks: 'SOCKS5',
-  http: 'HTTP',
-  vless: 'VLESS',
-  vmess: 'VMess',
-  trojan: 'Trojan',
-  hysteria2: 'HY2',
-  hysteria: 'HY',
-  mixed: 'Mixed',
-  tuic: 'TUIC',
-  anytls: 'AnyTLS',
-  snell: 'Snell',
-}
-
-function formatProtocolDisplayName(typ: string): string {
-  const key = typ.trim().toLowerCase()
-  return protocolShortLabel[key] || nodeTypeLabel[key] || key.toUpperCase()
-}
-
 function formatManagedNodeDisplayName(serverName: string, typ: string, countOnServer: number): string {
   const trimmedServer = serverName.trim()
   if (countOnServer <= 1 && trimmedServer) return trimmedServer
-  const proto = formatProtocolDisplayName(typ)
+  const proto = formatProtocolShortLabel(typ) || nodeTypeLabel[typ.trim().toLowerCase()] || typ.trim().toUpperCase()
   return trimmedServer ? `${trimmedServer}-${proto}` : proto
 }
 
@@ -82,11 +66,6 @@ function userNodeOrderKey(item: UserNodeOrderItem) {
   return `${item.node_type}:${item.node_id}`
 }
 
-// AccessItem renders one node as a pill/chip inside the assign dialog.
-// Memoized so ticking one chip only re-renders that chip, not every node.
-// onToggle takes (item, checked) so the parent can pass a stable useCallback
-// reference — an inline (checked) => toggleItem(item, checked) arrow would get
-// a fresh identity every render and defeat the memo (all chips would re-render).
 const AccessItem = memo(function AccessItem({ item, checked, disabled, onToggle }: {
   item: AccessNodeItem
   checked: boolean
@@ -95,9 +74,15 @@ const AccessItem = memo(function AccessItem({ item, checked, disabled, onToggle 
 }) {
   const statusId = useId()
   return (
-    <Checkbox className={`um-access-chip${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}`} title={item.detail}
-      aria-label={`分配 ${item.name}`} aria-describedby={item.enabled ? undefined : statusId}
-      checked={checked} disabled={disabled} onChange={(event) => onToggle(item, event.target.checked)}>
+    <Checkbox
+      className={`um-access-chip${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}`}
+      title={item.detail}
+      aria-label={`分配 ${item.name}`}
+      aria-describedby={item.enabled ? undefined : statusId}
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onToggle(item, event.target.checked)}
+    >
       <span className="um-access-chip-name">{item.name}</span>
       <span className="um-access-chip-proto">{nodeTypeLabel[item.protocol] || item.protocol || '-'}</span>
       {!item.enabled ? <span id={statusId} className="um-access-node-off">停用</span> : null}
@@ -105,11 +90,24 @@ const AccessItem = memo(function AccessItem({ item, checked, disabled, onToggle 
   )
 })
 
-// The same assignment draft owns selection, ordering and per-user names.
-// Keep it mounted while switching views so none of those edits are lost.
-export function UserAccessEditor({ userId, onStateChange }: {
+export function UserAccessEditor({
+  userId,
+  onStateChange,
+  assignOpen = false,
+  onAssignClose,
+  forwards = [],
+  outbounds = [],
+  onDeleteForward,
+  onDeleteOutbound,
+}: {
   userId: number
   onStateChange: (state: { dirty: boolean; saving: boolean }) => void
+  assignOpen?: boolean
+  onAssignClose?: () => void
+  forwards?: UserForward[]
+  outbounds?: AdminPrivateOutbound[]
+  onDeleteForward?: (forward: UserForward) => void
+  onDeleteOutbound?: (outbound: AdminPrivateOutbound) => void
 }) {
   const [nodes, setNodes] = useState<CustomNode[]>([])
   const [servers, setServers] = useState<Server[]>([])
@@ -128,38 +126,37 @@ export function UserAccessEditor({ userId, onStateChange }: {
   const [saving, setSaving] = useState(false)
   const saveLockRef = useRef(false)
   const assignmentSessionRef = useRef(0)
-  const [activeTab, setActiveTab] = useState<'nodes' | 'order'>('order')
   const [activeNodeTab, setActiveNodeTab] = useState<'managed' | 'custom'>('managed')
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   const [draggedNodeKey, setDraggedNodeKey] = useState<string | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const [sortAnnouncement, setSortAnnouncement] = useState('')
-  const [renamingNode, setRenamingNode] = useState<{ key: string; originalName: string } | null>(null)
+  const [mobileRename, setMobileRename] = useState<{ key: string; defaultName: string; value: string } | null>(null)
+
   const nodeOrderRef = useRef(nodeOrder)
   const customNameCacheRef = useRef(new Map<string, string>())
-  const orderListRef = useRef<HTMLDivElement>(null)
-  const orderItemRefs = useRef(new Map<string, HTMLDivElement>())
-  const pointerDragRef = useRef<{ key: string; pointerId: number; sourceIndex: number; startY: number; clientY: number; moved: boolean; handle: HTMLElement } | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const orderRowRefs = useRef(new Map<string, HTMLTableRowElement>())
+  const pointerDragRef = useRef<{
+    key: string
+    pointerId: number
+    sourceIndex: number
+    startY: number
+    clientY: number
+    moved: boolean
+    handle: HTMLElement
+  } | null>(null)
   const dropIndexRef = useRef<number | null>(null)
   const dragFrameRef = useRef<number | null>(null)
   const footerRef = useRef<HTMLElement>(null)
 
   nodeOrderRef.current = nodeOrder
 
-  useEffect(() => {
-    if (!renamingNode) return
-    const input = orderItemRefs.current.get(renamingNode.key)?.querySelector('input')
-    input?.focus()
-    input?.select()
-  }, [renamingNode])
-
   useLayoutEffect(() => {
     assignmentSessionRef.current += 1
     saveLockRef.current = false
     setSaving(false)
     return () => {
-      // A request can finish after the parent leaves or replaces this page.
-      // It must not overwrite another user's draft or close their session.
       assignmentSessionRef.current += 1
       if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current)
       pointerDragRef.current = null
@@ -171,8 +168,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
     setAccessLoaded(false)
     setAccessLoading(true)
     setAccessError(null)
-    // Never offer a writable draft with a partial catalog: a failed external
-    // node request must not look like an empty selection that can be saved.
     Promise.all([getUserAccess(userId, controller.signal), listServers(controller.signal), listCustomNodes(controller.signal)])
       .then(([access, nextServers, nextNodes]) => {
         if (controller.signal.aborted) return
@@ -220,9 +215,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
       })),
     })).filter((group) => group.items.length > 0), [servers])
 
-  // Custom nodes are grouped by their admin-defined group (CustomNode.group).
-  // Nodes without a group land in a trailing "未分组" group so nothing is
-  // hidden from the assign dialog.
   const customGroups = useMemo<AccessGroup[]>(() => {
     if (nodes.length === 0) return []
     const byGroup = new Map<string, AccessNodeItem[]>()
@@ -248,7 +240,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
         items,
       })
     }
-    // Named groups first (sorted), unnamed group last.
     return groups.sort((a, b) => {
       if (a.label === '未分组') return 1
       if (b.label === '未分组') return -1
@@ -307,7 +298,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
     }
     if (kind === 'managed') setInboundIDs(update)
     else setCustomNodeIDs(update)
-    if (!checked) setRenamingNode((current) => current && ids.some((id) => current.key === `${kind}:${id}`) ? null : current)
     setNodeOrder((current) => {
       const changedKeys = new Set(ids.map((id) => `${kind}:${id}`))
       if (!checked) {
@@ -343,12 +333,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
     )))
   }, [])
 
-  const finishNodeRename = (key: string, cancel = false) => {
-    if (cancel && renamingNode?.key === key) updateNodeCustomName(key, renamingNode.originalName)
-    setRenamingNode(null)
-    orderItemRefs.current.get(key)?.querySelector<HTMLButtonElement>('.um-access-order-rename')?.focus()
-  }
-
   const toggleItem = useCallback((item: AccessNodeItem, checked: boolean) => {
     setIDs(item.kind, [item.id], checked)
   }, [setIDs])
@@ -368,7 +352,7 @@ export function UserAccessEditor({ userId, onStateChange }: {
   }
 
   const discardChanges = () => {
-    setRenamingNode(null)
+    setMobileRename(null)
     customNameCacheRef.current.clear()
     for (const item of loadedNodeOrder) {
       if (item.custom_name) customNameCacheRef.current.set(userNodeOrderKey(item), item.custom_name)
@@ -420,7 +404,15 @@ export function UserAccessEditor({ userId, onStateChange }: {
     event.stopPropagation()
     event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
-    pointerDragRef.current = { key, pointerId: event.pointerId, sourceIndex: index, startY: event.clientY, clientY: event.clientY, moved: false, handle: event.currentTarget }
+    pointerDragRef.current = {
+      key,
+      pointerId: event.pointerId,
+      sourceIndex: index,
+      startY: event.clientY,
+      clientY: event.clientY,
+      moved: false,
+      handle: event.currentTarget,
+    }
     dropIndexRef.current = null
     setDropIndex(null)
   }, [saving])
@@ -428,29 +420,28 @@ export function UserAccessEditor({ userId, onStateChange }: {
   const updatePointerDrop = useCallback(() => {
     const drag = pointerDragRef.current
     if (!drag?.moved) return
-    const list = orderListRef.current
+    const list = scrollContainerRef.current
     if (list) {
       const listRect = list.getBoundingClientRect()
       const headerBottom = document.querySelector('.app-header')?.getBoundingClientRect().bottom ?? 0
       const scrollWithinList = list.scrollHeight > list.clientHeight
-      // A page-scrolling list must use viewport edges, not its own first row:
-      // otherwise starting a drag halfway down the page scrolls it away.
       const top = Math.max(0, headerBottom, scrollWithinList ? listRect.top : 0)
-      const bottom = Math.min(window.innerHeight, scrollWithinList ? listRect.bottom : window.innerHeight, footerRef.current?.getBoundingClientRect().top ?? window.innerHeight)
-      const edgeSize = Math.max(0, Math.min(56, (bottom - top) / 4))
-      const offset = drag.clientY < top + edgeSize ? -12 : drag.clientY > bottom - edgeSize ? 12 : 0
+      const bottom = Math.min(
+        window.innerHeight,
+        scrollWithinList ? listRect.bottom : window.innerHeight,
+        footerRef.current?.getBoundingClientRect().top ?? window.innerHeight,
+      )
+      const edgeSize = Math.max(0, Math.min(48, (bottom - top) / 4))
+      const offset = drag.clientY < top + edgeSize ? -10 : drag.clientY > bottom - edgeSize ? 10 : 0
       if (scrollWithinList) list.scrollTop += offset
       else if (offset) window.scrollBy(0, offset)
     }
-    // Keep the rendered order fixed during a pointer drag. Calculate the
-    // insertion index against the list with the dragged item removed and
-    // commit the move only on pointerup; this prevents mobile oscillation.
     const currentOrder = nodeOrderRef.current
     const remaining = currentOrder.filter((item) => userNodeOrderKey(item) !== drag.key)
     let targetIndex = remaining.length
     for (let index = 0; index < remaining.length; index += 1) {
       const item = remaining[index]
-      const element = orderItemRefs.current.get(userNodeOrderKey(item))
+      const element = orderRowRefs.current.get(userNodeOrderKey(item))
       if (!element) continue
       const rect = element.getBoundingClientRect()
       if (drag.clientY <= rect.top + rect.height / 2) {
@@ -487,10 +478,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
     const session = assignmentSessionRef.current
     setSaving(true)
     try {
-      // A historical ServerIDs=[A], InboundIDs=[] grant means every current
-      // and future inbound on A. Keep that wildcard whenever the administrator
-      // only edits custom nodes or ordering; materialize to explicit inbounds
-      // only after the managed selection itself changes.
       const preserveServerWide = loadedServerWide && sameIDs(loadedInboundIDs, inboundIDs)
       const access = await updateUserAccess(userId, {
         server_ids: preserveServerWide ? loadedServerIDs : [],
@@ -507,7 +494,7 @@ export function UserAccessEditor({ userId, onStateChange }: {
       setInboundIDs(access.inbound_ids)
       setCustomNodeIDs(access.custom_node_ids)
       setNodeOrder(access.node_order)
-      setRenamingNode(null)
+      setMobileRename(null)
       message.success('已保存节点分配，更新客户端订阅后生效')
     } catch (e) {
       if (session === assignmentSessionRef.current) message.error(errMsg(e))
@@ -519,8 +506,6 @@ export function UserAccessEditor({ userId, onStateChange }: {
     }
   }
 
-  // Renders panel-server groups and external-node groups together as
-  // expandable, select-all-able sections in the unified node tab.
   const renderGroupSections = (groupList: AccessGroup[]) => groupList.map((group) => {
     const groupSelectedCount = group.items.filter(isSelected).length
     const expanded = expandedGroups.has(group.key)
@@ -580,6 +565,19 @@ export function UserAccessEditor({ userId, onStateChange }: {
     return result
   }, [customGroups, managedGroups])
 
+  const serverInboundByKey = useMemo(() => {
+    const map = new Map<string, { protocol: string; address: string }>()
+    for (const server of servers) {
+      for (const inb of server.inbounds ?? []) {
+        map.set(`${server.id}:${inb.tag}`, {
+          protocol: inb.type,
+          address: formatHostPort(inboundConnectionHost(server, inb.settings), inboundConnectionPort(inb), '-'),
+        })
+      }
+    }
+    return map
+  }, [servers])
+
   const selectedManagedPerServer = useMemo(() => {
     const counts = new Map<number, number>()
     for (const group of managedGroups) {
@@ -592,166 +590,359 @@ export function UserAccessEditor({ userId, onStateChange }: {
     return counts
   }, [managedGroups, selectedInboundSet])
 
-  const renderNodeOrder = () => {
-    if (nodeOrder.length === 0) {
-      return <div className="ui-empty">未选择节点</div>
+  const submitMobileRename = () => {
+    if (!mobileRename) return
+    const trimmed = mobileRename.value.trim()
+    updateNodeCustomName(mobileRename.key, trimmed && trimmed !== mobileRename.defaultName ? trimmed : '')
+    setMobileRename(null)
+  }
+
+  const hasAnyRows = nodeOrder.length > 0 || forwards.length > 0 || outbounds.length > 0
+
+  const renderUnifiedTable = () => {
+    if (!hasAnyRows) {
+      return <div className="ui-empty">未分配节点</div>
     }
+    const remainingOrder = draggedNodeKey
+      ? nodeOrder.filter((candidate) => userNodeOrderKey(candidate) !== draggedNodeKey)
+      : []
+    const dropTargetKey = dropIndex === null
+      ? null
+      : remainingOrder[Math.min(dropIndex, Math.max(0, remainingOrder.length - 1))]
+        ? userNodeOrderKey(remainingOrder[Math.min(dropIndex, Math.max(0, remainingOrder.length - 1))])
+        : null
+    const dropTargetAfter = dropIndex !== null && dropIndex >= remainingOrder.length
+
     return (
-      <div className="um-access-order-list" ref={orderListRef}>
-        {(() => {
-          const remainingOrder = draggedNodeKey
-            ? nodeOrder.filter((candidate) => userNodeOrderKey(candidate) !== draggedNodeKey)
-            : []
-          const dropTargetKey = dropIndex === null
-            ? null
-            : remainingOrder[Math.min(dropIndex, Math.max(0, remainingOrder.length - 1))]
-              ? userNodeOrderKey(remainingOrder[Math.min(dropIndex, Math.max(0, remainingOrder.length - 1))])
-              : null
-          const dropTargetAfter = dropIndex !== null && dropIndex >= remainingOrder.length
-          return nodeOrder.map((orderItem, index) => {
-            const key = userNodeOrderKey(orderItem)
-            const item = nodeItemMap.get(key)
-            const defaultName = item
-              ? (item.kind === 'managed' && item.serverName
-                ? formatManagedNodeDisplayName(
-                  item.serverName,
-                  item.protocol,
-                  (item.serverId != null ? selectedManagedPerServer.get(item.serverId) : undefined) ?? 1,
-                )
-                : item.name)
-              : `节点 #${orderItem.node_id}`
-            const subtitle = item
-              ? (item.kind === 'managed' && item.serverName
-                ? `${item.serverName} · ${item.name} · ${item.detail}`
-                : item.detail)
-              : (orderItem.node_type === 'managed' ? '面板节点' : '节点')
-            const displayName = (orderItem.custom_name ?? '').trim() || defaultName
-            const dropClass = dropTargetKey === key
-              ? (dropTargetAfter ? ' sort-drop-after' : ' sort-drop-before')
-              : ''
-            return (
-              <div
-                className={`um-access-order-item${renamingNode?.key === key ? ' is-renaming' : ''}${draggedNodeKey === key ? ' dragging' : ''}${dropClass}`}
-                key={key}
-                data-node-key={key}
-                ref={(element) => {
-                  if (element) orderItemRefs.current.set(key, element)
-                  else orderItemRefs.current.delete(key)
-                }}
-              >
-                <button
-                    type="button"
-                    className="um-access-order-handle"
-                    disabled={saving}
-                    onDragStart={(event) => event.preventDefault()}
-                    aria-label={`调整第 ${index + 1} 个节点顺序`}
-                    aria-describedby="access-sort-help"
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') clearPointerDrag()
-                      if (pointerDragRef.current) return
-                      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                        event.preventDefault()
-                        moveNodeOrder(index, index + (event.key === 'ArrowUp' ? -1 : 1))
-                      }
+      <div className="ui-card um-node-card">
+        <div className="um-node-scroll" ref={scrollContainerRef}>
+          <table className="um-node-table">
+            <colgroup>
+              <col style={{ width: '38px' }} />
+              <col style={{ width: '16%' }} />
+              <col style={{ width: '44%' }} />
+              <col style={{ width: '28%' }} />
+              <col style={{ width: '64px' }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th aria-label="排序" />
+                <th>协议</th>
+                <th>节点名称</th>
+                <th>服务器地址</th>
+                <th className="is-center">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {nodeOrder.map((orderItem, index) => {
+                const key = userNodeOrderKey(orderItem)
+                const item = nodeItemMap.get(key)
+                const defaultName = item
+                  ? (item.kind === 'managed' && item.serverName
+                    ? formatManagedNodeDisplayName(
+                      item.serverName,
+                      item.protocol,
+                      (item.serverId != null ? selectedManagedPerServer.get(item.serverId) : undefined) ?? 1,
+                    )
+                    : item.name)
+                  : `节点 #${orderItem.node_id}`
+                const displayName = (orderItem.custom_name ?? '').trim() || defaultName
+                const hasCustomName = Boolean(orderItem.custom_name && orderItem.custom_name.trim() && orderItem.custom_name.trim() !== defaultName)
+                const protocolLabel = item?.protocol ? (nodeTypeLabel[item.protocol] || item.protocol) : (orderItem.node_type === 'managed' ? '面板' : '外部')
+                const address = item?.detail || '—'
+                const dropClass = dropTargetKey === key
+                  ? (dropTargetAfter ? ' sort-drop-after' : ' sort-drop-before')
+                  : ''
+                return (
+                  <tr
+                    key={key}
+                    data-node-key={key}
+                    className={`${draggedNodeKey === key ? 'dragging' : ''}${dropClass}`.trim() || undefined}
+                    ref={(el) => {
+                      if (el) orderRowRefs.current.set(key, el)
+                      else orderRowRefs.current.delete(key)
                     }}
-                    onPointerDown={(event) => handlePointerDragStart(event, key, index)}
-                    onPointerMove={handlePointerDragMove}
-                    onPointerUp={finishPointerDrag}
-                    onPointerCancel={cancelPointerDrag}
-                    onLostPointerCapture={cancelPointerDrag}
                   >
-                    <ChevronsUpDown />
-                  </button>
-                <span className="um-access-order-number">{index + 1}</span>
-                <div className="um-access-order-content">
-                  <div className="um-access-order-title">
-                    <strong title={displayName}>{displayName}</strong>
-                    {item?.enabled === false ? <span className="um-access-node-off">停用</span> : null}
-                  </div>
-                  <small title={subtitle}><span className="um-access-order-mobile-meta">{index + 1} · {orderItem.node_type === 'managed' ? '面板' : '外部'} · </span>{subtitle}</small>
-                </div>
-                <div className="um-access-order-name-editor" id={`user-node-name-${userId}-${key}`}>
-                  <Input
-                    size="small"
-                    className="um-access-order-name-input"
-                    placeholder={defaultName}
-                    aria-label={`自定义 ${defaultName} 的节点名称`}
-                    aria-description="留空使用默认名称，仅对当前用户生效"
-                    value={orderItem.custom_name ?? ''}
-                    maxLength={128}
-                    allowClear
-                    disabled={saving}
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => {
-                      if (renamingNode?.key !== key || event.nativeEvent.isComposing || event.keyCode === 229) return
-                      if (event.key === 'Enter' || event.key === 'Escape') {
-                        event.preventDefault()
-                        finishNodeRename(key, event.key === 'Escape')
-                      }
-                    }}
-                    onChange={(event) => updateNodeCustomName(key, event.target.value)}
-                  />
-                  <Button size="small" className="um-access-order-name-done" aria-label={`完成重命名 ${defaultName}`} disabled={saving} onClick={() => finishNodeRename(key)}>完成</Button>
-                </div>
-                <span className="um-access-order-kind">{orderItem.node_type === 'managed' ? '面板' : '外部'}</span>
-                <span className={`um-access-order-protocol${item?.protocol ? ' ui-tag' : ''}`}>{item?.protocol ? nodeTypeLabel[item.protocol] || item.protocol : null}</span>
-                <div className="um-access-order-actions">
-                  <Button size="small" type="text" className="um-access-order-rename" icon={<Pencil />} aria-label={`重命名 ${defaultName}`} title="重命名" aria-controls={`user-node-name-${userId}-${key}`} disabled={saving}
-                    onClick={() => renamingNode?.key === key ? finishNodeRename(key) : setRenamingNode({ key, originalName: orderItem.custom_name ?? '' })} />
-                  <Button size="small" type="text" icon={<X />} aria-label={`移除 ${defaultName}`} title="取消分配" disabled={saving} className="um-access-order-remove" onClick={() => setIDs(orderItem.node_type, [orderItem.node_id], false)} />
-                </div>
-              </div>
-            )
-          })
-        })()}
+                    <td className="col-drag">
+                      <button
+                        type="button"
+                        className="um-node-drag-handle"
+                        disabled={saving}
+                        onDragStart={(event) => event.preventDefault()}
+                        aria-label={`调整第 ${index + 1} 个节点顺序`}
+                        aria-describedby="access-sort-help"
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') clearPointerDrag()
+                          if (pointerDragRef.current) return
+                          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                            event.preventDefault()
+                            moveNodeOrder(index, index + (event.key === 'ArrowUp' ? -1 : 1))
+                          }
+                        }}
+                        onPointerDown={(event) => handlePointerDragStart(event, key, index)}
+                        onPointerMove={handlePointerDragMove}
+                        onPointerUp={finishPointerDrag}
+                        onPointerCancel={cancelPointerDrag}
+                        onLostPointerCapture={cancelPointerDrag}
+                      >
+                        <ChevronsUpDown />
+                      </button>
+                    </td>
+                    <td className="col-proto">
+                      <div className="um-node-proto">
+                        <span className="ui-tag">{protocolLabel}</span>
+                        <span className="um-node-mobile-addr mono">{address}</span>
+                      </div>
+                    </td>
+                    <td className="col-name">
+                      <div className="um-node-desktop-name">
+                        <div className="um-node-name-input-wrap">
+                          <input
+                            type="text"
+                            className="um-node-name-input"
+                            placeholder={defaultName}
+                            aria-label={`自定义 ${defaultName} 的节点名称`}
+                            aria-description="留空使用默认名称，仅对当前用户生效"
+                            value={orderItem.custom_name ?? ''}
+                            maxLength={128}
+                            disabled={saving}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onChange={(event) => updateNodeCustomName(key, event.target.value)}
+                            onBlur={(event) => {
+                              const trimmed = event.target.value.trim()
+                              if (trimmed === defaultName || trimmed !== event.target.value) {
+                                updateNodeCustomName(key, trimmed === defaultName ? '' : trimmed)
+                              }
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                              if (event.key === 'Enter') event.currentTarget.blur()
+                              if (event.key === 'Escape') {
+                                updateNodeCustomName(key, '')
+                                event.currentTarget.blur()
+                              }
+                            }}
+                          />
+                          {hasCustomName && !saving && (
+                            <button
+                              type="button"
+                              className="um-node-name-reset"
+                              title="恢复默认名称"
+                              aria-label={`恢复 ${defaultName} 默认名称`}
+                              onClick={() => updateNodeCustomName(key, '')}
+                            >
+                              <RotateCcw />
+                            </button>
+                          )}
+                        </div>
+                        {item?.enabled === false ? <span className="um-access-node-off">停用</span> : null}
+                      </div>
+                      <div className="um-node-mobile-name">
+                        <span className="um-node-name-text" title={displayName}>{displayName}</span>
+                        {item?.enabled === false ? <span className="um-access-node-off">停用</span> : null}
+                      </div>
+                    </td>
+                    <td className="col-addr">
+                      <span className="um-node-addr mono" title={address}>{address}</span>
+                    </td>
+                    <td className="col-ops is-center">
+                      <Button
+                        size="small"
+                        type="text"
+                        className="um-node-mobile-rename"
+                        icon={<Pencil />}
+                        title="重命名"
+                        aria-label={`重命名 ${defaultName}`}
+                        disabled={saving}
+                        onClick={() => setMobileRename({ key, defaultName, value: orderItem.custom_name ?? '' })}
+                      />
+                      <Button
+                        size="small"
+                        type="text"
+                        className="um-node-delete-btn"
+                        icon={<Trash2 />}
+                        title="取消分配"
+                        aria-label={`移除 ${defaultName}`}
+                        disabled={saving}
+                        onClick={() => setIDs(orderItem.node_type, [orderItem.node_id], false)}
+                      />
+                    </td>
+                  </tr>
+                )
+              })}
+
+              {forwards.map((f) => {
+                const matched = serverInboundByKey.get(`${f.server_id}:${f.inbound_tag}`)
+                const proto = matched?.protocol ? (nodeTypeLabel[matched.protocol] || matched.protocol) : '转发'
+                const addr = matched?.address || `${f.server_name} / ${f.inbound_tag}`
+                const label = f.node_name || `${f.server_name} → ${f.outbound_tag}`
+                return (
+                  <tr key={`fwd:${f.id}`}>
+                    <td className="col-drag">
+                      <span className="um-node-drag-placeholder" aria-hidden="true">—</span>
+                    </td>
+                    <td className="col-proto">
+                      <div className="um-node-proto">
+                        <span className="ui-tag">{proto}</span>
+                        <span className="um-node-proto-sub is-chain">{f.outbound_tag}</span>
+                        <span className="um-node-mobile-addr mono">{addr}</span>
+                      </div>
+                    </td>
+                    <td className="col-name">
+                      <span className="um-node-name-static">
+                        <Link className="entity-link um-node-name-text" to={`/admin/servers/${f.server_id}/inbounds`} title={label}>
+                          {label}
+                        </Link>
+                        {!f.enabled && <span className="um-access-node-off">未生效</span>}
+                      </span>
+                    </td>
+                    <td className="col-addr">
+                      <span className="um-node-addr mono" title={addr}>{addr}</span>
+                    </td>
+                    <td className="col-ops is-center">
+                      {onDeleteForward && (
+                        <Button
+                          size="small"
+                          type="text"
+                          className="um-node-delete-btn"
+                          icon={<Trash2 />}
+                          title="删除转发"
+                          aria-label={`删除转发 ${f.node_name || f.id}`}
+                          onClick={() => onDeleteForward(f)}
+                        />
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+
+              {outbounds.map((ob) => (
+                <tr key={`outbound:${ob.id}`}>
+                  <td className="col-drag">
+                    <span className="um-node-drag-placeholder" aria-hidden="true">—</span>
+                  </td>
+                  <td className="col-proto">
+                    <div className="um-node-proto">
+                      <span className="ui-tag">落地</span>
+                    </div>
+                  </td>
+                  <td className="col-name">
+                    <span className="um-node-name-static">
+                      <span className="um-node-name-text is-muted mono">私有落地 #{ob.id}</span>
+                    </span>
+                  </td>
+                  <td className="col-addr">
+                    <span className="um-node-addr mono">—</span>
+                  </td>
+                  <td className="col-ops is-center">
+                    {onDeleteOutbound && (
+                      <Button
+                        size="small"
+                        type="text"
+                        className="um-node-delete-btn"
+                        icon={<Trash2 />}
+                        title="删除落地节点"
+                        aria-label={`删除私有出站 #${ob.id}`}
+                        onClick={() => onDeleteOutbound(ob)}
+                      />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     )
   }
 
   const managedCount = managedGroups.reduce((sum, group) => sum + group.items.length, 0)
   const customCount = customGroups.reduce((sum, group) => sum + group.items.length, 0)
-  const view = activeTab === 'order' ? 'order' : activeNodeTab
   const activeGroups = activeNodeTab === 'managed' ? managedGroups : customGroups
 
   return (
     <div className="um-access-editor">
       <RequestState loading={accessLoading} error={accessError} hasData={accessLoaded} onRetry={() => setRetryKey((value) => value + 1)}>
-        <Pills
-          label="节点分配视图"
-          active={view}
-          onChange={(key) => {
-            if (key === 'order') {
-              setActiveTab('order')
-            } else {
-              setActiveTab('nodes')
-              setActiveNodeTab(key as 'managed' | 'custom')
-            }
-          }}
-          items={[
-            { key: 'order', label: '已分配', count: nodeOrder.length },
-            { key: 'managed', label: '面板节点', count: managedCount },
-            { key: 'custom', label: '外部节点', count: customCount },
-          ]}
-          actions={view !== 'order' && allGroupKeys.length > 1 ? (
-            <Button size="small" type="text" icon={allCollapsed ? <ChevronDown /> : <ChevronRight />} onClick={toggleAllGroups}>
-              {allCollapsed ? '全部展开' : '全部收起'}
-            </Button>
-          ) : null}
-        />
-        {view === 'order' ? renderNodeOrder() : activeGroups.length === 0 ? (
-          <div className="ui-empty">{allNodeGroups.length === 0 ? '暂无可分配节点' : activeNodeTab === 'managed' ? '暂无面板节点' : '暂无外部节点'}</div>
-        ) : (
-          <div className="um-access-modal-body">{renderGroupSections(activeGroups)}</div>
+        {renderUnifiedTable()}
+        {isDirty && (
+          <footer ref={footerRef} className="um-access-footer um-access-page-footer">
+            <span className="is-dirty" role="status">有未保存更改</span>
+            <div className="um-access-footer-actions">
+              <Button size="small" icon={<Undo2 />} disabled={saving} onClick={discardChanges}>撤销</Button>
+              <Button size="small" type="primary" loading={saving} disabled={accessLoading || !accessLoaded} onClick={() => void save()}>保存更改</Button>
+            </div>
+          </footer>
         )}
-        <footer ref={footerRef} className="um-access-footer um-access-page-footer">
-          <span className={isDirty ? 'is-dirty' : ''} role="status">{isDirty ? '有未保存更改' : '已同步'}</span>
-          <div className="um-access-footer-actions">
-            <Button icon={<Undo2 />} disabled={!isDirty || saving} onClick={discardChanges}>撤销</Button>
-            <Button type="primary" loading={saving} disabled={!isDirty || accessLoading || !accessLoaded} onClick={() => void save()}>保存更改</Button>
-          </div>
-        </footer>
       </RequestState>
+
+      <Modal
+        title="分配节点"
+        width={MODAL_LG}
+        open={assignOpen}
+        onCancel={() => onAssignClose?.()}
+        footer={
+          <div className="um-assign-modal-foot">
+            <span className="muted">已选 {nodeOrder.length} 个节点</span>
+            <Button type="primary" onClick={() => onAssignClose?.()}>完成</Button>
+          </div>
+        }
+      >
+        <div className="um-assign-modal-content">
+          <Pills
+            label="节点来源"
+            active={activeNodeTab}
+            onChange={(key) => setActiveNodeTab(key as 'managed' | 'custom')}
+            items={[
+              { key: 'managed', label: '面板节点', count: managedCount },
+              { key: 'custom', label: '外部节点', count: customCount },
+            ]}
+            actions={allGroupKeys.length > 1 ? (
+              <Button size="small" type="text" icon={allCollapsed ? <ChevronDown /> : <ChevronRight />} onClick={toggleAllGroups}>
+                {allCollapsed ? '全部展开' : '全部收起'}
+              </Button>
+            ) : null}
+          />
+          {activeGroups.length === 0 ? (
+            <div className="ui-empty">{allNodeGroups.length === 0 ? '暂无可分配节点' : activeNodeTab === 'managed' ? '暂无面板节点' : '暂无外部节点'}</div>
+          ) : (
+            <div className="um-access-modal-body um-assign-modal-scroll">{renderGroupSections(activeGroups)}</div>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        title="重命名节点"
+        width={MODAL_SM}
+        open={Boolean(mobileRename)}
+        onCancel={() => setMobileRename(null)}
+        onOk={submitMobileRename}
+        okText="确定"
+        cancelText="取消"
+      >
+        {mobileRename && (
+          <div className="um-rename-modal-body">
+            <Input
+              autoFocus
+              allowClear
+              placeholder={mobileRename.defaultName}
+              aria-label={`自定义 ${mobileRename.defaultName} 的节点名称`}
+              value={mobileRename.value}
+              maxLength={128}
+              onChange={(event) => setMobileRename({ ...mobileRename, value: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  submitMobileRename()
+                }
+              }}
+            />
+            <div className="um-rename-modal-hint">默认名称：{mobileRename.defaultName}</div>
+          </div>
+        )}
+      </Modal>
+
       <span id="access-sort-help" className="sr-only">使用上方向键或下方向键调整节点顺序</span>
       <div className="sr-only" aria-live="polite" aria-atomic="true">{sortAnnouncement}</div>
     </div>

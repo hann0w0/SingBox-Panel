@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, Form, Input, InputNumber, Modal, Segmented, Table, message } from '../../../components/kit'
+import { Alert, Form, Grid, Input, InputNumber, Modal, Segmented, message } from '../../../components/kit'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
-import type { User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
+import type { User, UserTrafficInbound, UserTrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
-import { ProtocolTag } from '../servers/ServerTraffic'
+import { formatProtocolShortLabel } from '../../../lib/protocols'
+import { TrafficTrend } from '../servers/ServerTraffic'
 import { RequestState } from '../../../components/RequestState'
 import { MODAL_SM } from '../../../components/kit/modal'
 import { SubscriptionFetchHistory } from './SubscriptionFetchHistory'
+import '../../../styles/server-host.css'
+import '../../../styles/traffic-logs.css'
+import '../../../styles/users.css'
 
 const GIB = 1024 ** 3
 
@@ -118,27 +122,22 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
   </Modal>
 }
 
-const USER_TRAFFIC_RANGES: { label: string; value: UserTrafficRange }[] = [
-  { label: '24 小时', value: '24h' },
-  { label: '7 天', value: '7d' },
-  { label: '30 天', value: '30d' },
-]
-
-// UserTraffic shows traffic attributed to one user. Only inbounds in
-// multi-user mode can tell users apart; single-user inbounds count toward
-// their port totals on the traffic page instead.
+// UserTraffic shows 30-day traffic attributed to one user in overview-style cards:
+// a 30-day usage bar chart alongside per-node traffic breakdown.
 function UserTraffic({ user }: { user: User }) {
-  const [range, setRange] = useState<UserTrafficRange>('24h')
+  const screens = Grid.useBreakpoint()
+  const isMobile = !screens.md
   const [data, setData] = useState<UserTrafficSeries | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
     setError(null)
     setData(null)
-    getUserTraffic(user.id, range, controller.signal)
+    getUserTraffic(user.id, '30d', controller.signal)
       .then((d) => {
         if (!controller.signal.aborted) setData(d)
       })
@@ -149,60 +148,91 @@ function UserTraffic({ user }: { user: User }) {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [user.id, range, reloadKey])
+  }, [user.id, reloadKey])
+
+  const inbounds: UserTrafficInbound[] = data
+    ? [...data.inbounds].sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
+    : []
+
   return (
-    <section className="um-group">
-      <header className="um-group-head">
-        <h4>用量</h4>
-        <Segmented<UserTrafficRange> options={USER_TRAFFIC_RANGES} value={range} onChange={setRange} />
-      </header>
-      <RequestState loading={loading && !data} error={error} hasData={!!data} onRetry={() => setReloadKey((k) => k + 1)}>
-        {data ? (
-          <>
-            <div className="um-mini-stats is-3">
-              <div><span>下载 ↓</span><b className="mono">{formatBytes(data.download)}</b></div>
-              <div><span>上传 ↑</span><b className="mono">{formatBytes(data.upload)}</b></div>
-              <div><span>合计</span><b className="mono">{formatBytes(data.upload + data.download)}</b></div>
-            </div>
-            <Table<UserTrafficInbound>
-              size="small"
-              rowKey={(r) => `${r.server_id}-${r.inbound_id}`}
-              dataSource={data.inbounds}
-              scroll={{ x: 640 }}
-              locale={{ emptyText: '暂无记录' }}
-              columns={[
-                {
-                  title: '主机',
-                  dataIndex: 'server_name',
-                  width: 150,
-                  ellipsis: true,
-                  render: (v: string, r) => (
-                    v
-                      ? (!r.deleted && r.server_id ? <Link className="entity-link" to={`/admin/servers/${r.server_id}`}>{v}</Link> : v)
-                      : (r.deleted ? <span className="faint">已删除</span> : '—')
-                  ),
-                },
-                { title: '协议', dataIndex: 'type', width: 110, render: (v: string) => v ? <ProtocolTag type={v} /> : '—' },
-                { title: '端口', dataIndex: 'port', width: 80, render: (v: number, r) => v ? <span className="mono" title={r.tag}>{v}</span> : '—' },
-                { title: '下载', dataIndex: 'download', width: 100, align: 'right', sorter: (a, b) => a.download - b.download, render: (v: number) => <span className="mono">{formatBytes(v)}</span> },
-                { title: '上传', dataIndex: 'upload', width: 100, align: 'right', sorter: (a, b) => a.upload - b.upload, render: (v: number) => <span className="mono muted">{formatBytes(v)}</span> },
-                { title: '合计', key: 'total', width: 100, align: 'right', sorter: (a, b) => a.upload + a.download - b.upload - b.download, render: (_: unknown, r) => <span className="mono um-strong">{formatBytes(r.upload + r.download)}</span> },
-              ]}
+    <RequestState loading={loading && !data} error={error} hasData={!!data} onRetry={() => setReloadKey((k) => k + 1)}>
+      <div className="sh-two-col um-history-cards">
+        <section className="sh-card tr-panel" aria-label="近 30 天用量">
+          <div className="sh-card-head">
+            <h3>近 30 天用量</h3>
+            {data && (
+              <div className="um-history-totals mono">
+                <span title="下载">↓ {formatBytes(data.download)}</span>
+                <span title="上传">↑ {formatBytes(data.upload)}</span>
+                <strong title="合计">{formatBytes(data.upload + data.download)}</strong>
+              </div>
+            )}
+          </div>
+          {data && data.points.length > 0 ? (
+            <TrafficTrend
+              points={data.points}
+              range="30d"
+              stepSeconds={data.step_seconds}
+              mode="usage"
+              height={isMobile ? 172 : 250}
             />
-          </>
-        ) : null}
-      </RequestState>
-    </section>
+          ) : (
+            <div className="tr-chart-empty">暂无流量数据</div>
+          )}
+        </section>
+
+        <section className="sh-card" aria-label="节点流量">
+          <div className="sh-card-head">
+            <h3>节点流量</h3>
+            {inbounds.length > 0 && <span className="um-history-meta">{inbounds.length} 个节点</span>}
+          </div>
+          {inbounds.length > 0 ? (
+            <div className="sh-port-scroll">
+              <table className="sh-port-table um-node-traffic-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '26%' }}>主机</th>
+                    <th style={{ width: '17%' }}>协议</th>
+                    <th className="is-num col-sub-stat" style={{ width: '19%' }}>下载</th>
+                    <th className="is-num col-sub-stat" style={{ width: '19%' }}>上传</th>
+                    <th className="is-num" style={{ width: '19%' }}>合计</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {inbounds.map((r) => (
+                    <tr key={`${r.server_id}-${r.inbound_id}`}>
+                      <td className="sh-port-name" title={r.server_name || (r.deleted ? '已删除' : '')}>
+                        {r.server_name
+                          ? (!r.deleted && r.server_id ? <Link className="entity-link" to={`/admin/servers/${r.server_id}`}>{r.server_name}</Link> : r.server_name)
+                          : (r.deleted ? <span className="faint">已删除</span> : '—')}
+                      </td>
+                      <td>{r.type ? <span className="ui-tag" title={r.type}>{formatProtocolShortLabel(r.type)}</span> : '—'}</td>
+                      <td className="is-num col-sub-stat">{formatBytes(r.download)}</td>
+                      <td className="is-num is-muted col-sub-stat">{formatBytes(r.upload)}</td>
+                      <td className="is-num is-strong">{formatBytes(r.upload + r.download)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="sh-port-empty">暂无记录</div>
+          )}
+        </section>
+      </div>
+    </RequestState>
   )
 }
 
 export function SubscriptionHistory({ user, open, onClose }: { user: User | null; open: boolean; onClose: () => void }) {
   return (
     <Modal title={user ? `${user.email} · 使用记录` : ''} open={open} onCancel={onClose} footer={null} width={960} className="um-modal um-history-modal">
-      {open && user && <>
-        <UserTraffic key={`traffic:${user.id}`} user={user} />
-        <SubscriptionFetchHistory key={user.id} userID={user.id} />
-      </>}
+      {open && user && (
+        <div className="um-history-stack">
+          <UserTraffic key={`traffic:${user.id}`} user={user} />
+          <SubscriptionFetchHistory key={user.id} userID={user.id} />
+        </div>
+      )}
     </Modal>
   )
 }

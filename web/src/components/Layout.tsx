@@ -3,13 +3,13 @@ import { Dropdown, Form, Input, Modal, message } from './kit'
 import type { MenuProps } from './kit'
 import { Check, Monitor, Download, ChevronDown, KeyRound, LogOut, Moon, Sun } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { changeMyPassword, errMsg, listServers, logoutSession } from '../lib/api'
+import { changeMyPassword, errMsg, listServers, listUsers, logoutSession } from '../lib/api'
 import { MODAL_SM } from './kit/modal'
 import { useAuth } from '../lib/store'
 import { useInstallPrompt } from '../lib/pwa'
 import { getConsolePalette, parseConsoleTheme } from '../lib/theme'
 import { useThemePreference } from '../lib/themePreference'
-import type { Server } from '../lib/types'
+import type { Server, User } from '../lib/types'
 import logoLight from '../assets/logo.svg'
 import logoDark from '../assets/logo-dark.svg'
 
@@ -49,6 +49,55 @@ function ServerSwitcher({ id, onPick }: { id: number | null; onPick: (id: number
       <button type="button" className="app-switch" aria-label="切换服务器">
         <i className={`app-dot${current && !current.online ? ' is-off' : ''}`} />
         <span className="app-switch-name">{current?.name ?? (failed ? '服务器' : '…')}</span>
+        <ChevronDown className="app-switch-chev" />
+      </button>
+    </Dropdown>
+  </>
+}
+
+/** Breadcrumb user switcher shown while viewing one user detail page. */
+function UserSwitcher({ id, onPick, onAll }: { id: number; onPick: (id: number) => void; onAll: () => void }) {
+  const [users, setUsers] = useState<User[]>([])
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setFailed(false)
+    listUsers(controller.signal).then(setUsers).catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [attempt, id])
+  const current = users.find((u) => u.id === id)
+  const items: MenuProps['items'] = users.length
+    ? [
+      ...users.map((u) => ({
+        key: String(u.id),
+        label: (
+          <span className="app-switch-item">
+            <i className={`app-dot${u.enabled ? '' : ' is-off'}`} />
+            {u.email}
+            {u.id === id && <Check className="app-switch-check" />}
+          </span>
+        ),
+      })),
+      { type: 'divider' as const },
+      { key: 'all', label: '全部用户' },
+    ]
+    : [{ key: 'empty', disabled: true, label: failed ? '加载失败，请重试' : '加载中…' }]
+  return <>
+    <span className="app-crumb-sep" aria-hidden="true">/</span>
+    <Dropdown
+      onOpenChange={(open) => { if (open) setAttempt((n) => n + 1) }}
+      menu={{
+        items,
+        onClick: ({ key }) => {
+          if (key === 'all') onAll()
+          else if (key !== 'empty') onPick(Number(key))
+        },
+      }}
+    >
+      <button type="button" className="app-switch" aria-label="切换用户">
+        <i className={`app-dot${current && !current.enabled ? ' is-off' : ''}`} />
+        <span className="app-switch-name">{current?.email ?? (failed ? '用户' : '…')}</span>
         <ChevronDown className="app-switch-chev" />
       </button>
     </Dropdown>
@@ -191,19 +240,22 @@ export default function AppLayout() {
   const { pathname } = useLocation()
   const admin = user?.role === 'admin'
   const navigate = useNavigate()
-  const serverMatch = pathname.match(/^\/admin\/servers\/(\d+)(?:\/|$)/)
+  const serverMatch = admin ? pathname.match(/^\/admin\/servers\/(\d+)(?:\/|$)/) : null
+  const userMatch = admin ? pathname.match(/^\/admin\/users\/(\d+)(?:\/|$)/) : null
+  const hasCrumb = Boolean(serverMatch || userMatch)
   const home = admin ? '/admin/servers' : '/dashboard'
   const pageKey = pathname.split('/').slice(0, 4).join('/')
   useEffect(() => { window.scrollTo(0, 0) }, [pageKey])
 
   return <div className="app-shell">
     <header className="app-header">
-      <div className={`app-bar${serverMatch ? ' has-crumb' : ''}`}>
+      <div className={`app-bar${hasCrumb ? ' has-crumb' : ''}`}>
         <Link to={home} className="app-brand"><BrandMark className="app-logo" /><span className="app-brand-name">SingBox Panel</span></Link>
         {serverMatch && <ServerSwitcher id={Number(serverMatch[1])} onPick={(next) => {
           const section = pathname.split('/')[4]
           navigate(`/admin/servers/${next}${section ? `/${section}` : ''}`)
         }} />}
+        {userMatch && <UserSwitcher id={Number(userMatch[1])} onPick={(next) => navigate(`/admin/users/${next}`)} onAll={() => navigate('/admin/users')} />}
         <div className="app-bar-right">
           <AccountBar scope={admin ? 'admin' : 'user'} />
         </div>

@@ -103,11 +103,13 @@ export const TrafficTrend = memo(function TrafficTrend({
   range,
   stepSeconds,
   mode,
+  height: heightProp = 250,
 }: {
   points: TrafficPoint[]
   range: TrafficRange
   stepSeconds: number
   mode: TrafficChartMode
+  height?: number
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -124,7 +126,7 @@ export const TrafficTrend = memo(function TrafficTrend({
     return () => observer.disconnect()
   }, [])
 
-  const height = 250
+  const height = heightProp
   const left = width < 260 ? 44 : 56
   const right = width < 260 ? 18 : 26
   const top = 18

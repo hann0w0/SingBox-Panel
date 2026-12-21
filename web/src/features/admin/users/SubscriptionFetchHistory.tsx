@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Collapsible } from 'radix-ui'
 import { ChevronDown, ChevronsUpDown, Clock3, History, MapPin } from 'lucide-react'
 import dayjs from 'dayjs'
-import { Button, Input, Segmented } from '../../../components/kit'
+import { Button } from '../../../components/kit'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu'
 import { RegionFlag } from '../../../components/RegionFlag'
 import { RequestState } from '../../../components/RequestState'
@@ -12,9 +12,7 @@ import type { UserTrafficRange } from '../../../lib/types'
 import { relativeTime } from '../../../lib/util'
 import '../../../styles/subscription-history.css'
 
-const ranges: { label: string; value: UserTrafficRange }[] = [
-  { label: '24 小时', value: '24h' }, { label: '7 天', value: '7d' }, { label: '30 天', value: '30d' },
-]
+const FETCH_RANGE: UserTrafficRange = '7d'
 const sortOptions = [{ value: 'recent', label: '最近拉取' }, { value: 'count', label: '拉取次数' }] as const
 
 export function subscriptionLocationLabel(geo?: SubscriptionIPLocation): string {
@@ -90,28 +88,31 @@ function IPEntry({ group, geo, userID, range, until, onRetry }: { group: Subscri
 }
 
 export function SubscriptionFetchHistory({ userID }: { userID: number }) {
-  const [range, setRange] = useState<UserTrafficRange>('30d')
   const [data, setData] = useState<SubscriptionHistorySummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [geos, setGeos] = useState<Record<string, SubscriptionIPLocation | undefined>>({})
-  const [filter, setFilter] = useState('')
   const [sort, setSort] = useState<'recent' | 'count'>('recent')
   const [visible, setVisible] = useState(50)
   const retryRequests = useRef(new Map<string, AbortController>())
   useEffect(() => () => { retryRequests.current.forEach(controller => controller.abort()) }, [])
+  const prevUserIDRef = useRef(userID)
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true); setError(null); setData(null); setVisible(50)
-    getUserSubFetches(userID, range, controller.signal)
+    setLoading(true); setError(null); setVisible(50)
+    if (prevUserIDRef.current !== userID) {
+      prevUserIDRef.current = userID
+      setData(null)
+    }
+    getUserSubFetches(userID, FETCH_RANGE, controller.signal)
       .then(value => { if (!controller.signal.aborted) setData(value) })
       .catch(cause => { if (!controller.signal.aborted) setError(errMsg(cause)) })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [userID, range, reload])
-  const groups = useMemo(() => (data?.ips || []).filter(group => `${group.ip} ${group.client} ${subscriptionLocationLabel(geos[group.ip])} ${geos[group.ip]?.organization || ''}`.toLowerCase().includes(filter.trim().toLowerCase()))
-    .sort((a, b) => sort === 'count' ? b.fetches - a.fetches || Date.parse(b.last_seen) - Date.parse(a.last_seen) : Date.parse(b.last_seen) - Date.parse(a.last_seen)), [data, filter, sort, geos])
+  }, [userID, reload])
+  const groups = useMemo(() => [...(data?.ips || [])]
+    .sort((a, b) => sort === 'count' ? b.fetches - a.fetches || Date.parse(b.last_seen) - Date.parse(a.last_seen) : Date.parse(b.last_seen) - Date.parse(a.last_seen)), [data, sort])
   // Include both the source page and displayed rows so sorting/search cannot
   // leave a visible IP outside the lookup queue. Never query all rows at once.
   const addresses = [...new Set([...(data?.ips.slice(0, visible) || []), ...groups.slice(0, visible)].map(group => group.ip))].sort().join(',')
@@ -142,11 +143,12 @@ export function SubscriptionFetchHistory({ userID }: { userID: number }) {
       if (!controller.signal.aborted) setGeos(previous => ({ ...previous, [ip]: { ip, status: 'error' } }))
     } finally { retryRequests.current.delete(ip) }
   }
-  return <section className="um-group sh-history-section">
-    <header className="um-group-head"><div className="sh-heading"><h4>订阅拉取</h4>{data && <span className="sh-section-meta" aria-live="polite">{data.total.toLocaleString('zh-CN')} 次拉取 · {data.ips.length} 个 IP</span>}</div></header>
-    <div className="sh-history-toolbar"><Segmented options={ranges} value={range} onChange={setRange} /></div>
-    <div className="sh-history-search">
-      <Input aria-label="筛选 IP、地区或客户端" placeholder="筛选 IP、地区或客户端" value={filter} onChange={event => { setFilter(event.target.value); setVisible(50) }} />
+  return <section className="sh-card sh-history-section">
+    <div className="sh-card-head sh-history-card-head">
+      <div className="sh-heading">
+        <h3>近 7 天订阅拉取</h3>
+        {data && <span className="sh-section-meta" aria-live="polite">{data.total.toLocaleString('zh-CN')} 次拉取 · {data.ips.length} 个 IP</span>}
+      </div>
       <div className="sh-sort-control"><span>排序</span><DropdownMenu><DropdownMenuTrigger asChild><Button type="text" size="small" className="sh-sort-trigger" aria-label={`排序：${sortOptions.find(option => option.value === sort)?.label}`}>{sortOptions.find(option => option.value === sort)?.label}<ChevronsUpDown size={14} /></Button></DropdownMenuTrigger>
         <DropdownMenuContent className="ui-dropdown ui-dropdown-menu sh-sort-menu" align="end" aria-label="排序方式"><DropdownMenuRadioGroup value={sort} onValueChange={value => { if (value === 'recent' || value === 'count') setSort(value) }}>{sortOptions.map(option => <DropdownMenuRadioItem key={option.value} value={option.value}>{option.label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent>
       </DropdownMenu></div>
@@ -154,7 +156,7 @@ export function SubscriptionFetchHistory({ userID }: { userID: number }) {
     <RequestState loading={loading} error={error} hasData={!!data} onRetry={() => setReload(value => value + 1)}>
       {data && <div className="sh-ip-list">
         <div className="sh-ip-table-head" aria-hidden="true"><span>来源 IP</span><span>IP 位置 / 网络</span><span>最近客户端</span><span>最近拉取</span><span>拉取次数</span><span /></div>
-        {groups.length ? groups.slice(0, visible).map(group => <IPEntry key={`${data.until}:${group.ip}`} group={group} geo={geos[group.ip] || (group.ip ? undefined : { ip: '', status: 'unknown' })} userID={userID} range={range} until={data.until} onRetry={() => void retry(group.ip)} />) : <div className="sh-empty-state"><History size={20} /><strong>{filter ? '没有匹配的拉取记录' : '暂无拉取记录'}</strong>{filter && <Button type="text" onClick={() => setFilter('')}>清除筛选</Button>}</div>}
+        {groups.length ? groups.slice(0, visible).map(group => <IPEntry key={`${data.until}:${group.ip}`} group={group} geo={geos[group.ip] || (group.ip ? undefined : { ip: '', status: 'unknown' })} userID={userID} range={FETCH_RANGE} until={data.until} onRetry={() => void retry(group.ip)} />) : <div className="sh-empty-state"><History size={20} /><strong>暂无拉取记录</strong></div>}
       </div>}
       {data && visible < groups.length && <Button type="text" className="sh-more-records" onClick={() => setVisible(value => value + 50)}>加载更多 IP</Button>}
     </RequestState>

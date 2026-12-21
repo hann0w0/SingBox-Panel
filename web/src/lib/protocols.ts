@@ -72,6 +72,32 @@ export function formatProtocolLabel(type?: string | null): string {
   return PROTOCOL_LABELS[key] ?? key
 }
 
+export const PROTOCOL_SHORT_LABELS: Record<string, string> = {
+  shadowsocks: 'SS',
+  ss: 'SS',
+  socks: 'SOCKS5',
+  socks5: 'SOCKS5',
+  http: 'HTTP',
+  https: 'HTTP',
+  vless: 'VLESS',
+  vmess: 'VMess',
+  trojan: 'Trojan',
+  hysteria2: 'HY2',
+  hy2: 'HY2',
+  hysteria: 'HY',
+  hy1: 'HY',
+  mixed: 'Mixed',
+  tuic: 'TUIC',
+  anytls: 'AnyTLS',
+  snell: 'Snell',
+}
+
+export function formatProtocolShortLabel(type?: string | null): string {
+  const key = (type ?? '').trim().toLowerCase()
+  if (!key) return ''
+  return PROTOCOL_SHORT_LABELS[key] ?? formatProtocolLabel(key)
+}
+
 export function toProtocolOptions<T extends string>(types: readonly T[]): { value: T; label: string }[] {
   return types.map((value) => ({
     value,

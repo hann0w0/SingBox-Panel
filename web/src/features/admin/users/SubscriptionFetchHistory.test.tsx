@@ -27,12 +27,12 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('subscription IP history', () => {
-  it('shows full server counts without fetching details or restoring removed annotations', async () => {
+  it('shows 7-day summary counts without fetching details or restoring removed annotations', async () => {
     mount()
     await screen.findByText('6,003 次拉取 · 2 个 IP')
     expect(screen.getAllByRole('button', { name: /展开.*次拉取记录/ })).toHaveLength(2)
     expect(getUserSubFetchDetails).not.toHaveBeenCalled()
-    expect(getUserSubFetches).toHaveBeenCalledWith(2, '30d', expect.any(AbortSignal))
+    expect(getUserSubFetches).toHaveBeenCalledWith(2, '7d', expect.any(AbortSignal))
     expect(screen.queryByText(/保留|位置来自|演示用量|仅供参考|GeoJS/)).toBeNull()
     expect(document.querySelector('select')).toBeNull()
   })
@@ -40,7 +40,7 @@ describe('subscription IP history', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: '展开 1.1.1.1 的 6000 次拉取记录' }))
     await screen.findByRole('button', { name: /显示更多/ })
-    expect(getUserSubFetchDetails).toHaveBeenLastCalledWith(2, { ip: '1.1.1.1', range: '30d', until, limit: 6, before: undefined }, expect.any(AbortSignal))
+    expect(getUserSubFetchDetails).toHaveBeenLastCalledWith(2, { ip: '1.1.1.1', range: '7d', until, limit: 6, before: undefined }, expect.any(AbortSignal))
     let resolve!: (value: { fetches: typeof row[]; next_cursor: string; until: string }) => void
     vi.mocked(getUserSubFetchDetails).mockImplementationOnce(() => new Promise(done => { resolve = done }))
     const more = screen.getByRole('button', { name: /显示更多/ })
@@ -64,15 +64,6 @@ describe('subscription IP history', () => {
     await waitFor(() => expect(document.querySelectorAll('tbody tr')).toHaveLength(2))
     expect(getUserSubFetchDetails).toHaveBeenLastCalledWith(2, expect.objectContaining({ before: 'next' }), expect.any(AbortSignal))
   })
-  it('changes period, cancels old details, and uses only the latest summary', async () => {
-    mount()
-    await screen.findByText('6,003 次拉取 · 2 个 IP')
-    vi.mocked(getUserSubFetches).mockResolvedValueOnce({ ...summary, total: 3, ips: [summary.ips[1]] })
-    fireEvent.click(screen.getByRole('radio', { name: '24 小时' }))
-    await screen.findByText('3 次拉取 · 1 个 IP')
-    expect(getUserSubFetches).toHaveBeenLastCalledWith(2, '24h', expect.any(AbortSignal))
-    expect(screen.queryByText('1.1.1.1')).toBeNull()
-  })
   it('displays location failure without hiding records and supports retry', async () => {
     vi.mocked(getUserSubFetchLocation).mockResolvedValue({ ip: '1.1.1.1', status: 'error' })
     mount()
@@ -82,18 +73,6 @@ describe('subscription IP history', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试查询' }))
     await screen.findByText('中国 · Shanghai')
     expect(screen.getByText('6,003 次拉取 · 2 个 IP')).toBeTruthy()
-  })
-  it('filters by IP or resolved location and clears empty results', async () => {
-    vi.mocked(getUserSubFetchLocation).mockImplementation(async (_, ip) => ({ ip, status: 'ok', country_code: ip === '1.1.1.1' ? 'CN' : 'US' }))
-    mount()
-    await screen.findByText('中国')
-    const input = screen.getByRole('textbox', { name: '筛选 IP、地区或客户端' })
-    fireEvent.change(input, { target: { value: '中国' } })
-    expect(screen.getAllByRole('button', { name: /展开.*次拉取记录/ })).toHaveLength(1)
-    fireEvent.change(input, { target: { value: 'no-match' } })
-    expect(screen.getByText('没有匹配的拉取记录')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
-    expect(screen.getAllByRole('button', { name: /展开.*次拉取记录/ })).toHaveLength(2)
   })
   it('uses the shared accessible sort menu', async () => {
     mount()

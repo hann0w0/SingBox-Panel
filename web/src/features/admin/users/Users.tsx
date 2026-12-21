@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Alert, Button, Table } from '../../../components/kit'
+import { Alert, Button, Modal, Table, message } from '../../../components/kit'
 import type { ColumnsType } from '../../../components/kit'
-import { ChevronRight } from 'lucide-react'
-import { errMsg, isCanceledRequest, listCustomNodes, listServers, listUsers } from '../../../lib/api'
+import { Pencil, Trash2 } from 'lucide-react'
+import { deleteUser, errMsg, isCanceledRequest, listCustomNodes, listServers, listUsers } from '../../../lib/api'
 import type { CustomNode } from '../../../lib/api'
+import { useAuth } from '../../../lib/store'
 import type { Server, User } from '../../../lib/types'
 import { formatBytes, relativeTime } from '../../../lib/util'
 import { RequestState } from '../../../components/RequestState'
+import { UserAccountDialog } from './UserDialogs'
 import '../../../styles/users.css'
 
 export default function Users() {
   const navigate = useNavigate()
+  const currentUser = useAuth((state) => state.user)
   const [users, setUsers] = useState<User[]>([])
+  const [editingUser, setEditingUser] = useState<User | null>(null)
   const [nodes, setNodes] = useState<CustomNode[]>([])
   const [servers, setServers] = useState<Server[]>([])
   const [loading, setLoading] = useState(false)
@@ -127,6 +131,23 @@ export default function Users() {
     }
   }, [])
 
+  const removeUser = (u: User) => Modal.confirm({
+    title: '删除用户',
+    content: `确认删除「${u.email}」？订阅和节点访问权限将失效，删除后无法恢复。`,
+    okText: '删除',
+    okType: 'danger',
+    onOk: async () => {
+      await deleteUser(u.id)
+      message.success('已删除用户')
+      load()
+    },
+  })
+
+  const savedUser = (updated: User) => {
+    setUsers((prev) => prev.map((item) => (item.id === updated.id ? { ...item, ...updated, traffic_quota: updated.traffic_quota ?? null } : item)))
+    if (currentUser?.id === updated.id) useAuth.getState().setUser(updated)
+  }
+
   const lastActive = (u: User) => {
     const login = u.last_login_at ? new Date(u.last_login_at).getTime() : 0
     const sub = u.last_sub_at ? new Date(u.last_sub_at).getTime() : 0
@@ -154,22 +175,20 @@ export default function Users() {
       render: (_, u) => {
         // Panel nodes by server, external nodes by group; no per-node detail.
         const chips = [
-          ...(serverRefsByUser.get(u.id) ?? []).map((srv) => ({ key: `s-${srv.id}`, label: srv.name, to: `/admin/servers/${srv.id}`, external: false })),
-          ...(externalGroupsByUser.get(u.id) ?? []).map(([group]) => ({ key: `g-${group}`, label: group, to: '/admin/external-nodes', external: true })),
+          ...(serverRefsByUser.get(u.id) ?? []).map((srv) => ({ key: `s-${srv.id}`, label: srv.name, external: false })),
+          ...(externalGroupsByUser.get(u.id) ?? []).map(([group]) => ({ key: `g-${group}`, label: group, external: true })),
         ]
         if (!chips.length) return <span className="faint">未分配</span>
         const shown = chips.slice(0, 3)
         return (
           <span className="um-chips" title={chips.map((c) => c.label).join('、')}>
             {shown.map((c) => (
-              <Link
+              <span
                 key={c.key}
-                to={c.to}
-                className={`ui-tag ui-tag-link${c.external ? ' um-chip-ext' : ''}`}
-                onClick={(event) => event.stopPropagation()}
+                className={`ui-tag${c.external ? ' um-chip-ext' : ''}`}
               >
                 {c.label}
-              </Link>
+              </span>
             ))}
             {chips.length > shown.length && <span className="faint">+{chips.length - shown.length}</span>}
           </span>
@@ -216,11 +235,37 @@ export default function Users() {
       },
     },
     {
-      title: <span className="sr-only">查看详情</span>,
+      title: <span className="sr-only">操作</span>,
       key: 'actions',
-      width: 44,
+      width: 84,
       align: 'right',
-      render: () => <ChevronRight className="um-row-chevron" aria-hidden="true" />,
+      render: (_, u) => (
+        <span className="ui-row-actions" onClick={(event) => event.stopPropagation()}>
+          <Button
+            size="small"
+            type="text"
+            icon={<Pencil className="size-3.5" />}
+            title="编辑用户"
+            aria-label={`编辑 ${u.email}`}
+            onClick={() => setEditingUser(u)}
+          />
+          {u.role !== 'admin' ? (
+            <Button
+              size="small"
+              type="text"
+              className="um-detail-delete-btn"
+              icon={<Trash2 className="size-3.5" />}
+              title="删除用户"
+              aria-label={`删除 ${u.email}`}
+              onClick={() => removeUser(u)}
+            />
+          ) : (
+            <span className="um-action-gap" aria-hidden="true">
+              <Button size="small" type="text" tabIndex={-1} icon={<Trash2 className="size-3.5" />} />
+            </span>
+          )}
+        </span>
+      ),
     },
   ]
 
@@ -247,6 +292,7 @@ export default function Users() {
           rowClassName="um-clickable-row"
           onRow={(user) => ({ onClick: (event) => {
             if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || window.getSelection()?.toString()) return
+            if ((event.target as HTMLElement).closest('button, a')) return
             navigate(`/admin/users/${user.id}`)
           } })}
           dataSource={users}
@@ -254,7 +300,7 @@ export default function Users() {
           scroll={{ x: 'max-content' }}
         />
       </RequestState>
-
+      {editingUser && <UserAccountDialog user={editingUser} onClose={() => setEditingUser(null)} onSaved={savedUser} />}
     </>
   )
 }

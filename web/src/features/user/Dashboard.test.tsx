@@ -88,7 +88,7 @@ describe('user subscription dashboard', () => {
     vi.mocked(getMe).mockResolvedValue({ user: { ...user, forwarding_enabled: false }, subscription_url: 'https://panel.example/sub/test' })
     mount()
     await screen.findByText('Tokyo')
-    expect(screen.queryByRole('button', { name: '导入落地' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '导入节点' })).toBeNull()
     expect(screen.queryByRole('button', { name: '新建转发' })).toBeNull()
     expect(screen.queryByRole('button', { name: '转发 Tokyo' })).toBeNull()
     expect(screen.getByText('Tokyo')).toBeTruthy()
@@ -287,7 +287,7 @@ describe('user subscription dashboard', () => {
     vi.mocked(importUserOutbound).mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ outbounds: [] })
     const errorToast = vi.spyOn(message, 'error')
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
     const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
     if (mode === 'subscription') fireEvent.click(within(dialog).getByRole('radio', { name: '订阅导入' }))
     fireEvent.click(within(dialog).getByRole('button', { name: '导入' }))
@@ -374,7 +374,7 @@ describe('user subscription dashboard', () => {
     vi.mocked(importUserOutbound).mockReturnValueOnce(pending.promise)
     const success = vi.spyOn(message, 'success')
     const view = mount()
-    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'vless://uuid@hk.example:443' } })
     fireEvent.click(screen.getByRole('button', { name: '导入' }))
     await waitFor(() => expect(importUserOutbound).toHaveBeenCalledTimes(1))
@@ -410,7 +410,7 @@ describe('user subscription dashboard', () => {
     })
     vi.mocked(importUserOutbound).mockResolvedValue({ outbounds: [{ id: 10, tag: 'HK-Confirmed', type: 'vless', remark: '' }] })
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
     const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
 
     const uri = 'vless://11111111-1111-1111-1111-111111111111@hk.example.com:8443#HK-Original'
@@ -432,7 +432,7 @@ describe('user subscription dashboard', () => {
   it('creates a manual private outbound from the 手动配置 mode', async () => {
     vi.mocked(createUserOutbound).mockResolvedValue({ id: 12, tag: 'manual-vless', type: 'vless', remark: '' })
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    fireEvent.click(await screen.findByRole('button', { name: '导入节点' }))
     const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
 
     fireEvent.click(within(dialog).getByRole('radio', { name: '手动配置' }))

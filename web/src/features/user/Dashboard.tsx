@@ -363,7 +363,7 @@ export default function Dashboard() {
         <Section title="订阅链接" actions={<Button size="small" onClick={doReset}>重置链接</Button>}><SubscriptionLinks url={subUrl} /><SubscriptionSyncStatus key={subUrl} initial={resetSync} /></Section>
         <Section
           title="节点列表"
-          actions={forwardingEnabled ? <Button size="small" icon={<Plus />} onClick={openImportModal}>导入落地</Button> : undefined}
+          actions={forwardingEnabled ? <Button size="small" onClick={openImportModal}>导入节点</Button> : undefined}
         >
           <RequestState
             loading={listLoading}

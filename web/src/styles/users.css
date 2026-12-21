@@ -110,7 +110,6 @@
 .um-node-delete-btn.ui-btn .lucide, .um-node-mobile-rename.ui-btn .lucide { width: 13.5px; height: 13.5px; }
 
 .um-assign-modal-content { display: flex; flex-direction: column; gap: 12px; }
-.um-assign-modal-scroll { max-height: min(calc(56 * var(--dvh)), 440px); overflow-y: auto; overscroll-behavior: contain; }
 .um-assign-modal-foot { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: 12.5px; }
 .um-rename-modal-body { display: flex; flex-direction: column; gap: 10px; }
 .um-rename-modal-hint { font-size: 12px; color: var(--console-muted); }
@@ -262,6 +261,7 @@
 .um-access-assign-modal .ui-modal-body > .request-state-loading { min-height: min(360px, calc(50 * var(--dvh))); }
 .um-access-assign-modal .ui-modal-body { padding-top: 8px; }
 .um-access-modal-body { display: flex; flex-direction: column; border: 1px solid var(--console-border); border-radius: var(--app-radius); overflow: hidden; }
+.um-access-modal-body.um-assign-modal-scroll { max-height: min(calc(56 * var(--dvh)), 440px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .um-access-modal-group { flex: none; }
 .um-access-modal-group + .um-access-modal-group { margin-top: 12px; }
 .um-access-modal-group-head { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 14px 6px 8px; }

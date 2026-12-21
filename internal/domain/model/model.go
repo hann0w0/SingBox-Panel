@@ -168,6 +168,43 @@ type UserNodeOrder struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// UserServerGrant records an explicit relational grant from a User to a Server.
+// AllInbounds makes server-wide vs per-inbound access explicit instead of
+// relying on an ambiguous empty JSON slice.
+type UserServerGrant struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	UserID      uint      `gorm:"not null;index;uniqueIndex:idx_user_server_grant,priority:1" json:"user_id"`
+	ServerID    uint      `gorm:"not null;index;uniqueIndex:idx_user_server_grant,priority:2" json:"server_id"`
+	AllInbounds bool      `gorm:"not null;default:false" json:"all_inbounds"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// UserInboundGrant records an explicit relational grant from a User to one
+// specific Inbound on a Server.
+type UserInboundGrant struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	UserID    uint      `gorm:"not null;index;uniqueIndex:idx_user_inbound_grant,priority:1" json:"user_id"`
+	ServerID  uint      `gorm:"not null;index;uniqueIndex:idx_user_inbound_grant,priority:2" json:"server_id"`
+	InboundID uint      `gorm:"not null;index;uniqueIndex:idx_user_inbound_grant,priority:3" json:"inbound_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+const (
+	CustomNodeGrantAllow   = "allow"
+	CustomNodeGrantExclude = "exclude"
+)
+
+// UserCustomNodeGrant records a relational audience entry for a CustomNode
+// (either explicit allow or explicit exclude when CustomNode.AllUsers is true).
+type UserCustomNodeGrant struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	UserID       uint      `gorm:"not null;index;uniqueIndex:idx_user_custom_node_grant,priority:1" json:"user_id"`
+	CustomNodeID uint      `gorm:"not null;index;uniqueIndex:idx_user_custom_node_grant,priority:2" json:"custom_node_id"`
+	Mode         string    `gorm:"size:16;not null;default:allow" json:"mode"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 // UserNode is a user-imported landing node decoupled from server-shared
 // Outbounds. It can optionally be emitted directly into the owner's
 // subscription and/or referenced by UserForward entries, where the orchestrator
@@ -739,7 +776,7 @@ type PanelEvent struct {
 // AllModels lists every entity for AutoMigrate.
 func AllModels() []any {
 	return []any{
-		&User{}, &UserNodeOrder{}, &UserNode{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
+		&User{}, &UserNodeOrder{}, &UserNode{}, &UserServerGrant{}, &UserInboundGrant{}, &UserCustomNodeGrant{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
 		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &LatencyTask{}, &LatencyRecord{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{}, &PanelEvent{},
 	}
 }

@@ -512,6 +512,9 @@ func (a *App) updateUserAccess(c *gin.Context) {
 		if err := tx.Model(&user).Select("ServerIDs", "InboundIDs", "UpdatedAt").Updates(&user).Error; err != nil {
 			return err
 		}
+		if err := syncUserAccessGrants(tx, &user); err != nil {
+			return err
+		}
 		var cleanupErr error
 		revokedForwardServers, cleanupErr = cleanupDisallowedUserForwards(tx, &user)
 		if cleanupErr != nil {
@@ -532,6 +535,9 @@ func (a *App) updateUserAccess(c *gin.Context) {
 				nodes[i].UserIDs = setID(nodes[i].UserIDs, user.ID, want)
 			}
 			if err := tx.Model(&nodes[i]).Select("UserIDs", "ExcludedUserIDs", "UpdatedAt").Updates(&nodes[i]).Error; err != nil {
+				return err
+			}
+			if err := syncCustomNodeGrants(tx, &nodes[i]); err != nil {
 				return err
 			}
 		}
@@ -978,6 +984,11 @@ func (a *App) updateUser(c *gin.Context) {
 		err := a.db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Model(&model.User{}).Where("id = ?", u.ID).Select(columns).Updates(&u).Error; err != nil {
 				return err
+			}
+			if accessChanged {
+				if err := syncUserAccessGrants(tx, &u); err != nil {
+					return err
+				}
 			}
 			if req.ForwardingEnabled != nil && !*req.ForwardingEnabled {
 				var forwards []model.UserForward

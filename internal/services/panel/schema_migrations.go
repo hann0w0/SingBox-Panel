@@ -575,6 +575,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "decoupled user landing nodes",
 		up:      migrateUserLandingNodes,
 	},
+	{
+		version: 57,
+		name:    "relational user access grant tables",
+		up:      migrateUserAccessGrants,
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -650,6 +655,7 @@ var migrationReplaySafe = map[uint]bool{
 	54: true,  // AutoMigrate adds server singbox_uptime column with default zero
 	55: true,  // AutoMigrate adds user_forwards.bypass_server_routes column with default false
 	56: true,  // idempotent backfill of private outbounds into decoupled user_nodes table
+	57: true,  // idempotent backfill of user/custom-node JSON grant arrays into relational grant tables
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

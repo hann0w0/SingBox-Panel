@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
-import { createUserForward, createUserOutbound, deleteUserForward, deleteUserOutbound, getMe, getMyTraffic, getSubscriptionSync, getUserForwards, getUserInbounds, getUserNodes, getUserOutbounds, importUserOutbound, previewUserOutbound, resetSub } from '../../lib/api'
+import { createUserForward, createUserOutbound, deleteUserForward, deleteUserOutbound, getMe, getMyTraffic, getSubscriptionSync, getUserForwards, getUserInbounds, getUserNodes, getUserOutbounds, importUserOutbound, previewUserOutbound, renameUserNode, resetSub } from '../../lib/api'
 import type { UserForward, UserInboundOption, UserNode, UserPrivateOutbound } from '../../lib/api'
 import type { User, UserTrafficSeries } from '../../lib/types'
 import { useAuth } from '../../lib/store'
@@ -16,7 +16,7 @@ vi.mock('../../lib/api', async (importOriginal) => ({
   getMe: vi.fn(), getUserNodes: vi.fn(), getUserOutbounds: vi.fn(), getUserInbounds: vi.fn(), getUserForwards: vi.fn(),
   getMyTraffic: vi.fn(), resetSub: vi.fn(), getSubscriptionSync: vi.fn(),
   createUserForward: vi.fn(), deleteUserForward: vi.fn(), deleteUserOutbound: vi.fn(),
-  importUserOutbound: vi.fn(), previewUserOutbound: vi.fn(), createUserOutbound: vi.fn(),
+  importUserOutbound: vi.fn(), previewUserOutbound: vi.fn(), createUserOutbound: vi.fn(), renameUserNode: vi.fn(),
 }))
 vi.mock('../../lib/util', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/util')>(), copyToClipboard: vi.fn(),
@@ -46,12 +46,9 @@ function deferred<T>() {
 }
 const mount = () => render(<TooltipProvider><Dashboard /><DialogHost /></TooltipProvider>)
 const openForward = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: '新建转发' }))
+  fireEvent.click(await screen.findByRole('button', { name: '转发 Tokyo' }))
 }
 const selectForward = async () => {
-  fireEvent.click(screen.getByRole('combobox', { name: /入口节点/ }))
-  fireEvent.click(await screen.findByRole('option', { name: 'Tokyo · vless-in' }))
-  await waitFor(() => expect(screen.getByRole('combobox', { name: /入口节点/ }).textContent).toContain('Tokyo · vless-in'))
   fireEvent.click(screen.getByRole('combobox', { name: /落地节点/ }))
   fireEvent.click(await screen.findByRole('option', { name: outbound.tag }))
   await waitFor(() => expect(screen.getByRole('combobox', { name: /落地节点/ }).textContent).toContain(outbound.tag))
@@ -100,18 +97,33 @@ describe('user subscription dashboard', () => {
     expect(getUserForwards).not.toHaveBeenCalled()
   })
 
-  it('shows the signed-in user usage and unified node pool including private landing nodes', async () => {
+  it('shows the unified 5-column node table including private landing nodes without a usage section', async () => {
     vi.mocked(getUserOutbounds).mockResolvedValue([
-      { id: 1, tag: 'HK 家宽', type: 'vless', remark: '' },
+      { id: 1, tag: 'HK 家宽', type: 'snell', server: 'hkt.example', port: 40068, remark: '', params: { 服务器: 'hkt.example', 端口: '40068', 协议: 'snell', PSK: 'secret-psk' } },
     ])
     mount()
-    expect(await screen.findByRole('heading', { name: '用量', level: 2 })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '节点列表', level: 2 })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: /用量/, level: 2 })).toBeNull()
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('button', { name: '新建转发' })).toBeNull()
+    for (const col of ['协议', '节点名称', '服务器地址', '配置', '操作']) {
+      expect(screen.getByRole('columnheader', { name: col })).toBeTruthy()
+    }
     expect(await screen.findByText('HK 家宽')).toBeTruthy()
-    expect(screen.getByText('2.00 KB')).toBeTruthy()
-    expect(screen.getByText('1.00 KB')).toBeTruthy()
-    fireEvent.click(screen.getByRole('radio', { name: '7 天' }))
-    await waitFor(() => expect(getMyTraffic).toHaveBeenLastCalledWith('7d', expect.anything()))
+    expect(screen.getByText('hkt.example:40068')).toBeTruthy()
+    expect((screen.getByRole('button', { name: '复制链接 HK 家宽' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '查看配置 HK 家宽' }))
+    const detail = screen.getByRole('dialog', { name: 'HK 家宽' })
+    expect(within(detail).getByText('hkt.example')).toBeTruthy()
+    fireEvent.click(within(detail.querySelector('footer')!).getByRole('button', { name: '关闭' }))
     for (const request of [getMe, getUserNodes, getUserOutbounds, getUserInbounds, getUserForwards]) expect(request).toHaveBeenCalledTimes(1)
+    vi.mocked(renameUserNode).mockResolvedValue({ ok: true, id: 'managed:8', name: '东京专线' })
+    fireEvent.click(screen.getByRole('button', { name: '重命名 Tokyo' }))
+    expect(screen.queryByRole('dialog', { name: '重命名节点' })).toBeNull()
+    const inlineInput = screen.getByLabelText('编辑节点名称 Tokyo')
+    fireEvent.change(inlineInput, { target: { value: '东京专线' } })
+    fireEvent.keyDown(inlineInput, { key: 'Enter' })
+    await waitFor(() => expect(renameUserNode).toHaveBeenCalledWith({ id: 'managed:8', name: '东京专线' }))
   })
 
   it('supports one-click inline forwarding from a multi-user node row', async () => {
@@ -119,8 +131,9 @@ describe('user subscription dashboard', () => {
     vi.mocked(createUserForward).mockResolvedValue({ forward, apply_state: 'applied' })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: '转发 Tokyo' }))
-    const dialog = screen.getByRole('dialog', { name: '转发 · Tokyo' })
+    const dialog = screen.getByRole('dialog', { name: '链式代理' })
     expect(within(dialog).queryByRole('combobox', { name: /入口节点/ })).toBeNull()
+    expect(within(dialog).queryByText('跳过服务器分流')).toBeNull()
     fireEvent.click(within(dialog).getByRole('combobox', { name: /落地节点/ }))
     fireEvent.click(await screen.findByRole('option', { name: outbound.tag }))
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
@@ -128,7 +141,6 @@ describe('user subscription dashboard', () => {
       inbound_server_id: 1,
       inbound_tag: 'vless-in',
       outbound_id: 7,
-      bypass_server_routes: false,
     }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
@@ -178,9 +190,6 @@ describe('user subscription dashboard', () => {
     await act(async () => resolveNodes([nextNode]))
     fireEvent.click(await screen.findByText('Tokyo'))
     const detail = screen.getByRole('dialog', { name: 'Tokyo' })
-    expect(within(detail).queryByText('new-uuid')).toBeNull()
-    expect(within(detail).queryByText('old-uuid')).toBeNull()
-    fireEvent.click(within(detail).getByRole('button', { name: '显示凭据' }))
     expect(within(detail).getByText('new-uuid')).toBeTruthy()
     expect(within(detail).queryByText('old-uuid')).toBeNull()
     expect(within(detail).getByText(nextNode.link)).toBeTruthy()
@@ -231,12 +240,10 @@ describe('user subscription dashboard', () => {
   it.each(['resolve', 'reject'] as const)('ignores obsolete list responses and finalizers after effect replay (%s)', async (settle) => {
     const oldMe = deferred<Awaited<ReturnType<typeof getMe>>>()
     const oldNodes = deferred<UserNode[]>()
-    const oldTraffic = deferred<UserTrafficSeries>()
     const currentOutbounds = deferred<UserPrivateOutbound[]>()
     vi.mocked(getMe).mockReturnValueOnce(oldMe.promise)
     vi.mocked(getUserNodes).mockReturnValueOnce(oldNodes.promise)
     vi.mocked(getUserOutbounds).mockReturnValueOnce(currentOutbounds.promise)
-    vi.mocked(getMyTraffic).mockReturnValueOnce(oldTraffic.promise)
     render(<StrictMode><TooltipProvider><Dashboard /><DialogHost /></TooltipProvider></StrictMode>)
     await screen.findByText('Tokyo')
     expect(vi.mocked(getMe).mock.calls[0][0]?.aborted).toBe(true)
@@ -245,43 +252,16 @@ describe('user subscription dashboard', () => {
       if (settle === 'resolve') {
         oldMe.resolve({ user: { ...user, forwarding_enabled: false }, subscription_url: 'https://stale.example' })
         oldNodes.resolve([{ ...node, name: 'Stale node' }])
-        oldTraffic.resolve({ range: '24h', upload: 0, download: 999999, points: [], inbounds: [], step_seconds: 3600, timezone: 'UTC' })
       } else {
-        for (const request of [oldMe, oldNodes, oldTraffic]) request.reject(new Error('Obsolete error'))
+        for (const request of [oldMe, oldNodes]) request.reject(new Error('Obsolete error'))
       }
     })
     expect(screen.getByText('Tokyo')).toBeTruthy()
-    expect(screen.getByText('2.00 KB')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: /^落地/ }))
-    expect(screen.getAllByRole('status', { name: '加载中' }).length).toBeGreaterThan(0)
     expect(screen.queryByText(/Stale|Obsolete/)).toBeNull()
     await act(async () => currentOutbounds.resolve([outbound]))
     expect(screen.getByText(outbound.tag)).toBeTruthy()
     await openForward()
-    fireEvent.click(screen.getByRole('combobox', { name: /入口节点/ }))
-    expect(screen.queryByRole('option', { name: /Stale/ })).toBeNull()
     expect(screen.queryByText('Stale forward')).toBeNull()
-  })
-
-  it('retains traffic during failures and ignores a superseded range response', async () => {
-    mount()
-    await screen.findByText('2.00 KB')
-    const week = deferred<UserTrafficSeries>()
-    const month = deferred<UserTrafficSeries>()
-    vi.mocked(getMyTraffic).mockReturnValueOnce(week.promise).mockReturnValueOnce(month.promise)
-    fireEvent.click(screen.getByRole('radio', { name: '7 天' }))
-    fireEvent.click(screen.getByRole('radio', { name: '30 天' }))
-    expect(vi.mocked(getMyTraffic).mock.calls[1][1]?.aborted).toBe(true)
-    await act(async () => week.resolve({ range: '7d', upload: 0, download: 999999, points: [], inbounds: [], step_seconds: 3600, timezone: 'UTC' }))
-    expect(screen.getByRole('status', { name: '正在刷新' })).toBeTruthy()
-    expect(screen.getByText('2.00 KB')).toBeTruthy()
-    await act(async () => month.reject(new Error('用量加载失败')))
-    expect(screen.getByText('用量加载失败')).toBeTruthy()
-    expect(screen.getByText('2.00 KB')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await waitFor(() => expect(getMyTraffic).toHaveBeenLastCalledWith('30d', expect.anything()))
-    await waitFor(() => expect(screen.queryByText('用量加载失败')).toBeNull())
-    expect(getMe).toHaveBeenCalledTimes(1)
   })
 
   it('keeps saved list data on refresh errors and retries each failed list independently', async () => {
@@ -294,20 +274,12 @@ describe('user subscription dashboard', () => {
     vi.mocked(getUserForwards).mockRejectedValueOnce(new Error('转发加载失败'))
     vi.mocked(getUserInbounds).mockRejectedValueOnce(new Error('入口加载失败'))
     await reset()
-    fireEvent.click(screen.getByRole('tab', { name: /^落地/ }))
     expect(await screen.findByText('出站加载失败')).toBeTruthy()
     expect(screen.getByText(outbound.tag)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(screen.queryByText('出站加载失败')).toBeNull())
     expect(getUserOutbounds).toHaveBeenCalledTimes(3)
     expect(getMe).toHaveBeenCalledTimes(2)
-    await openForward()
-    const dialog = screen.getByRole('dialog', { name: '新建转发' })
-    expect(within(dialog).getByText('入口加载失败')).toBeTruthy()
-    fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
-    await waitFor(() => expect(screen.queryByText('入口加载失败')).toBeNull())
-    expect(getUserInbounds).toHaveBeenCalledTimes(3)
-    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
   })
 
   it.each(['uri', 'subscription'] as const)('validates %s imports and retains a failed draft with duplicate submission protection', async (mode) => {
@@ -347,9 +319,8 @@ describe('user subscription dashboard', () => {
     const error = vi.spyOn(message, 'error')
     mount()
     await openForward()
-    const dialog = screen.getByRole('dialog', { name: '新建转发' })
+    const dialog = screen.getByRole('dialog', { name: '链式代理' })
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
-    await screen.findByText('请选择入口节点')
     await screen.findByText('请选择落地节点')
     expect(createUserForward).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
@@ -357,7 +328,7 @@ describe('user subscription dashboard', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     fireEvent.submit(dialog.querySelector('form')!)
     await waitFor(() => expect(createUserForward).toHaveBeenCalledTimes(1))
-    expect(createUserForward).toHaveBeenCalledWith({ inbound_server_id: 1, inbound_tag: 'vless-in', outbound_id: 7, bypass_server_routes: false })
+    expect(createUserForward).toHaveBeenCalledWith({ inbound_server_id: 1, inbound_tag: 'vless-in', outbound_id: 7 })
     await act(async () => pending.resolve({ forward: { id: 9 } as UserForward, apply_state, apply_error: 'agent rejected config' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     if (apply_state === 'failed') expect(warning).toHaveBeenCalledWith(expect.objectContaining({ content: '已保存，但节点下发失败：agent rejected config' }))
@@ -375,7 +346,6 @@ describe('user subscription dashboard', () => {
     await selectForward()
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(error).toHaveBeenCalledWith('保存转发失败'))
-    expect(screen.getByRole('combobox', { name: /入口节点/ }).textContent).toContain('Tokyo · vless-in')
     expect(screen.getByRole('combobox', { name: /落地节点/ }).textContent).toContain(outbound.tag)
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

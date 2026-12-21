@@ -108,6 +108,32 @@
 .sub-client-logo { display: grid; place-items: center; flex: none; width: 28px; height: 28px; aspect-ratio: 1; }
 .sub-client-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .sub-nodes { overflow: hidden; }
+.sub-table-wrap { width: 100%; overflow-x: auto; }
+.sub-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.sub-table thead th { padding: 10px 16px; border-bottom: 1px solid var(--console-border); background: var(--console-surface); color: var(--console-muted); font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; }
+.sub-table thead th.is-center, .sub-table tbody td.is-center { text-align: center; }
+.sub-table thead th.is-right, .sub-table tbody td.is-right { text-align: right; }
+.sub-table tbody tr { height: 64px; border-top: 1px solid var(--console-border); transition: background-color .15s ease; }
+.sub-table tbody tr:first-child { border-top: 0; }
+.sub-table tbody tr:hover { background: var(--console-surface); }
+.sub-table tbody td { padding: 8px 16px; font-size: 13.5px; color: var(--console-ink); vertical-align: middle; }
+.sub-table-proto { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0; }
+.sub-table-proto-sub { font-size: 12px; line-height: 1.3; color: var(--console-muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sub-table-proto-sub.is-chain::before { content: "↳ "; color: var(--console-faint); }
+.sub-table-name { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 46px; }
+.sub-table-name-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; overflow: hidden; }
+.sub-table-rename { display: flex; align-items: center; flex: 1; min-width: 0; }
+.sub-table-rename .ui-input { width: 100%; height: 28px; min-height: 28px; padding: 2px 8px; font-size: 13px; box-sizing: border-box; }
+.sub-table-name-actions { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; flex: none; width: 24px; min-height: 46px; }
+.sub-table-name-actions .ui-btn { width: 22px; height: 22px; min-height: 22px; padding: 0; color: var(--console-muted); }
+.sub-table-name-actions .ui-btn:hover { color: var(--console-ink); }
+.sub-table-name-btn { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--console-ink); font: inherit; font-weight: 500; text-align: left; cursor: pointer; min-width: 0; max-width: 100%; }
+.sub-table-name-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-table-name-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sub-table-addr { display: block; color: var(--console-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-table-ops { display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
+.sub-table-ops .ui-btn { color: var(--console-muted); }
+.sub-table-ops .ui-btn:hover { color: var(--console-ink); }
 .sub-node-virtual { overflow-y: auto; }
 .sub-node { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 16px 10px 20px; border-top: 1px solid var(--console-border); cursor: pointer; outline: none; }
 .sub-node.is-first { border-top: 0; }
@@ -146,6 +172,31 @@
   .settings-restore .settings-dragger { padding: 16px 16px 12px; }
   .sub-clients { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .sub-client { height: 56px; }
+  .sub-table-wrap { overflow-x: visible; }
+  .sub-table, .sub-table tbody { display: block; width: 100%; }
+  .sub-table colgroup, .sub-table thead { display: none; }
+  .sub-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px 6px;
+    height: auto;
+    padding: 12px 14px;
+  }
+  .sub-table tbody td { display: block; padding: 0; min-width: 0; }
+  .sub-table tbody td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  .sub-table tbody td:nth-child(4) { grid-column: 2; grid-row: 1; text-align: right; }
+  .sub-table tbody td:nth-child(5) { grid-column: 3; grid-row: 1; text-align: right; }
+  .sub-table tbody td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .sub-table tbody td:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
+  .sub-table-name { min-height: 30px; }
+  .sub-table-name-actions { flex-direction: row; width: auto; min-height: 28px; gap: 4px; }
+  .sub-table-name-actions .ui-btn { width: 28px; height: 28px; min-height: 28px; }
+  .sub-table-proto { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
+  .sub-table-proto-sub.is-chain::before { content: "→ "; }
+  .sub-table-name-btn { font-size: 14.5px; }
+  .sub-table-addr { font-size: 12.5px; }
+  .sub-table-addr::before { content: "地址: "; font-family: inherit; color: var(--console-faint); }
   .sub-node { padding: 10px 12px 10px 16px; }
   .sub-params { grid-template-columns: 96px minmax(0, 1fr); }
   .sub-params dt, .sub-params dd { padding: 8px 12px; }
@@ -174,17 +225,6 @@
   .sub-outbound { padding: 12px 14px; }
 }
 
-/* Per-user usage summary */
-.sub-usage { overflow: hidden; }
-.sub-usage-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.sub-usage-stats > div { min-width: 0; padding: 16px 20px; }
-.sub-usage-stats > div + div { border-left: 1px solid var(--console-border); }
-.sub-usage-stats span { display: block; color: var(--console-muted); font-size: 12.5px; }
-.sub-usage-stats strong { display: block; margin-top: 3px; font-size: 20px; font-weight: 600; letter-spacing: -.3px; }
-@media (max-width: 767px) {
-  .sub-usage-stats > div { padding: 12px 14px; }
-  .sub-usage-stats strong { font-size: 17px; }
-}
 .sub-form { display: flex; flex-direction: column; gap: 16px; }
 .sub-form > label { display: flex; flex-direction: column; gap: 6px; color: var(--console-muted); font-size: 13px; }
 .sub-form > .ui-segmented { align-self: flex-start; }

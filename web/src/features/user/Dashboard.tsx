@@ -1,39 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Form, Grid, Input, InputNumber, Modal, Segmented, Select, Switch, Typography, message } from '../../components/kit'
-import { ArrowLeftRight, ChevronRight, Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
+import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Switch, Typography, message } from '../../components/kit'
+import { ArrowLeftRight, Check, Copy, Eye, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  createUserForward, createUserOutbound, deleteUserForward, deleteUserOutbound, errMsg, getMe, getMyTraffic,
+  createUserForward, createUserOutbound, deleteUserForward, deleteUserOutbound, errMsg, getMe,
   getUserForwards, getUserInbounds, getUserNodes, getUserOutbounds, importUserOutbound, isCanceledRequest,
-  previewUserOutbound, resetSub,
+  previewUserOutbound, renameUserNode, resetSub,
 } from '../../lib/api'
 import type { OutboundBody, SubscriptionSyncResult, UserForward, UserInboundOption, UserNode, UserPrivateOutbound } from '../../lib/api'
-import type { OutboundType, UserTrafficRange, UserTrafficSeries } from '../../lib/types'
+import type { OutboundType } from '../../lib/types'
 import { buildOutboundBody } from '../../lib/outboundForm'
 import { OUTBOUND_PROTOCOL_TYPES } from '../../lib/protocols'
 import { formatHostPort } from '../../lib/nodeAddress'
-import { formatBytes, SHADOWSOCKS_METHODS } from '../../lib/util'
+import { copyToClipboard, SHADOWSOCKS_METHODS } from '../../lib/util'
 import { SubscriptionLinks } from './SubscriptionLinks'
 import { SubscriptionSyncStatus } from './SubscriptionSyncStatus'
-import { TrafficQuotaBar } from '../../components/TrafficQuotaBar'
 import { useAuth } from '../../lib/store'
-import regionData from '../../assets/regions.json'
-import { VirtualList } from '../../components/VirtualList'
 import { RequestState } from '../../components/RequestState'
-import { RegionFlag } from '../../components/RegionFlag'
-import { Pills, Section } from '../../components/kit/Page'
+import { Section } from '../../components/kit/Page'
 import '../../styles/settings-user.css'
 import { MODAL_MD, MODAL_SM } from '../../components/kit/modal'
 import { showConfigApplyResult } from '../../lib/configApply'
 
-type RegionInfo = { geo: string; coord: [number, number]; label: string }
-type NodeFilter = 'all' | 'assigned' | 'landing' | 'forward'
-const REGIONS = regionData as unknown as Record<string, RegionInfo>
 const userNodeKey = (node: UserNode) => node.id || `${node.type}:${node.name}:${node.server}:${node.port}`
-const labelOf = (code: string): string => REGIONS[code]?.label || (code === 'Other' ? '其他' : code)
-
-const SENSITIVE_PARAM_KEYS = new Set(['UUID', '密码', 'Obfs密码', 'PSK', '认证', '公钥', 'PublicKey', 'Short ID', 'ShortID', 'Obfs'])
-const maskSecretValue = (val: string) => (val ? '••••••••' : '—')
 
 function useDashboardRequest<T>(request: (signal: AbortSignal) => Promise<T>, initialData: T, enabled = true) {
   const [data, setData] = useState(initialData)
@@ -74,16 +63,12 @@ function useDashboardRequest<T>(request: (signal: AbortSignal) => Promise<T>, in
 }
 
 export default function Dashboard() {
-  const screens = Grid.useBreakpoint()
-  const isMobile = !screens.md
   const setUser = useAuth((s) => s.setUser)
   const me = useDashboardRequest<Awaited<ReturnType<typeof getMe>> | null>(getMe, null)
   const user = me.data?.user
   const forwardingEnabled = !!user?.forwarding_enabled
-  const [filter, setFilter] = useState<NodeFilter>('all')
   const [subUrl, setSubUrl] = useState('')
   const [resetSync, setResetSync] = useState<SubscriptionSyncResult>()
-  const [revealNodeSecrets, setRevealNodeSecrets] = useState(false)
   const nodeRequest = useDashboardRequest<UserNode[]>(getUserNodes, [])
   const outboundRequest = useDashboardRequest<UserPrivateOutbound[]>(getUserOutbounds, [], forwardingEnabled)
   const inboundRequest = useDashboardRequest<UserInboundOption[]>(getUserInbounds, [], forwardingEnabled)
@@ -92,10 +77,6 @@ export default function Dashboard() {
   const outbounds = outboundRequest.data
   const inbounds = inboundRequest.data
   const forwards = forwardRequest.data
-  const [trafficRange, setTrafficRange] = useState<UserTrafficRange>('24h')
-  const fetchTraffic = useCallback((signal: AbortSignal) => getMyTraffic(trafficRange, signal), [trafficRange])
-  const trafficRequest = useDashboardRequest<UserTrafficSeries | null>(fetchTraffic, null)
-  const traffic = trafficRequest.data
   const [selectedNode, setSelectedNode] = useState<UserNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [importMode, setImportMode] = useState<'uri' | 'subscription' | 'manual'>('uri')
@@ -107,10 +88,13 @@ export default function Dashboard() {
   const [manualDirty, setManualDirty] = useState(false)
   const [forwardOpen, setForwardOpen] = useState(false)
   const [forwardTarget, setForwardTarget] = useState<{ server_id: number; inbound_id?: number; inbound_tag: string; label: string } | null>(null)
-  const [forwardForm] = Form.useForm<{ inbound?: number; outbound: number; bypass_server_routes?: boolean }>()
+  const [forwardForm] = Form.useForm<{ inbound?: number; outbound: number }>()
   const [forwarding, setForwarding] = useState(false)
   const [actionID, setActionID] = useState<number | null>(null)
   const [outboundActionID, setOutboundActionID] = useState<number | null>(null)
+  const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; isLanding?: boolean } | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renaming, setRenaming] = useState(false)
   const mounted = useRef(false)
   const importLock = useRef(false)
   const forwardLock = useRef(false)
@@ -238,7 +222,6 @@ export default function Dashboard() {
 
   const openForwardModal = (entry?: { server_id: number; inbound_id?: number; inbound_tag: string; label: string }) => {
     forwardForm.resetFields()
-    forwardForm.setFieldsValue({ bypass_server_routes: false })
     if (entry) {
       setForwardTarget(entry)
       if (entry.inbound_id) forwardForm.setFieldValue('inbound', entry.inbound_id)
@@ -262,7 +245,6 @@ export default function Dashboard() {
         inbound_server_id: targetServerID,
         inbound_tag: targetInboundTag,
         outbound_id: values.outbound,
-        bypass_server_routes: !!values.bypass_server_routes,
       })
       if (!mounted.current) return
       setForwardOpen(false)
@@ -320,131 +302,322 @@ export default function Dashboard() {
     return null
   }
 
-  const assignedNodes = nodes.filter((n) => n.kind !== 'forward')
-  const forwardNodes = nodes.filter((n) => n.kind === 'forward')
-  const visibleSubNodes = filter === 'assigned' ? assignedNodes : filter === 'forward' ? forwardNodes : filter === 'landing' ? [] : nodes
-  const visibleLandingNodes = forwardingEnabled && (filter === 'all' || filter === 'landing') ? outbounds : []
-  const totalUnifiedCount = nodes.length + (forwardingEnabled ? outbounds.length : 0)
-
-  const renderNode = (n: UserNode, index = 0) => {
-    const entry = resolveForwardEntry(n)
-    const linkedForward = n.forward_id ? forwardByID.get(n.forward_id) : undefined
-    return (
-      <div onClick={() => setSelectedNode(n)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedNode(n) } }} role="button" tabIndex={0} className={`sub-node${index === 0 ? ' is-first' : ''}`}>
-        <RegionFlag code={n.region} size={15} fallback={false} />
-        <div className="sub-node-main">
-          <span className="sub-node-name">{n.name}</span>
-          <span className="sub-node-meta">
-            {labelOf(n.region || '') && <span>{labelOf(n.region || '')}</span>}
-            {n.outbound_tag && <span>↳ {n.outbound_tag}</span>}
-            {n.bypass_server_routes && <span>纯落地</span>}
-            <span className="mono">{formatHostPort(n.server, n.port)}</span>
-          </span>
-        </div>
-        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-          {entry && (
-            <Button
-              size="small"
-              type="text"
-              icon={<ArrowLeftRight className="size-3.5" />}
-              aria-label={`转发 ${n.name}`}
-              onClick={() => openForwardModal(entry)}
-            />
-          )}
-          {n.kind === 'forward' && n.forward_id && (
-            <Button
-              size="small"
-              type="text"
-              icon={<Trash2 className="size-3.5" />}
-              loading={actionID === n.forward_id}
-              aria-label={`删除转发 ${n.name}`}
-              onClick={() => removeForward(linkedForward ?? {
-                id: n.forward_id!,
-                server_id: n.server_id || 0,
-                server_name: '',
-                inbound_tag: n.inbound_tag || n.name,
-                outbound_id: 0,
-                outbound_tag: n.outbound_tag || '',
-                node_name: n.name,
-                remark: '',
-                enabled: true,
-              })}
-            />
-          )}
-        </div>
-        <span className="ui-tag sub-node-type">{n.type}</span>
-        <ChevronRight className="sub-node-chev" aria-hidden="true" />
-      </div>
-    )
+  const startInlineRename = (target: { id: string; name: string; isLanding?: boolean }) => {
+    setRenameTarget(target)
+    setRenameValue(target.name)
   }
+
+  const cancelInlineRename = () => {
+    if (renaming) return
+    setRenameTarget(null)
+    setRenameValue('')
+  }
+
+  const submitRename = async () => {
+    if (!renameTarget || renaming) return
+    const nextName = renameValue.trim()
+    if (renameTarget.isLanding && !nextName) {
+      message.error('落地节点名称不能为空')
+      return
+    }
+    if (nextName === renameTarget.name) {
+      setRenameTarget(null)
+      return
+    }
+    setRenaming(true)
+    try {
+      await renameUserNode({ id: renameTarget.id, name: nextName })
+      if (!mounted.current) return
+      setRenameTarget(null)
+      setRenameValue('')
+      nodeRequest.reload()
+      if (forwardingEnabled) {
+        outboundRequest.reload()
+        forwardRequest.reload()
+      }
+      message.success('已更新节点名称')
+    } catch (cause: any) {
+      if (mounted.current) message.error(errMsg(cause))
+    } finally {
+      if (mounted.current) setRenaming(false)
+    }
+  }
+
+  const copyNodeLink = async (link: string) => {
+    try {
+      await copyToClipboard(link)
+      message.success('已复制节点链接')
+    } catch {
+      message.error('复制失败')
+    }
+  }
+
+  const landingRows = forwardingEnabled ? outbounds : []
+  const hasAnyRows = nodes.length > 0 || landingRows.length > 0
+  const listLoading = nodeRequest.loading || (forwardingEnabled && outboundRequest.loading && !hasAnyRows)
+  const listError = nodeRequest.error || (forwardingEnabled ? outboundRequest.error : null)
 
   return (
     <RequestState loading={me.loading} error={me.error} hasData onRetry={me.reload}>
       <div className="sub-page">
-        <Section title="用量" actions={<Segmented<UserTrafficRange> options={[{ value: '24h', label: '24 小时' }, { value: '7d', label: '7 天' }, { value: '30d', label: '30 天' }]} value={trafficRange} onChange={setTrafficRange} />}>
-          <RequestState loading={trafficRequest.loading} error={trafficRequest.error} hasData={!!traffic || !!user.traffic_quota} onRetry={trafficRequest.reload}>
-            <div className="ui-card sub-usage">
-              {user.traffic_quota && <TrafficQuotaBar quota={user.traffic_quota} />}
-              {traffic ? <div className="sub-usage-stats"><div><span>下载 ↓</span><strong className="mono">{formatBytes(traffic.download)}</strong></div><div><span>上传 ↑</span><strong className="mono">{formatBytes(traffic.upload)}</strong></div><div><span>合计</span><strong className="mono">{formatBytes(traffic.download + traffic.upload)}</strong></div></div> : !user.traffic_quota ? <div className="ui-empty">暂无用量</div> : null}
-            </div>
-          </RequestState>
-        </Section>
         <Section title="订阅链接" actions={<Button size="small" onClick={doReset}>重置链接</Button>}><SubscriptionLinks url={subUrl} /><SubscriptionSyncStatus key={subUrl} initial={resetSync} /></Section>
         <Section
-          title="节点"
-          actions={
-            forwardingEnabled ? (
-              <div className="flex items-center gap-1.5">
-                <Button size="small" icon={<Plus />} onClick={openImportModal}>导入落地</Button>
-                <Button size="small" icon={<ArrowLeftRight />} onClick={() => openForwardModal()}>新建转发</Button>
-              </div>
-            ) : undefined
-          }
+          title="节点列表"
+          actions={forwardingEnabled ? <Button size="small" icon={<Plus />} onClick={openImportModal}>导入落地</Button> : undefined}
         >
-          {forwardingEnabled && (
-            <Pills
-              label="节点筛选"
-              active={filter}
-              onChange={(key) => setFilter(key as NodeFilter)}
-              items={[
-                { key: 'all', label: '全部', count: totalUnifiedCount },
-                { key: 'assigned', label: '分配', count: assignedNodes.length },
-                { key: 'landing', label: '落地', count: outbounds.length },
-                { key: 'forward', label: '转发', count: forwardNodes.length || forwards.length },
-              ]}
-            />
-          )}
           <RequestState
-            loading={filter === 'landing' ? outboundRequest.loading : nodeRequest.loading}
-            error={filter === 'landing' ? outboundRequest.error : nodeRequest.error}
-            hasData={visibleSubNodes.length > 0 || visibleLandingNodes.length > 0}
-            empty={
-              !(filter === 'landing' ? outboundRequest.loading : nodeRequest.loading)
-              && !(filter === 'landing' ? outboundRequest.error : nodeRequest.error)
-              && visibleSubNodes.length === 0
-              && visibleLandingNodes.length === 0
-            }
-            emptyDescription={filter === 'landing' ? '暂无落地节点' : filter === 'forward' ? '暂无转发节点' : '暂无节点'}
+            loading={listLoading}
+            error={listError}
+            hasData={hasAnyRows}
+            empty={!listLoading && !listError && !hasAnyRows}
+            emptyDescription="暂无节点"
             onRetry={() => { nodeRequest.reload(); if (forwardingEnabled) { outboundRequest.reload(); forwardRequest.reload() } }}
           >
             <div className="ui-card sub-nodes">
-              {visibleSubNodes.length > 0 && (
-                isMobile || visibleSubNodes.length > 50
-                  ? <VirtualList className="sub-node-virtual" style={{ height: Math.min(visibleSubNodes.length, isMobile ? 6 : 9) * 64, maxHeight: isMobile ? 384 : 576 }} items={visibleSubNodes} getKey={userNodeKey} estimatedItemHeight={64} overscan={5} renderItem={renderNode} />
-                  : visibleSubNodes.map((n, i) => <div key={userNodeKey(n)}>{renderNode(n, i)}</div>)
-              )}
-              {visibleLandingNodes.map((outbound, idx) => (
-                <div key={`landing:${outbound.id}`} className={`sub-outbound${visibleSubNodes.length === 0 && idx === 0 ? ' is-first' : ''}`}>
-                  <span className="sub-outbound-main">
-                    <strong>{outbound.tag}</strong>
-                    <small>{outbound.remark ? `${outbound.remark} · 落地` : '落地'}</small>
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="ui-tag">{outbound.type}</span>
-                    <Button size="small" type="text" icon={<Trash2 className="size-3.5" />} loading={outboundActionID === outbound.id} aria-label={`删除落地 ${outbound.tag}`} onClick={() => removeOutbound(outbound)} />
-                  </div>
-                </div>
-              ))}
+              <div className="sub-table-wrap">
+                <table className="sub-table">
+                  <colgroup>
+                    <col style={{ width: '16%' }} />
+                    <col style={{ width: '36%' }} />
+                    <col style={{ width: '28%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '8%' }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>协议</th>
+                      <th>节点名称</th>
+                      <th>服务器地址</th>
+                      <th className="is-center">配置</th>
+                      <th className="is-center">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nodes.map((n) => {
+                      const entry = resolveForwardEntry(n)
+                      const linkedForward = n.forward_id ? forwardByID.get(n.forward_id) : undefined
+                      return (
+                        <tr key={userNodeKey(n)}>
+                          <td>
+                            <div className="sub-table-proto">
+                              <span className="ui-tag">{n.type}</span>
+                              {n.outbound_tag && (
+                                <span className="sub-table-proto-sub is-chain">{n.outbound_tag}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sub-table-name">
+                              <span className="sub-table-name-main">
+                                {n.id && renameTarget?.id === n.id ? (
+                                  <span className="sub-table-rename">
+                                    <Input
+                                      autoFocus
+                                      aria-label={`编辑节点名称 ${n.name}`}
+                                      value={renameValue}
+                                      disabled={renaming}
+                                      placeholder="留空恢复默认名称"
+                                      onChange={(e) => setRenameValue(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') { e.preventDefault(); void submitRename() }
+                                        if (e.key === 'Escape') { e.preventDefault(); cancelInlineRename() }
+                                      }}
+                                    />
+                                  </span>
+                                ) : (
+                                  <button type="button" className="sub-table-name-btn" onClick={() => setSelectedNode(n)}>
+                                    <span>{n.name}</span>
+                                  </button>
+                                )}
+                              </span>
+                              <span className="sub-table-name-actions">
+                                {n.id && renameTarget?.id === n.id ? (
+                                  <>
+                                    <Button size="small" type="text" icon={<Check className="size-3" />} loading={renaming} aria-label="保存节点名称" onClick={() => void submitRename()} />
+                                    <Button size="small" type="text" icon={<X className="size-3" />} disabled={renaming} aria-label="取消重命名" onClick={cancelInlineRename} />
+                                  </>
+                                ) : (
+                                  <>
+                                    {n.id && (
+                                      <Button
+                                        size="small"
+                                        type="text"
+                                        icon={<Pencil className="size-3" />}
+                                        aria-label={`重命名 ${n.name}`}
+                                        onClick={() => startInlineRename({ id: n.id!, name: n.name })}
+                                      />
+                                    )}
+                                    {entry && (
+                                      <Button
+                                        size="small"
+                                        type="text"
+                                        icon={<ArrowLeftRight className="size-3" />}
+                                        aria-label={`转发 ${n.name}`}
+                                        onClick={() => openForwardModal(entry)}
+                                      />
+                                    )}
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="sub-table-addr mono">{formatHostPort(n.server, n.port)}</span>
+                          </td>
+                          <td className="is-center">
+                            <span className="sub-table-ops">
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Eye className="size-3.5" />}
+                                aria-label={`查看配置 ${n.name}`}
+                                onClick={() => setSelectedNode(n)}
+                              />
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Copy className="size-3.5" />}
+                                disabled={!n.link}
+                                aria-label={`复制链接 ${n.name}`}
+                                onClick={() => { if (n.link) void copyNodeLink(n.link) }}
+                              />
+                            </span>
+                          </td>
+                          <td className="is-center">
+                            <span className="sub-table-ops">
+                              {n.kind === 'forward' && n.forward_id && (
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  icon={<Trash2 className="size-3.5" />}
+                                  loading={actionID === n.forward_id}
+                                  aria-label={`删除转发 ${n.name}`}
+                                  onClick={() => removeForward(linkedForward ?? {
+                                    id: n.forward_id!,
+                                    server_id: n.server_id || 0,
+                                    server_name: '',
+                                    inbound_tag: n.inbound_tag || n.name,
+                                    outbound_id: 0,
+                                    outbound_tag: n.outbound_tag || '',
+                                    node_name: n.name,
+                                    remark: '',
+                                    enabled: true,
+                                  })}
+                                />
+                              )}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {landingRows.map((outbound) => {
+                      const detailNode: UserNode = {
+                        id: `landing:${outbound.id}`,
+                        name: outbound.tag,
+                        type: outbound.type,
+                        server: outbound.server || '',
+                        port: outbound.port || 0,
+                        link: outbound.link || '',
+                        params: outbound.params || {
+                          ...(outbound.server ? { 服务器: outbound.server } : {}),
+                          ...(outbound.port ? { 端口: String(outbound.port) } : {}),
+                          协议: outbound.type,
+                        },
+                      }
+                      return (
+                        <tr key={`landing:${outbound.id}`}>
+                          <td>
+                            <div className="sub-table-proto">
+                              <span className="ui-tag">{outbound.type}</span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sub-table-name">
+                              <span className="sub-table-name-main">
+                                {renameTarget?.id === `landing:${outbound.id}` ? (
+                                  <span className="sub-table-rename">
+                                    <Input
+                                      autoFocus
+                                      aria-label={`编辑节点名称 ${outbound.tag}`}
+                                      value={renameValue}
+                                      disabled={renaming}
+                                      placeholder="请输入节点名称"
+                                      onChange={(e) => setRenameValue(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') { e.preventDefault(); void submitRename() }
+                                        if (e.key === 'Escape') { e.preventDefault(); cancelInlineRename() }
+                                      }}
+                                    />
+                                  </span>
+                                ) : (
+                                  <>
+                                    <button type="button" className="sub-table-name-btn" onClick={() => setSelectedNode(detailNode)}>
+                                      <span>{outbound.tag}</span>
+                                    </button>
+                                    {outbound.remark && <span className="sub-table-proto-sub">{outbound.remark}</span>}
+                                  </>
+                                )}
+                              </span>
+                              <span className="sub-table-name-actions">
+                                {renameTarget?.id === `landing:${outbound.id}` ? (
+                                  <>
+                                    <Button size="small" type="text" icon={<Check className="size-3" />} loading={renaming} aria-label="保存节点名称" onClick={() => void submitRename()} />
+                                    <Button size="small" type="text" icon={<X className="size-3" />} disabled={renaming} aria-label="取消重命名" onClick={cancelInlineRename} />
+                                  </>
+                                ) : (
+                                  <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<Pencil className="size-3" />}
+                                    aria-label={`重命名 ${outbound.tag}`}
+                                    onClick={() => startInlineRename({ id: `landing:${outbound.id}`, name: outbound.tag, isLanding: true })}
+                                  />
+                                )}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="sub-table-addr mono">
+                              {outbound.server && outbound.port ? formatHostPort(outbound.server, outbound.port) : '—'}
+                            </span>
+                          </td>
+                          <td className="is-center">
+                            <span className="sub-table-ops">
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Eye className="size-3.5" />}
+                                aria-label={`查看配置 ${outbound.tag}`}
+                                onClick={() => setSelectedNode(detailNode)}
+                              />
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Copy className="size-3.5" />}
+                                disabled={!outbound.link}
+                                aria-label={`复制链接 ${outbound.tag}`}
+                                onClick={() => { if (outbound.link) void copyNodeLink(outbound.link) }}
+                              />
+                            </span>
+                          </td>
+                          <td className="is-center">
+                            <span className="sub-table-ops">
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<Trash2 className="size-3.5" />}
+                                loading={outboundActionID === outbound.id}
+                                aria-label={`删除落地 ${outbound.tag}`}
+                                onClick={() => removeOutbound(outbound)}
+                              />
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </RequestState>
         </Section>
@@ -627,7 +800,7 @@ export default function Dashboard() {
             )}
           </Form>
         </Modal>
-        <Modal title={forwardTarget ? `转发 · ${forwardTarget.label}` : '新建转发'} width={MODAL_SM} open={forwardOpen} onCancel={() => { setForwardOpen(false); setForwardTarget(null) }} onOk={submitForward} confirmLoading={forwarding} okText="保存">
+        <Modal title="链式代理" width={MODAL_SM} open={forwardOpen} onCancel={() => { setForwardOpen(false); setForwardTarget(null) }} onOk={submitForward} confirmLoading={forwarding} okText="保存">
           {!forwardTarget && <RequestState loading={inboundRequest.loading} error={inboundRequest.error} hasData={inbounds.length > 0} onRetry={inboundRequest.reload}><span /></RequestState>}
           <RequestState loading={outboundRequest.loading} error={outboundRequest.error} hasData={outbounds.length > 0} onRetry={outboundRequest.reload}><span /></RequestState>
           <Form form={forwardForm} className="sub-form" onFinish={submitForward}>
@@ -644,32 +817,18 @@ export default function Dashboard() {
                 <Button size="small" icon={<Plus />} onClick={() => { setForwardOpen(false); openImportModal() }}>导入落地节点</Button>
               </div>
             )}
-            <Form.Item name="bypass_server_routes" label="跳过服务器分流" valuePropName="checked" className="fm-switch">
-              <Switch disabled={forwarding} />
-            </Form.Item>
           </Form>
         </Modal>
         <Modal
           title={selectedNode?.name}
           open={!!selectedNode}
-          onCancel={() => { setSelectedNode(null); setRevealNodeSecrets(false) }}
-          footer={
-            <div className="flex items-center justify-between gap-2 w-full">
-              <Button
-                size="small"
-                icon={revealNodeSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                onClick={() => setRevealNodeSecrets((v) => !v)}
-              >
-                {revealNodeSecrets ? '隐藏凭据' : '显示凭据'}
-              </Button>
-              <Button onClick={() => { setSelectedNode(null); setRevealNodeSecrets(false) }}>关闭</Button>
-            </div>
-          }
+          onCancel={() => setSelectedNode(null)}
+          footer={<Button onClick={() => setSelectedNode(null)}>关闭</Button>}
           width={MODAL_MD}
         >
           {selectedNode && (
             <div className="sub-detail">
-              {selectedNode.link && revealNodeSecrets && (
+              {selectedNode.link && (
                 <div className="sub-qr">
                   <div className="sub-qr-box"><QRCodeSVG value={selectedNode.link} size={184} /></div>
                   <span className="ui-tag">{selectedNode.type}</span>
@@ -677,20 +836,17 @@ export default function Dashboard() {
               )}
               <div className="ui-card">
                 <dl className="ui-kv sub-params">
-                  {Object.entries(selectedNode.params).map(([key, value]) => {
-                    const masked = !revealNodeSecrets && SENSITIVE_PARAM_KEYS.has(key)
-                    return (
-                      <div key={key}>
-                        <dt>{key}</dt>
-                        <dd><Typography.Text className="mono" copyable={{ text: value }}>{masked ? maskSecretValue(value) : value}</Typography.Text></dd>
-                      </div>
-                    )
-                  })}
+                  {Object.entries(selectedNode.params).map(([key, value]) => (
+                    <div key={key}>
+                      <dt>{key}</dt>
+                      <dd><Typography.Text className="mono" copyable={{ text: value }}>{value || '—'}</Typography.Text></dd>
+                    </div>
+                  ))}
                 </dl>
               </div>
               {selectedNode.link && (
                 <div className="sub-link">
-                  <span className="sub-link-text mono">{revealNodeSecrets ? selectedNode.link : `${selectedNode.type}://••••••••`}</span>
+                  <span className="sub-link-text mono">{selectedNode.link}</span>
                   <Typography.Text copyable={{ text: selectedNode.link, tooltips: ['复制链接', '已复制'] }} />
                 </div>
               )}

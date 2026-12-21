@@ -131,12 +131,18 @@ export interface UserNode {
 }
 export const getUserNodes = (signal?: AbortSignal) =>
   http.get<{ nodes: UserNode[] }>('/api/user/nodes', { signal }).then((r) => r.data.nodes)
+export const renameUserNode = (body: { id: string; name: string }) =>
+  http.put<{ ok: boolean; id: string; name: string }>('/api/user/nodes/rename', body).then((r) => r.data)
 
 export interface UserPrivateOutbound {
   id: number
   tag: string
   type: OutboundType
+  server?: string
+  port?: number
   remark: string
+  link?: string
+  params?: Record<string, string>
 }
 export const getUserOutbounds = (signal?: AbortSignal) =>
   http.get<{ outbounds: UserPrivateOutbound[] }>('/api/user/outbounds', { signal }).then((r) => r.data.outbounds)

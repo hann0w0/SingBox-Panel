@@ -18,7 +18,8 @@ func TestPrivateOutboundCommandsRequireNodeValidationCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	command, err := fixture.app.orch.applyConfigCommand(raw)
-	if err != nil || len(command.RestrictedOutboundTags) != 1 || command.RestrictedOutboundTags[0] != fixture.outbound.Tag {
+	wantTag := privateOutboundRuntimeTag(fixture.user.ID, fixture.outbound.ID)
+	if err != nil || len(command.RestrictedOutboundTags) != 1 || command.RestrictedOutboundTags[0] != wantTag {
 		t.Fatalf("private restriction missing: %+v %v", command, err)
 	}
 	hub := fixture.app.orch.hub

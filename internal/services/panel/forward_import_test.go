@@ -37,7 +37,8 @@ func TestManagedForwardConfigImportPreservesOwnershipAndIdentity(t *testing.T) {
 		t.Fatalf("private outbound copied into shared list: %d", shared)
 	}
 	var rule model.RouteRule
-	if err := fixture.db.Where("outbound = ?", fixture.outbound.Tag).First(&rule).Error; err != nil {
+	wantTag := privateOutboundRuntimeTag(fixture.user.ID, fixture.outbound.ID)
+	if err := fixture.db.Where("outbound = ?", wantTag).First(&rule).Error; err != nil {
 		t.Fatal(err)
 	}
 	var match singbox.RuleInput

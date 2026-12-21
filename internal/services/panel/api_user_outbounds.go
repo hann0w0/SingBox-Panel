@@ -652,10 +652,11 @@ func (a *App) importedNodeClient(item singbox.ImportedNode) (singbox.ClientNode,
 }
 
 type userForwardReq struct {
-	InboundServerID uint    `json:"inbound_server_id"`
-	InboundTag      string  `json:"inbound_tag"`
-	OutboundID      uint    `json:"outbound_id"`
-	Remark          *string `json:"remark"`
+	InboundServerID    uint    `json:"inbound_server_id"`
+	InboundTag         string  `json:"inbound_tag"`
+	OutboundID         uint    `json:"outbound_id"`
+	BypassServerRoutes bool    `json:"bypass_server_routes"`
+	Remark             *string `json:"remark"`
 }
 
 // listUserForwards returns the derived nodes that belong to the caller.
@@ -745,6 +746,7 @@ func (a *App) writeForwardsForUser(c *gin.Context, u *model.User) {
 		forwards = append(forwards, UserForward{
 			ID: row.ID, ServerID: row.ServerID, ServerName: serverNames[row.ServerID],
 			InboundTag: inbound.Tag, OutboundID: row.OutboundID, OutboundTag: outboundTag,
+			BypassServerRoutes: row.BypassServerRoutes,
 			NodeName: forwardNodeName(serverNames[row.ServerID], inbound.Tag, outboundTag, row.Remark), Remark: row.Remark, Enabled: enabled,
 		})
 	}
@@ -770,15 +772,16 @@ func forwardOutboundIDs(rows []model.UserForward) []uint {
 // UserForward is the member-facing view of one derived node. It represents
 // inbound → outbound, not a server-wide routing rule.
 type UserForward struct {
-	ID          uint   `json:"id"`
-	ServerID    uint   `json:"server_id"`
-	ServerName  string `json:"server_name"`
-	InboundTag  string `json:"inbound_tag"`
-	OutboundID  uint   `json:"outbound_id"`
-	OutboundTag string `json:"outbound_tag"`
-	NodeName    string `json:"node_name"`
-	Remark      string `json:"remark"`
-	Enabled     bool   `json:"enabled"`
+	ID                 uint   `json:"id"`
+	ServerID           uint   `json:"server_id"`
+	ServerName         string `json:"server_name"`
+	InboundTag         string `json:"inbound_tag"`
+	OutboundID         uint   `json:"outbound_id"`
+	OutboundTag        string `json:"outbound_tag"`
+	BypassServerRoutes bool   `json:"bypass_server_routes"`
+	NodeName           string `json:"node_name"`
+	Remark             string `json:"remark"`
+	Enabled            bool   `json:"enabled"`
 }
 
 func forwardNodeName(serverName, inboundTag, outboundTag, remark string) string {
@@ -892,26 +895,6 @@ func (a *App) createUserForward(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "专属出站已变更，请重试"})
 		return
 	}
-	var entryServer model.Server
-	if err := a.db.Select("id", "config_overlay").First(&entryServer, inbound.ServerID).Error; err != nil {
-		a.userAccessMu.Unlock()
-		c.JSON(http.StatusNotFound, gin.H{"error": "server not found"})
-		return
-	}
-	var sharedCollision int64
-	if err := a.db.Model(&model.Outbound{}).
-		Where("server_id = ? AND owner_user_id = 0 AND tag = ?", inbound.ServerID, outbound.Tag).
-		Count(&sharedCollision).Error; err != nil {
-		a.userAccessMu.Unlock()
-		log.Printf("create user forward shared outbound collision check: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建转发节点失败"})
-		return
-	}
-	if sharedCollision > 0 || singbox.OverlayHasOutbound(entryServer.ConfigOverlay, outbound.Tag) {
-		a.userAccessMu.Unlock()
-		c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("专属出站标签 %q 与入口服务器已有出站冲突，请重命名后重试", outbound.Tag)})
-		return
-	}
 	var st singbox.InboundSettings
 	if len(inbound.Settings) > 0 {
 		if err := json.Unmarshal(inbound.Settings, &st); err != nil {
@@ -941,6 +924,7 @@ func (a *App) createUserForward(c *gin.Context) {
 	}
 	forward := model.UserForward{
 		UserID: u.ID, ServerID: inbound.ServerID, InboundID: inbound.ID, OutboundID: outbound.ID,
+		BypassServerRoutes: req.BypassServerRoutes,
 	}
 	if req.Remark != nil {
 		forward.Remark = *req.Remark

@@ -69,19 +69,20 @@ func TestConfigOverlayPreservesActiveForwardRulesWhenAbsentFromImport(t *testing
 	if err := json.Unmarshal(rendered, &cfg); err != nil {
 		t.Fatalf("unmarshal rendered config: %v", err)
 	}
+	wantTag := privateOutboundRuntimeTag(fixture.user.ID, fixture.outbound.ID)
 	foundOutbound := false
 	for _, ob := range cfg.Outbounds {
-		if ob.Tag == fixture.outbound.Tag {
+		if ob.Tag == wantTag {
 			foundOutbound = true
 		}
 	}
 	if !foundOutbound {
-		t.Fatalf("active forward private outbound %q was dropped by overlay: %s", fixture.outbound.Tag, rendered)
+		t.Fatalf("active forward private outbound %q was dropped by overlay: %s", wantTag, rendered)
 	}
 	wantAuth := forwardTrafficName(&fixture.user, forward.ID)
 	foundRule := false
 	for _, r := range cfg.Route.Rules {
-		if len(r.AuthUser) == 1 && r.AuthUser[0] == wantAuth && r.Outbound == fixture.outbound.Tag {
+		if len(r.AuthUser) == 1 && r.AuthUser[0] == wantAuth && r.Outbound == wantTag {
 			foundRule = true
 		}
 	}

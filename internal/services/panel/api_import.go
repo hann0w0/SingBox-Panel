@@ -712,9 +712,10 @@ func validateImportedPrivateOutbounds(db *gorm.DB, parsed []singbox.ParsedOutbou
 	if err := db.Where("owner_user_id <> 0").Find(&private).Error; err != nil {
 		return nil, err
 	}
-	privateByTag := make(map[string]model.Outbound, len(private))
+	privateByTag := make(map[string]model.Outbound, len(private)*2)
 	for _, row := range private {
 		privateByTag[row.Tag] = row
+		privateByTag[privateOutboundRuntimeTag(row.OwnerUserID, row.ID)] = row
 	}
 	parsedByTag := make(map[string]int, len(parsed))
 	for _, ob := range parsed {

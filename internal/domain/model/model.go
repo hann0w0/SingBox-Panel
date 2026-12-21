@@ -174,14 +174,15 @@ type UserNodeOrder struct {
 // inbound credential, so the original node stays unchanged and the forwarded
 // node can be selected separately in the subscription.
 type UserForward struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	UserID     uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:1" json:"user_id"`
-	ServerID   uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:2" json:"server_id"`
-	InboundID  uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:3" json:"inbound_id"`
-	OutboundID uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:4" json:"outbound_id"`
-	Remark     string    `gorm:"size:255" json:"remark"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID                 uint      `gorm:"primaryKey" json:"id"`
+	UserID             uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:1" json:"user_id"`
+	ServerID           uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:2" json:"server_id"`
+	InboundID          uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:3" json:"inbound_id"`
+	OutboundID         uint      `gorm:"not null;index;uniqueIndex:idx_user_forward_pair,priority:4" json:"outbound_id"`
+	BypassServerRoutes bool      `gorm:"not null;default:false" json:"bypass_server_routes"`
+	Remark             string    `gorm:"size:255" json:"remark"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 const (

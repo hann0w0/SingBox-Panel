@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -422,37 +423,27 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 		if err != nil {
 			return nil, fmt.Errorf("load forward routes for server %d: %w", srv.ID, err)
 		}
-		privateTags, err := privateOutboundTagsForRules(db, ruleRows)
+		privateRefs, err := privateOutboundsForRules(db, ruleRows)
 		if err != nil {
 			return nil, fmt.Errorf("load private outbounds for server %d: %w", srv.ID, err)
 		}
 
 		// Outbounds: shared server rows plus the private exits actually referenced
-		// by this server. Private credentials stay global so one user exit can serve
-		// forwards from multiple entry servers without duplicating the secret.
-		var obRows []model.Outbound
-		query := db.Where("server_id = ? AND owner_user_id = 0", srv.ID)
-		if len(privateTags) > 0 {
-			query = db.Where("(server_id = ? AND owner_user_id = 0) OR (server_id = 0 AND owner_user_id <> 0 AND tag IN ?)", srv.ID, privateTags)
-		}
-		if err := query.Order("sort, id").Find(&obRows).Error; err != nil {
+		// by this server. Forward-derived private exits use an isolated runtime tag
+		// (ufwd_u<uid>_o<oid>) so user labels can never collide with shared tags.
+		var sharedObRows []model.Outbound
+		if err := db.Where("server_id = ? AND owner_user_id = 0", srv.ID).Order("sort, id").Find(&sharedObRows).Error; err != nil {
 			return nil, fmt.Errorf("load outbounds for server %d: %w", srv.ID, err)
 		}
-		obs := make([]singbox.OutboundInput, 0, len(obRows))
+		obs := make([]singbox.OutboundInput, 0, len(sharedObRows)+len(privateRefs.rows))
+		outboundProjectionIDs := make([]string, 0, len(sharedObRows)+len(privateRefs.rows))
 		privateByTag := make(map[string]model.Outbound)
-		seenTags := make(map[string]bool, len(obRows))
-		for _, ob := range obRows {
-			if seenTags[ob.Tag] {
-				return nil, fmt.Errorf("outbound tag %q is defined by both a shared and a private outbound", ob.Tag)
-			}
-			seenTags[ob.Tag] = true
-			if ob.OwnerUserID != 0 {
-				privateByTag[ob.Tag] = ob
-			}
+		seenTags := make(map[string]bool, len(sharedObRows)+len(privateRefs.rows))
+		buildOutboundInput := func(ob model.Outbound, runtimeTag string) (singbox.OutboundInput, error) {
 			var os outboundStoredSettings
 			if len(ob.Settings) > 0 {
 				if err := json.Unmarshal(ob.Settings, &os); err != nil {
-					return nil, fmt.Errorf("outbound %q settings: %w", ob.Tag, err)
+					return singbox.OutboundInput{}, fmt.Errorf("outbound %q settings: %w", ob.Tag, err)
 				}
 			}
 			// Node-imported outbounds follow their source, so edits there apply
@@ -469,16 +460,53 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 					ob.Type = client.Type
 				} else {
 					if errors.Is(err, errNodeAddress) {
-						return nil, fmt.Errorf("outbound %q: %w", ob.Tag, err)
+						return singbox.OutboundInput{}, fmt.Errorf("outbound %q: %w", ob.Tag, err)
 					}
 					log.Printf("orchestrator: outbound %q on server %d keeps its imported snapshot: %v", ob.Tag, srv.ID, err)
 				}
 			}
-			obs = append(obs, singbox.OutboundInput{
-				Tag: ob.Tag, Type: ob.Type,
+			return singbox.OutboundInput{
+				Tag: runtimeTag, Type: ob.Type,
 				Server: os.Server, ServerPort: os.ServerPort,
 				Username: os.Username, UUID: os.UUID, Password: os.Password, Settings: os.Settings,
-			})
+			}, nil
+		}
+		for _, ob := range sharedObRows {
+			seenTags[ob.Tag] = true
+			built, err := buildOutboundInput(ob, ob.Tag)
+			if err != nil {
+				return nil, err
+			}
+			obs = append(obs, built)
+			outboundProjectionIDs = append(outboundProjectionIDs, fmt.Sprint(ob.ID))
+		}
+		for _, ob := range privateRefs.rows {
+			if privateRefs.runtimeIDs[ob.ID] {
+				rtTag := privateOutboundRuntimeTag(ob.OwnerUserID, ob.ID)
+				if !seenTags[rtTag] {
+					seenTags[rtTag] = true
+					privateByTag[rtTag] = ob
+					built, err := buildOutboundInput(ob, rtTag)
+					if err != nil {
+						return nil, err
+					}
+					obs = append(obs, built)
+					outboundProjectionIDs = append(outboundProjectionIDs, fmt.Sprintf("private:%d:%d:%s", ob.OwnerUserID, ob.ID, rtTag))
+				}
+			}
+			if privateRefs.legacyTags[ob.Tag] {
+				if seenTags[ob.Tag] {
+					return nil, fmt.Errorf("outbound tag %q is defined by both a shared and a private outbound", ob.Tag)
+				}
+				seenTags[ob.Tag] = true
+				privateByTag[ob.Tag] = ob
+				built, err := buildOutboundInput(ob, ob.Tag)
+				if err != nil {
+					return nil, err
+				}
+				obs = append(obs, built)
+				outboundProjectionIDs = append(outboundProjectionIDs, fmt.Sprintf("private:%d:%d:%s", ob.OwnerUserID, ob.ID, ob.Tag))
+			}
 		}
 
 		rules := make([]singbox.RuleInput, 0, len(ruleRows))
@@ -571,13 +599,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 		for _, row := range inbounds {
 			p.IDs["inbounds"] = append(p.IDs["inbounds"], fmt.Sprint(row.ID))
 		}
-		for _, row := range obRows {
-			if row.OwnerUserID != 0 {
-				p.IDs["outbounds"] = append(p.IDs["outbounds"], fmt.Sprintf("private:%d:%d:%s", row.OwnerUserID, row.ID, row.Tag))
-			} else {
-				p.IDs["outbounds"] = append(p.IDs["outbounds"], fmt.Sprint(row.ID))
-			}
-		}
+		p.IDs["outbounds"] = append(p.IDs["outbounds"], outboundProjectionIDs...)
 		for _, row := range ruleRows {
 			p.IDs["rules"] = append(p.IDs["rules"], configRuleIdentity(row))
 			p.RuleTargets = append(p.RuleTargets, row.Outbound)
@@ -634,29 +656,61 @@ func decodedResidual(srv *model.Server) singbox.Residual {
 	return residual
 }
 
-// privateOutboundTagsForRules returns private exit tags referenced by this
-// server's enabled rules. Private exits are stored once (server_id = 0), so
-// config assembly must include them on demand rather than own a row per server.
-func privateOutboundTagsForRules(db *gorm.DB, rules []model.RouteRule) ([]string, error) {
-	candidates := make([]string, 0, len(rules))
-	seen := make(map[string]bool, len(rules))
+type resolvedPrivateOutbounds struct {
+	rows       []model.Outbound
+	runtimeIDs map[uint]bool
+	legacyTags map[string]bool
+}
+
+// privateOutboundsForRules loads private exits referenced by this server's
+// enabled rules, supporting both isolated runtime tags (ufwd_u<uid>_o<oid>)
+// and legacy hand-written admin rules referencing a private outbound tag.
+func privateOutboundsForRules(db *gorm.DB, rules []model.RouteRule) (resolvedPrivateOutbounds, error) {
+	result := resolvedPrivateOutbounds{
+		runtimeIDs: make(map[uint]bool),
+		legacyTags: make(map[string]bool),
+	}
+	var idList []uint
+	var tagCandidates []string
+	seenTag := make(map[string]bool, len(rules))
 	for _, rule := range rules {
-		if rule.Outbound == "" || seen[rule.Outbound] || builtinOutboundTags[rule.Outbound] {
+		if rule.Outbound == "" || builtinOutboundTags[rule.Outbound] {
 			continue
 		}
-		seen[rule.Outbound] = true
-		candidates = append(candidates, rule.Outbound)
+		if _, oid, ok := parsePrivateOutboundRuntimeTag(rule.Outbound); ok {
+			if !result.runtimeIDs[oid] {
+				result.runtimeIDs[oid] = true
+				idList = append(idList, oid)
+			}
+			continue
+		}
+		if seenTag[rule.Outbound] {
+			continue
+		}
+		seenTag[rule.Outbound] = true
+		tagCandidates = append(tagCandidates, rule.Outbound)
 	}
-	if len(candidates) == 0 {
-		return nil, nil
+	if len(idList) == 0 && len(tagCandidates) == 0 {
+		return result, nil
 	}
-	var tags []string
-	if err := db.Model(&model.Outbound{}).
-		Where("server_id = 0 AND owner_user_id <> 0 AND tag IN ?", candidates).
-		Pluck("tag", &tags).Error; err != nil {
-		return nil, err
+	query := db.Where("server_id = 0 AND owner_user_id <> 0")
+	switch {
+	case len(idList) > 0 && len(tagCandidates) > 0:
+		query = query.Where("id IN ? OR tag IN ?", idList, tagCandidates)
+	case len(idList) > 0:
+		query = query.Where("id IN ?", idList)
+	default:
+		query = query.Where("tag IN ?", tagCandidates)
 	}
-	return tags, nil
+	if err := query.Order("sort, id").Find(&result.rows).Error; err != nil {
+		return result, err
+	}
+	for _, ob := range result.rows {
+		if seenTag[ob.Tag] {
+			result.legacyTags[ob.Tag] = true
+		}
+	}
+	return result, nil
 }
 
 // statsSecret derives the per-node secret protecting the loopback stats
@@ -982,13 +1036,47 @@ func (o *Orchestrator) applyConfigCommand(raw []byte) (protocol.ApplyConfigCmd, 
 		return command, err
 	}
 	var tags []string
+	var runtimeIDs []uint
+	runtimeTagByID := make(map[uint]string)
 	for _, outbound := range config.Outbounds {
+		if outbound.Tag == "" {
+			continue
+		}
+		if _, oid, ok := parsePrivateOutboundRuntimeTag(outbound.Tag); ok {
+			runtimeIDs = append(runtimeIDs, oid)
+			runtimeTagByID[oid] = outbound.Tag
+			continue
+		}
 		tags = append(tags, outbound.Tag)
 	}
+	restrictedSet := make(map[string]bool)
 	if len(tags) > 0 {
-		if err := o.db.Model(&model.Outbound{}).Where("owner_user_id <> 0 AND tag IN ?", tags).Order("tag").Pluck("tag", &command.RestrictedOutboundTags).Error; err != nil {
+		var legacyRestricted []string
+		if err := o.db.Model(&model.Outbound{}).Where("owner_user_id <> 0 AND tag IN ?", tags).Pluck("tag", &legacyRestricted).Error; err != nil {
 			return command, err
 		}
+		for _, tag := range legacyRestricted {
+			restrictedSet[tag] = true
+		}
+	}
+	if len(runtimeIDs) > 0 {
+		var rows []model.Outbound
+		if err := o.db.Select("id", "owner_user_id").Where("owner_user_id <> 0 AND id IN ?", runtimeIDs).Find(&rows).Error; err != nil {
+			return command, err
+		}
+		for _, row := range rows {
+			expected := privateOutboundRuntimeTag(row.OwnerUserID, row.ID)
+			if runtimeTagByID[row.ID] == expected {
+				restrictedSet[expected] = true
+			}
+		}
+	}
+	if len(restrictedSet) > 0 {
+		command.RestrictedOutboundTags = make([]string, 0, len(restrictedSet))
+		for tag := range restrictedSet {
+			command.RestrictedOutboundTags = append(command.RestrictedOutboundTags, tag)
+		}
+		sort.Strings(command.RestrictedOutboundTags)
 	}
 	return command, nil
 }

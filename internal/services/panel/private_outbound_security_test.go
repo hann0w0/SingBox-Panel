@@ -142,6 +142,11 @@ func TestOverlayOutboundTagAvoidedAndIPv6Normalized(t *testing.T) {
 		t.Fatalf("availablePrivateOutboundTag = %q, err = %v; want wg-overlay-2", privTag, err)
 	}
 
+	// Private exits are projected into an isolated runtime tag (ufwd_u<uid>_o<oid>),
+	// so even a private exit whose display tag matches an overlay outbound tag compiles cleanly.
+	if err := fixture.db.Model(&fixture.inbound).Update("settings", model.JSONText(`{"multi_user":true}`)).Error; err != nil {
+		t.Fatal(err)
+	}
 	colliding := model.Outbound{
 		OwnerUserID: fixture.user.ID,
 		Tag:         "wg-overlay",
@@ -150,9 +155,9 @@ func TestOverlayOutboundTagAvoidedAndIPv6Normalized(t *testing.T) {
 	}
 	mustCreate(t, fixture.db, &colliding)
 	forwardBody := fmt.Sprintf(`{"inbound_server_id":%d,"inbound_tag":%q,"outbound_id":%d}`, fixture.server.ID, fixture.inbound.Tag, colliding.ID)
-	conflictResp := serveJSONRequest(t, fixture.router, http.MethodPost, "/forwards", forwardBody)
-	if conflictResp.Code != http.StatusConflict {
-		t.Fatalf("expected 409 on overlay outbound tag collision, got %d %s", conflictResp.Code, conflictResp.Body.String())
+	forwardResp := serveJSONRequest(t, fixture.router, http.MethodPost, "/forwards", forwardBody)
+	if forwardResp.Code != http.StatusOK {
+		t.Fatalf("expected 200 with isolated runtime tag despite matching overlay tag, got %d %s", forwardResp.Code, forwardResp.Body.String())
 	}
 
 	reqNode := customNodeReq{Name: "v6-custom", Protocol: "trojan", Address: "[2001:4860:4860::8844]", Port: 443, Params: json.RawMessage(`{"password":"secret","sni":"example.com"}`)}

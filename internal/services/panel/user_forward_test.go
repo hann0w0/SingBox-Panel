@@ -146,8 +146,9 @@ func TestUserForwardAPIOnlyAcceptsOwnPrivateOutbound(t *testing.T) {
 		t.Fatalf("original and forward identities are not distinct: %+v", config.Inbounds[0].Users)
 	}
 	found := false
+	wantTag := privateOutboundRuntimeTag(user.ID, outbound.ID)
 	for _, rule := range config.Route.Rules {
-		if len(rule.AuthUser) == 1 && rule.AuthUser[0] == forwardTrafficName(&user, forwards[0].ID) && rule.Outbound == outbound.Tag {
+		if len(rule.AuthUser) == 1 && rule.AuthUser[0] == forwardTrafficName(&user, forwards[0].ID) && rule.Outbound == wantTag {
 			found = true
 		}
 	}

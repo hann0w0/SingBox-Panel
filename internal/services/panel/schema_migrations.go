@@ -565,6 +565,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "server sing-box process uptime",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.Server{}) },
 	},
+	{
+		version: 55,
+		name:    "user forward bypass_server_routes option",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.UserForward{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -638,6 +643,7 @@ var migrationReplaySafe = map[uint]bool{
 	52: true,  // AutoMigrate creates latency_tasks and latency_records tables
 	53: true,  // AutoMigrate creates panel_events table
 	54: true,  // AutoMigrate adds server singbox_uptime column with default zero
+	55: true,  // AutoMigrate adds user_forwards.bypass_server_routes column with default false
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

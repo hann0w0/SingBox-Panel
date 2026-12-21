@@ -222,11 +222,16 @@ func TestForwardRoutesRecoverStaleNamesAndPrecedeGeneralRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	matched := false
+	directSeen := false
+	wantTag := privateOutboundRuntimeTag(fixture.user.ID, fixture.outbound.ID)
 	for _, rule := range config.Route.Rules {
-		if rule.Outbound == "direct" && !matched {
-			t.Fatal("general route precedes derived forward")
+		if rule.Outbound == "direct" {
+			directSeen = true
 		}
-		if rule.Outbound == fixture.outbound.Tag {
+		if rule.Outbound == wantTag {
+			if !directSeen {
+				t.Fatal("default derived forward preceded server business route")
+			}
 			if matched || len(rule.AuthUser) != 1 || rule.AuthUser[0] != forwardTrafficName(&fixture.user, forward.ID) {
 				t.Fatalf("duplicate or stale forward: %+v", rule)
 			}
@@ -318,13 +323,14 @@ func TestAdminBlockAndSniffRulesPrecedeDerivedForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 	sniffIdx, rejectIdx, forwardIdx, directIdx := -1, -1, -1, -1
+	wantTag := privateOutboundRuntimeTag(fixture.user.ID, fixture.outbound.ID)
 	for i, rule := range parsed.Route.Rules {
 		switch {
 		case rule.Action == "sniff" && sniffIdx < 0:
 			sniffIdx = i
 		case rule.Action == "reject" && rejectIdx < 0:
 			rejectIdx = i
-		case rule.Outbound == fixture.outbound.Tag && forwardIdx < 0:
+		case rule.Outbound == wantTag && forwardIdx < 0:
 			forwardIdx = i
 		case rule.Outbound == "direct" && directIdx < 0:
 			directIdx = i
@@ -333,8 +339,37 @@ func TestAdminBlockAndSniffRulesPrecedeDerivedForwards(t *testing.T) {
 	if sniffIdx < 0 || rejectIdx < 0 || forwardIdx < 0 || directIdx < 0 {
 		t.Fatalf("missing expected route rules: %+v", parsed.Route.Rules)
 	}
+	// Default forward inherits server business routes (runs after sniff, reject, and direct).
+	if !(sniffIdx < directIdx && rejectIdx < directIdx && directIdx < forwardIdx) {
+		t.Fatalf("unexpected default rule order: sniff=%d reject=%d direct=%d forward=%d", sniffIdx, rejectIdx, directIdx, forwardIdx)
+	}
+
+	// Opt-in BypassServerRoutes=true places forward after sniff/reject and before business routes.
+	if err := fixture.db.Model(&model.UserForward{}).Where("user_id = ?", fixture.user.ID).Update("bypass_server_routes", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	bypassRaw, err := fixture.app.orch.BuildServerConfig(&fixture.server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(bypassRaw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	sniffIdx, rejectIdx, forwardIdx, directIdx = -1, -1, -1, -1
+	for i, rule := range parsed.Route.Rules {
+		switch {
+		case rule.Action == "sniff" && sniffIdx < 0:
+			sniffIdx = i
+		case rule.Action == "reject" && rejectIdx < 0:
+			rejectIdx = i
+		case rule.Outbound == wantTag && forwardIdx < 0:
+			forwardIdx = i
+		case rule.Outbound == "direct" && directIdx < 0:
+			directIdx = i
+		}
+	}
 	if !(sniffIdx < forwardIdx && rejectIdx < forwardIdx && forwardIdx < directIdx) {
-		t.Fatalf("unexpected rule order: sniff=%d reject=%d forward=%d direct=%d", sniffIdx, rejectIdx, forwardIdx, directIdx)
+		t.Fatalf("unexpected bypass rule order: sniff=%d reject=%d forward=%d direct=%d", sniffIdx, rejectIdx, forwardIdx, directIdx)
 	}
 }
 

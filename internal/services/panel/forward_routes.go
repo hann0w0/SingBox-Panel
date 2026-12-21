@@ -2,6 +2,8 @@ package panel
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +13,42 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
+const privateOutboundRuntimeTagPrefix = "ufwd_u"
+
+// privateOutboundRuntimeTag projects a user-owned exit into an isolated
+// sing-box outbound tag namespace so user exit names can never collide with
+// shared server outbounds or imported overlays.
+func privateOutboundRuntimeTag(ownerUserID, outboundID uint) string {
+	return fmt.Sprintf("%s%d_o%d", privateOutboundRuntimeTagPrefix, ownerUserID, outboundID)
+}
+
+// parsePrivateOutboundRuntimeTag extracts (ownerUserID, outboundID) from an
+// isolated runtime outbound tag created by privateOutboundRuntimeTag.
+func parsePrivateOutboundRuntimeTag(tag string) (uint, uint, bool) {
+	if !strings.HasPrefix(tag, privateOutboundRuntimeTagPrefix) {
+		return 0, 0, false
+	}
+	rest := strings.TrimPrefix(tag, privateOutboundRuntimeTagPrefix)
+	uidText, oidText, ok := strings.Cut(rest, "_o")
+	if !ok || uidText == "" || oidText == "" {
+		return 0, 0, false
+	}
+	uid, err := strconv.ParseUint(uidText, 10, 64)
+	if err != nil || uid == 0 {
+		return 0, 0, false
+	}
+	oid, err := strconv.ParseUint(oidText, 10, 64)
+	if err != nil || oid == 0 {
+		return 0, 0, false
+	}
+	return uint(uid), uint(oid), true
+}
+
+// materializeForwardRoutes builds the 3-layer routing pipeline for one server:
+//  1. Infrastructure layer (sniff, hijack-dns, resolve, route-options, block/reject)
+//  2. Opt-in bypass forwards (BypassServerRoutes=true), followed by server business routes
+//  3. Default user forwards (BypassServerRoutes=false), acting as per-forward fallback
+//     exits before the server's final outbound so server split-routing remains intact.
 func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbound, saved []model.RouteRule, loc *time.Location) ([]model.RouteRule, error) {
 	var forwards []model.UserForward
 	if err := db.Where("server_id = ?", serverID).Order("id").Find(&forwards).Error; err != nil {
@@ -46,7 +84,8 @@ func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbou
 	for _, outbound := range outbounds {
 		outboundsByID[outbound.ID] = outbound
 	}
-	derived := make([]model.RouteRule, 0, len(forwards))
+	derivedBypass := make([]model.RouteRule, 0, len(forwards))
+	derivedDefault := make([]model.RouteRule, 0, len(forwards))
 	for _, forward := range forwards {
 		user, userExists := usersByID[forward.UserID]
 		inbound, inboundExists := inboundsByID[forward.InboundID]
@@ -58,14 +97,28 @@ func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbou
 		if json.Unmarshal(inbound.Settings, &settings) != nil || !settings.UseMultiUser(string(inbound.Type)) {
 			continue
 		}
-		match, err := json.Marshal(singbox.RuleInput{Action: "route", AuthUser: []string{forwardTrafficName(&user, forward.ID)}, Inbound: []string{inbound.Tag}})
+		match, err := json.Marshal(singbox.RuleInput{
+			Action:   "route",
+			AuthUser: []string{forwardTrafficName(&user, forward.ID)},
+			Inbound:  []string{inbound.Tag},
+		})
 		if err != nil {
 			return nil, err
 		}
-		derived = append(derived, model.RouteRule{ServerID: serverID, Outbound: outbound.Tag, Match: model.JSONText(match), Enabled: true})
+		rule := model.RouteRule{
+			ServerID: serverID,
+			Outbound: privateOutboundRuntimeTag(outbound.OwnerUserID, outbound.ID),
+			Match:    model.JSONText(match),
+			Enabled:  true,
+		}
+		if forward.BypassServerRoutes {
+			derivedBypass = append(derivedBypass, rule)
+		} else {
+			derivedDefault = append(derivedDefault, rule)
+		}
 	}
-	rules := make([]model.RouteRule, 0, len(derived)+len(saved))
-	if len(derived) == 0 {
+	rules := make([]model.RouteRule, 0, len(derivedBypass)+len(derivedDefault)+len(saved))
+	if len(derivedBypass) == 0 && len(derivedDefault) == 0 {
 		for _, rule := range saved {
 			var match singbox.RuleInput
 			if json.Unmarshal(rule.Match, &match) == nil && len(match.AuthUser) == 1 && strings.HasPrefix(match.AuthUser[0], forwardTrafficNamePrefix) {
@@ -90,13 +143,14 @@ func materializeForwardRoutes(db *gorm.DB, serverID uint, inbounds []model.Inbou
 		}
 	}
 	rules = append(rules, leading...)
-	rules = append(rules, derived...)
+	rules = append(rules, derivedBypass...)
 	rules = append(rules, trailing...)
+	rules = append(rules, derivedDefault...)
 	return rules, nil
 }
 
 // precedesDerivedForwardRule keeps administrator inspection, DNS, and blocking
-// rules ahead of terminal user-forward routes so derived nodes still undergo
+// rules ahead of bypass user-forward routes so derived nodes still undergo
 // protocol sniffing and cannot bypass server-level block/reject policies.
 func precedesDerivedForwardRule(rule model.RouteRule, match singbox.RuleInput, parsed bool) bool {
 	switch strings.ToLower(strings.TrimSpace(rule.Outbound)) {

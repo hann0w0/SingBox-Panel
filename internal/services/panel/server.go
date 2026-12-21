@@ -254,6 +254,7 @@ func (a *App) routes() *gin.Engine {
 		user.POST("/auth/logout", a.handleLogout)
 		user.GET("/user/me", a.handleMe)
 		user.GET("/user/nodes", a.handleUserNodes)
+		user.PUT("/user/nodes/rename", a.renameUserNode)
 		user.GET("/user/outbounds", a.listUserOutbounds)
 		user.POST("/user/outbounds", a.createUserOutbound)
 		user.POST("/user/outbounds/preview", a.previewUserOutbound)

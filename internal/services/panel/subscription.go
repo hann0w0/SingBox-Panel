@@ -395,6 +395,16 @@ func applyUserNodeOrder(db *gorm.DB, userID uint, nodes []node) {
 			if flagRegion := regionFromName(custom); flagRegion != "" {
 				nodes[i].region = flagRegion
 			}
+			continue
+		}
+		if nodes[i].orderType == userNodeTypeForward && nodes[i].inboundID != 0 && nodes[i].outboundTag != "" {
+			parentKey := userNodeTypeManaged + ":" + strconv.FormatUint(uint64(nodes[i].inboundID), 10)
+			if parentCustom := customNames[parentKey]; parentCustom != "" {
+				nodes[i].name = parentCustom + " → " + nodes[i].outboundTag
+				if flagRegion := regionFromName(parentCustom); flagRegion != "" {
+					nodes[i].region = flagRegion
+				}
+			}
 		}
 	}
 	unknown := len(rows)

@@ -3,9 +3,12 @@ package panel
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
@@ -171,4 +174,107 @@ func (a *App) updateUserLandingNodeSubscription(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"user_node": row})
+}
+
+// renameUserNode updates a user's personal display name for any node in their
+// unified node list: landing nodes update their Outbound.Tag + UserNode.Name
+// (isolated runtime tags mean no server config push is required), while
+// managed/forward/custom nodes persist UserNodeOrder.CustomName so subscriptions
+// immediately reflect the new name.
+func (a *App) renameUserNode(c *gin.Context) {
+	var req struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if !bindJSON(c, &req) {
+		return
+	}
+	nodeType, idText, ok := strings.Cut(strings.TrimSpace(req.ID), ":")
+	parsedID, err := strconv.ParseUint(idText, 10, 64)
+	if !ok || err != nil || parsedID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的节点标识"})
+		return
+	}
+	nodeID := uint(parsedID)
+	name := strings.TrimSpace(req.Name)
+	if len([]rune(name)) > 128 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "节点名称不能超过 128 个字符"})
+		return
+	}
+
+	uid := currentUID(c)
+	var u model.User
+	if err := a.db.First(&u, uid).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	if u.Role != model.RoleAdmin && !userActive(&u) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "账号已停用或已到期"})
+		return
+	}
+
+	if nodeType == userNodeTypeLanding {
+		if name == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "落地节点名称不能为空"})
+			return
+		}
+		var ob model.Outbound
+		if err := a.db.Where("id = ? AND owner_user_id = ? AND server_id = 0", nodeID, u.ID).First(&ob).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "落地节点不存在"})
+			return
+		}
+		if err := a.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&ob).Update("tag", name).Error; err != nil {
+				return err
+			}
+			return tx.Model(&model.UserNode{}).Where("legacy_outbound_id = ? AND user_id = ?", ob.ID, u.ID).Update("name", name).Error
+		}); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新落地节点名称失败"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "id": req.ID, "name": name})
+		return
+	}
+
+	switch nodeType {
+	case userNodeTypeManaged:
+		var ib model.Inbound
+		if err := a.db.First(&ib, nodeID).Error; err != nil || !u.HasInbound(ib.ServerID, ib.ID) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "节点不存在或无权限"})
+			return
+		}
+	case userNodeTypeForward:
+		var fwd model.UserForward
+		if err := a.db.Where("id = ? AND user_id = ?", nodeID, u.ID).First(&fwd).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "转发节点不存在"})
+			return
+		}
+	case userNodeTypeCustom:
+		var cn model.CustomNode
+		if err := a.db.First(&cn, nodeID).Error; err != nil || !cn.HasUser(u.ID) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "节点不存在或无权限"})
+			return
+		}
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的节点类型"})
+		return
+	}
+
+	var maxSort int
+	_ = a.db.Model(&model.UserNodeOrder{}).Where("user_id = ?", u.ID).Select("COALESCE(MAX(sort_order), -1)").Scan(&maxSort).Error
+	row := model.UserNodeOrder{
+		UserID:     u.ID,
+		NodeType:   nodeType,
+		NodeID:     nodeID,
+		SortOrder:  maxSort + 1,
+		CustomName: name,
+	}
+	if err := a.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "node_type"}, {Name: "node_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"custom_name", "updated_at"}),
+	}).Create(&row).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新节点名称失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "id": req.ID, "name": name})
 }

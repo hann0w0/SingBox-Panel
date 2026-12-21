@@ -22,10 +22,34 @@ import (
 // deliberately omits credential fields and the entry server: an exit is
 // independent until a forward rule references it from an inbound.
 type UserPrivateOutbound struct {
-	ID     uint   `json:"id"`
-	Tag    string `json:"tag"`
-	Type   string `json:"type"`
-	Remark string `json:"remark"`
+	ID     uint              `json:"id"`
+	Tag    string            `json:"tag"`
+	Type   string            `json:"type"`
+	Server string            `json:"server,omitempty"`
+	Port   int               `json:"port,omitempty"`
+	Remark string            `json:"remark"`
+	Link   string            `json:"link,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
+}
+
+func userPrivateOutboundView(row model.Outbound) UserPrivateOutbound {
+	var st outboundStoredSettings
+	if len(row.Settings) > 0 {
+		_ = json.Unmarshal(row.Settings, &st)
+	}
+	view := UserPrivateOutbound{
+		ID: row.ID, Tag: row.Tag, Type: row.Type,
+		Server: st.Server, Port: st.ServerPort, Remark: row.Remark,
+	}
+	if subNode, ok := userLandingNodeToSubNode(&model.UserNode{
+		ID: row.ID, UserID: row.OwnerUserID, Name: row.Tag, Type: row.Type, Settings: row.Settings, Remark: row.Remark,
+	}); ok {
+		if link, err := singbox.BuildShareLink(subNode.clientNode()); err == nil {
+			view.Link = link
+		}
+		view.Params = nodeParams(subNode)
+	}
+	return view
 }
 
 type UserInboundOption struct {
@@ -105,9 +129,7 @@ func (a *App) listUserOutbounds(c *gin.Context) {
 	}
 	out := make([]UserPrivateOutbound, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, UserPrivateOutbound{
-			ID: row.ID, Tag: row.Tag, Type: row.Type, Remark: row.Remark,
-		})
+		out = append(out, userPrivateOutboundView(row))
 	}
 	c.JSON(http.StatusOK, gin.H{"outbounds": out})
 }
@@ -316,9 +338,7 @@ func (a *App) importUserOutbound(c *gin.Context) {
 			if _, err := syncUserNodeFromOutbound(tx, &outbound); err != nil {
 				return err
 			}
-			created = append(created, UserPrivateOutbound{
-				ID: outbound.ID, Tag: outbound.Tag, Type: outbound.Type, Remark: outbound.Remark,
-			})
+			created = append(created, userPrivateOutboundView(outbound))
 		}
 		return nil
 	})
@@ -444,7 +464,7 @@ func (a *App) createUserOutbound(c *gin.Context) {
 			statusCode = http.StatusInternalServerError
 			return err
 		}
-		created = UserPrivateOutbound{ID: ob.ID, Tag: ob.Tag, Type: ob.Type, Remark: ob.Remark}
+		created = userPrivateOutboundView(ob)
 		return nil
 	})
 	a.userAccessMu.Unlock()
@@ -935,7 +955,7 @@ func (a *App) createUserForward(c *gin.Context) {
 	forward := model.UserForward{
 		UserID: u.ID, ServerID: inbound.ServerID, InboundID: inbound.ID, OutboundID: outbound.ID,
 		UserNodeID:         linkedUserNode.ID,
-		BypassServerRoutes: req.BypassServerRoutes,
+		BypassServerRoutes: false,
 	}
 	if req.Remark != nil {
 		forward.Remark = *req.Remark

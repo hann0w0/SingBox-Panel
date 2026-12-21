@@ -75,4 +75,20 @@ func TestMigrateUserLandingNodesAndSubscriptionEmission(t *testing.T) {
 	if !foundLanding {
 		t.Fatalf("landing node missing from subscription details: %+v", details)
 	}
+
+	// Renaming the entry managed node automatically updates derived forward display name.
+	mustCreate(t, db, &model.UserNodeOrder{UserID: user.ID, NodeType: userNodeTypeManaged, NodeID: ib.ID, SortOrder: 0, CustomName: "🇭🇰 Po0"})
+	details, err = app.userNodeDetails(&user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSyncedForward := false
+	for _, d := range details {
+		if d.Kind == userNodeTypeForward && d.Name == "🇭🇰 Po0 → Boil-HKT" {
+			foundSyncedForward = true
+		}
+	}
+	if !foundSyncedForward {
+		t.Fatalf("forward name did not sync with renamed entry node: %+v", details)
+	}
 }

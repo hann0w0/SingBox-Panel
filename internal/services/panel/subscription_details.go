@@ -10,14 +10,22 @@ import (
 )
 
 type NodeDetail struct {
-	ID     string            `json:"id"`
-	Name   string            `json:"name"`
-	Type   string            `json:"type"`
-	Server string            `json:"server"`
-	Port   int               `json:"port"`
-	Region string            `json:"region"` // ISO-ish code (US/HK/JP…) for the dashboard map
-	Link   string            `json:"link"`
-	Params map[string]string `json:"params"`
+	ID                 string            `json:"id"`
+	Kind               string            `json:"kind,omitempty"` // managed | forward | custom
+	ServerID           uint              `json:"server_id,omitempty"`
+	InboundID          uint              `json:"inbound_id,omitempty"`
+	InboundTag         string            `json:"inbound_tag,omitempty"`
+	Forwardable        bool              `json:"forwardable,omitempty"`
+	ForwardID          uint              `json:"forward_id,omitempty"`
+	OutboundTag        string            `json:"outbound_tag,omitempty"`
+	BypassServerRoutes bool              `json:"bypass_server_routes,omitempty"`
+	Name               string            `json:"name"`
+	Type               string            `json:"type"`
+	Server             string            `json:"server"`
+	Port               int               `json:"port"`
+	Region             string            `json:"region"` // ISO-ish code (US/HK/JP…) for the dashboard map
+	Link               string            `json:"link"`
+	Params             map[string]string `json:"params"`
 }
 
 func (a *App) userNodeDetails(user *model.User) ([]NodeDetail, error) {
@@ -29,14 +37,22 @@ func (a *App) userNodeDetails(user *model.User) ([]NodeDetail, error) {
 	for _, n := range nodes {
 		link, _ := singbox.BuildShareLink(n.clientNode())
 		out = append(out, NodeDetail{
-			ID:     fmt.Sprintf("%s:%d", n.orderType, n.orderID),
-			Name:   n.name,
-			Type:   n.typ,
-			Server: n.server,
-			Port:   n.port,
-			Region: n.region,
-			Link:   link,
-			Params: nodeParams(n),
+			ID:                 fmt.Sprintf("%s:%d", n.orderType, n.orderID),
+			Kind:               n.orderType,
+			ServerID:           n.serverID,
+			InboundID:          n.inboundID,
+			InboundTag:         n.tag,
+			Forwardable:        n.forwardable,
+			ForwardID:          n.forwardID,
+			OutboundTag:        n.outboundTag,
+			BypassServerRoutes: n.bypassServerRoutes,
+			Name:               n.name,
+			Type:               n.typ,
+			Server:             n.server,
+			Port:               n.port,
+			Region:             n.region,
+			Link:               link,
+			Params:             nodeParams(n),
 		})
 	}
 	return out, nil

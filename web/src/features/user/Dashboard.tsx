@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Form, Grid, Input, InputNumber, Modal, Segmented, Select, Switch, Typography, message } from '../../components/kit'
-import { ChevronRight, Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   createUserForward, createUserOutbound, deleteUserForward, deleteUserOutbound, errMsg, getMe, getMyTraffic,
@@ -27,7 +27,7 @@ import { MODAL_MD, MODAL_SM } from '../../components/kit/modal'
 import { showConfigApplyResult } from '../../lib/configApply'
 
 type RegionInfo = { geo: string; coord: [number, number]; label: string }
-type UserTab = 'nodes' | 'outbounds' | 'forwards'
+type NodeFilter = 'all' | 'assigned' | 'landing' | 'forward'
 const REGIONS = regionData as unknown as Record<string, RegionInfo>
 const userNodeKey = (node: UserNode) => node.id || `${node.type}:${node.name}:${node.server}:${node.port}`
 const labelOf = (code: string): string => REGIONS[code]?.label || (code === 'Other' ? '其他' : code)
@@ -80,7 +80,7 @@ export default function Dashboard() {
   const me = useDashboardRequest<Awaited<ReturnType<typeof getMe>> | null>(getMe, null)
   const user = me.data?.user
   const forwardingEnabled = !!user?.forwarding_enabled
-  const [tab, setTab] = useState<UserTab>('nodes')
+  const [filter, setFilter] = useState<NodeFilter>('all')
   const [subUrl, setSubUrl] = useState('')
   const [resetSync, setResetSync] = useState<SubscriptionSyncResult>()
   const [revealNodeSecrets, setRevealNodeSecrets] = useState(false)
@@ -106,7 +106,8 @@ export default function Dashboard() {
   const [uriParseError, setUriParseError] = useState('')
   const [manualDirty, setManualDirty] = useState(false)
   const [forwardOpen, setForwardOpen] = useState(false)
-  const [forwardForm] = Form.useForm<{ inbound: number; outbound: number }>()
+  const [forwardTarget, setForwardTarget] = useState<{ server_id: number; inbound_id?: number; inbound_tag: string; label: string } | null>(null)
+  const [forwardForm] = Form.useForm<{ inbound?: number; outbound: number; bypass_server_routes?: boolean }>()
   const [forwarding, setForwarding] = useState(false)
   const [actionID, setActionID] = useState<number | null>(null)
   const [outboundActionID, setOutboundActionID] = useState<number | null>(null)
@@ -226,7 +227,7 @@ export default function Dashboard() {
       setManualDirty(false)
       importForm.resetFields()
       outboundRequest.reload()
-      message.success('已添加出站')
+      message.success('已添加落地节点')
     } catch (cause: any) {
       if (mounted.current && !cause?.errorFields) message.error(errMsg(cause))
     } finally {
@@ -235,18 +236,37 @@ export default function Dashboard() {
     }
   }
 
+  const openForwardModal = (entry?: { server_id: number; inbound_id?: number; inbound_tag: string; label: string }) => {
+    forwardForm.resetFields()
+    forwardForm.setFieldsValue({ bypass_server_routes: false })
+    if (entry) {
+      setForwardTarget(entry)
+      if (entry.inbound_id) forwardForm.setFieldValue('inbound', entry.inbound_id)
+    } else {
+      setForwardTarget(null)
+    }
+    setForwardOpen(true)
+  }
+
   const submitForward = async () => {
     if (forwardLock.current) return
     forwardLock.current = true
     setForwarding(true)
     try {
       const values = await forwardForm.validateFields()
-      const inbound = inbounds.find((item) => item.id === values.inbound && item.multi_user)
-      if (!inbound || !outbounds.some((item) => item.id === values.outbound)) throw new Error('请选择有效的入口节点和出站')
+      const targetServerID = forwardTarget?.server_id ?? inbounds.find((item) => item.id === values.inbound && item.multi_user)?.server_id
+      const targetInboundTag = forwardTarget?.inbound_tag ?? inbounds.find((item) => item.id === values.inbound && item.multi_user)?.tag
+      if (!targetServerID || !targetInboundTag || !outbounds.some((item) => item.id === values.outbound)) throw new Error('请选择有效的入口节点和落地节点')
       if (!mounted.current) return
-      const result = await createUserForward({ inbound_server_id: inbound.server_id, inbound_tag: inbound.tag, outbound_id: values.outbound })
+      const result = await createUserForward({
+        inbound_server_id: targetServerID,
+        inbound_tag: targetInboundTag,
+        outbound_id: values.outbound,
+        bypass_server_routes: !!values.bypass_server_routes,
+      })
       if (!mounted.current) return
       setForwardOpen(false)
+      setForwardTarget(null)
       load()
       showConfigApplyResult(result)
     } catch (cause: any) {
@@ -271,27 +291,92 @@ export default function Dashboard() {
   })
 
   const removeOutbound = (row: UserPrivateOutbound) => Modal.confirm({
-    title: '删除出站', content: `确认删除「${row.tag}」？`, okText: '删除', okButtonProps: { danger: true },
+    title: '删除落地节点', content: `确认删除「${row.tag}」？`, okText: '删除', okButtonProps: { danger: true },
     onOk: async () => {
       setOutboundActionID(row.id)
       try {
         await deleteUserOutbound(row.id)
         if (!mounted.current) return
         outboundRequest.reload()
-        message.success('已删除出站')
+        message.success('已删除落地节点')
       } finally { if (mounted.current) setOutboundActionID(null) }
     },
   })
 
-  const renderNode = (n: UserNode, index = 0) => (
-    <div onClick={() => setSelectedNode(n)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedNode(n) } }} role="button" tabIndex={0} className={`sub-node${index === 0 ? ' is-first' : ''}`}>
-      <RegionFlag code={n.region} size={15} fallback={false} />
-      <div className="sub-node-main"><span className="sub-node-name">{n.name}</span><span className="sub-node-meta">{labelOf(n.region || '') && <span>{labelOf(n.region || '')}</span>}<span className="mono">{formatHostPort(n.server, n.port)}</span></span></div>
-      <span className="ui-tag sub-node-type">{n.type}</span><ChevronRight className="sub-node-chev" aria-hidden="true" />
-    </div>
-  )
-
+  const forwardByID = new Map(forwards.map((f) => [f.id, f]))
   const forwardInboundOptions = inbounds.filter((item) => item.multi_user)
+  const forwardableInboundByKey = new Map(forwardInboundOptions.map((item) => [`${item.server_id}:${item.tag}`, item]))
+
+  const resolveForwardEntry = (n: UserNode) => {
+    if (!forwardingEnabled) return null
+    if (n.kind === 'forward' || n.kind === 'custom') return null
+    if (n.forwardable && n.server_id && n.inbound_tag) {
+      return { server_id: n.server_id, inbound_id: n.inbound_id, inbound_tag: n.inbound_tag, label: n.name }
+    }
+    if (n.server_id && n.inbound_tag) {
+      const matched = forwardableInboundByKey.get(`${n.server_id}:${n.inbound_tag}`)
+      if (matched) return { server_id: matched.server_id, inbound_id: matched.id, inbound_tag: matched.tag, label: n.name }
+    }
+    return null
+  }
+
+  const assignedNodes = nodes.filter((n) => n.kind !== 'forward')
+  const forwardNodes = nodes.filter((n) => n.kind === 'forward')
+  const visibleSubNodes = filter === 'assigned' ? assignedNodes : filter === 'forward' ? forwardNodes : filter === 'landing' ? [] : nodes
+  const visibleLandingNodes = forwardingEnabled && (filter === 'all' || filter === 'landing') ? outbounds : []
+  const totalUnifiedCount = nodes.length + (forwardingEnabled ? outbounds.length : 0)
+
+  const renderNode = (n: UserNode, index = 0) => {
+    const entry = resolveForwardEntry(n)
+    const linkedForward = n.forward_id ? forwardByID.get(n.forward_id) : undefined
+    return (
+      <div onClick={() => setSelectedNode(n)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedNode(n) } }} role="button" tabIndex={0} className={`sub-node${index === 0 ? ' is-first' : ''}`}>
+        <RegionFlag code={n.region} size={15} fallback={false} />
+        <div className="sub-node-main">
+          <span className="sub-node-name">{n.name}</span>
+          <span className="sub-node-meta">
+            {labelOf(n.region || '') && <span>{labelOf(n.region || '')}</span>}
+            {n.outbound_tag && <span>↳ {n.outbound_tag}</span>}
+            {n.bypass_server_routes && <span>纯落地</span>}
+            <span className="mono">{formatHostPort(n.server, n.port)}</span>
+          </span>
+        </div>
+        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          {entry && (
+            <Button
+              size="small"
+              type="text"
+              icon={<ArrowLeftRight className="size-3.5" />}
+              aria-label={`转发 ${n.name}`}
+              onClick={() => openForwardModal(entry)}
+            />
+          )}
+          {n.kind === 'forward' && n.forward_id && (
+            <Button
+              size="small"
+              type="text"
+              icon={<Trash2 className="size-3.5" />}
+              loading={actionID === n.forward_id}
+              aria-label={`删除转发 ${n.name}`}
+              onClick={() => removeForward(linkedForward ?? {
+                id: n.forward_id!,
+                server_id: n.server_id || 0,
+                server_name: '',
+                inbound_tag: n.inbound_tag || n.name,
+                outbound_id: 0,
+                outbound_tag: n.outbound_tag || '',
+                node_name: n.name,
+                remark: '',
+                enabled: true,
+              })}
+            />
+          )}
+        </div>
+        <span className="ui-tag sub-node-type">{n.type}</span>
+        <ChevronRight className="sub-node-chev" aria-hidden="true" />
+      </div>
+    )
+  }
 
   return (
     <RequestState loading={me.loading} error={me.error} hasData onRetry={me.reload}>
@@ -305,22 +390,66 @@ export default function Dashboard() {
           </RequestState>
         </Section>
         <Section title="订阅链接" actions={<Button size="small" onClick={doReset}>重置链接</Button>}><SubscriptionLinks url={subUrl} /><SubscriptionSyncStatus key={subUrl} initial={resetSync} /></Section>
-        <Pills label="控制台视图" active={user.forwarding_enabled ? tab : 'nodes'} onChange={(key) => setTab(key as UserTab)} actions={
-          user.forwarding_enabled && tab === 'outbounds'
-            ? <Button size="small" icon={<Plus />} onClick={openImportModal}>添加出站</Button>
-            : user.forwarding_enabled && tab === 'forwards'
-              ? <Button size="small" icon={<Plus />} onClick={() => { forwardForm.resetFields(); setForwardOpen(true) }}>添加转发</Button>
-              : undefined
-        } items={[
-          { key: 'nodes', label: '节点', count: nodes.length },
-          { key: 'outbounds', label: '出站', count: outbounds.length, disabled: !user.forwarding_enabled },
-          { key: 'forwards', label: '转发', count: forwards.length, disabled: !user.forwarding_enabled },
-        ]} />
-        {(user.forwarding_enabled ? tab : 'nodes') === 'nodes' && <Section><RequestState loading={nodeRequest.loading} error={nodeRequest.error} hasData={nodes.length > 0} empty={!nodeRequest.loading && !nodeRequest.error && nodes.length === 0} emptyDescription="暂无节点" onRetry={nodeRequest.reload}><div className="ui-card sub-nodes">{nodes.length > 0 ? (isMobile || nodes.length > 50 ? <VirtualList className="sub-node-virtual" style={{ height: Math.min(nodes.length, isMobile ? 6 : 9) * 64, maxHeight: isMobile ? 384 : 576 }} items={nodes} getKey={userNodeKey} estimatedItemHeight={64} overscan={5} renderItem={renderNode} /> : nodes.map((n, i) => <div key={userNodeKey(n)}>{renderNode(n, i)}</div>)) : <div className="ui-empty">暂无节点</div>}</div></RequestState></Section>}
-        {user.forwarding_enabled && tab === 'outbounds' && <Section><RequestState loading={outboundRequest.loading} error={outboundRequest.error} hasData={outbounds.length > 0} empty={!outboundRequest.loading && !outboundRequest.error && outbounds.length === 0} emptyDescription="暂无出站" onRetry={outboundRequest.reload}><div className="ui-card sub-outbounds">{outbounds.map((outbound) => <div key={outbound.id} className="sub-outbound"><span className="sub-outbound-main"><strong>{outbound.tag}</strong>{outbound.remark && <small>{outbound.remark}</small>}</span><div className="flex items-center gap-1.5"><span className="ui-tag">{outbound.type}</span><Button size="small" type="text" icon={<Trash2 />} loading={outboundActionID === outbound.id} aria-label={`删除出站 ${outbound.tag}`} onClick={() => removeOutbound(outbound)} /></div></div>)}</div></RequestState></Section>}
-        {user.forwarding_enabled && tab === 'forwards' && <Section><RequestState loading={forwardRequest.loading} error={forwardRequest.error} hasData={forwards.length > 0} empty={!forwardRequest.loading && !forwardRequest.error && forwards.length === 0} emptyDescription="暂无转发" onRetry={forwardRequest.reload}><div className="ui-card sub-outbounds">{forwards.map((row) => <div key={row.id} className="sub-outbound"><span className="sub-outbound-main"><strong>{row.node_name}</strong><small>{row.inbound_tag} → {row.outbound_tag} · {row.server_name}</small></span><Button size="small" type="text" icon={<Trash2 />} loading={actionID === row.id} aria-label={`删除转发 ${row.inbound_tag}`} onClick={() => removeForward(row)} /></div>)}</div></RequestState></Section>}
+        <Section
+          title="节点"
+          actions={
+            forwardingEnabled ? (
+              <div className="flex items-center gap-1.5">
+                <Button size="small" icon={<Plus />} onClick={openImportModal}>导入落地</Button>
+                <Button size="small" icon={<ArrowLeftRight />} onClick={() => openForwardModal()}>新建转发</Button>
+              </div>
+            ) : undefined
+          }
+        >
+          {forwardingEnabled && (
+            <Pills
+              label="节点筛选"
+              active={filter}
+              onChange={(key) => setFilter(key as NodeFilter)}
+              items={[
+                { key: 'all', label: '全部', count: totalUnifiedCount },
+                { key: 'assigned', label: '分配', count: assignedNodes.length },
+                { key: 'landing', label: '落地', count: outbounds.length },
+                { key: 'forward', label: '转发', count: forwardNodes.length || forwards.length },
+              ]}
+            />
+          )}
+          <RequestState
+            loading={filter === 'landing' ? outboundRequest.loading : nodeRequest.loading}
+            error={filter === 'landing' ? outboundRequest.error : nodeRequest.error}
+            hasData={visibleSubNodes.length > 0 || visibleLandingNodes.length > 0}
+            empty={
+              !(filter === 'landing' ? outboundRequest.loading : nodeRequest.loading)
+              && !(filter === 'landing' ? outboundRequest.error : nodeRequest.error)
+              && visibleSubNodes.length === 0
+              && visibleLandingNodes.length === 0
+            }
+            emptyDescription={filter === 'landing' ? '暂无落地节点' : filter === 'forward' ? '暂无转发节点' : '暂无节点'}
+            onRetry={() => { nodeRequest.reload(); if (forwardingEnabled) { outboundRequest.reload(); forwardRequest.reload() } }}
+          >
+            <div className="ui-card sub-nodes">
+              {visibleSubNodes.length > 0 && (
+                isMobile || visibleSubNodes.length > 50
+                  ? <VirtualList className="sub-node-virtual" style={{ height: Math.min(visibleSubNodes.length, isMobile ? 6 : 9) * 64, maxHeight: isMobile ? 384 : 576 }} items={visibleSubNodes} getKey={userNodeKey} estimatedItemHeight={64} overscan={5} renderItem={renderNode} />
+                  : visibleSubNodes.map((n, i) => <div key={userNodeKey(n)}>{renderNode(n, i)}</div>)
+              )}
+              {visibleLandingNodes.map((outbound, idx) => (
+                <div key={`landing:${outbound.id}`} className={`sub-outbound${visibleSubNodes.length === 0 && idx === 0 ? ' is-first' : ''}`}>
+                  <span className="sub-outbound-main">
+                    <strong>{outbound.tag}</strong>
+                    <small>{outbound.remark ? `${outbound.remark} · 落地` : '落地'}</small>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="ui-tag">{outbound.type}</span>
+                    <Button size="small" type="text" icon={<Trash2 className="size-3.5" />} loading={outboundActionID === outbound.id} aria-label={`删除落地 ${outbound.tag}`} onClick={() => removeOutbound(outbound)} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </RequestState>
+        </Section>
         <Modal
-          title="添加出站"
+          title="导入落地节点"
           width={importMode === 'manual' ? MODAL_MD : MODAL_SM}
           open={importOpen}
           onCancel={closeImportModal}
@@ -498,12 +627,26 @@ export default function Dashboard() {
             )}
           </Form>
         </Modal>
-        <Modal title="添加转发" width={MODAL_SM} open={forwardOpen} onCancel={() => setForwardOpen(false)} onOk={submitForward} confirmLoading={forwarding} okText="添加">
-          <RequestState loading={inboundRequest.loading} error={inboundRequest.error} hasData={inbounds.length > 0} onRetry={inboundRequest.reload}><span /></RequestState>
+        <Modal title={forwardTarget ? `转发 · ${forwardTarget.label}` : '新建转发'} width={MODAL_SM} open={forwardOpen} onCancel={() => { setForwardOpen(false); setForwardTarget(null) }} onOk={submitForward} confirmLoading={forwarding} okText="保存">
+          {!forwardTarget && <RequestState loading={inboundRequest.loading} error={inboundRequest.error} hasData={inbounds.length > 0} onRetry={inboundRequest.reload}><span /></RequestState>}
           <RequestState loading={outboundRequest.loading} error={outboundRequest.error} hasData={outbounds.length > 0} onRetry={outboundRequest.reload}><span /></RequestState>
           <Form form={forwardForm} className="sub-form" onFinish={submitForward}>
-            <Form.Item name="inbound" label="入口节点" rules={[{ required: true, message: '请选择入口节点' }]}><Select options={forwardInboundOptions.map((item) => ({ value: item.id, label: `${item.server_name} · ${item.tag}` }))} placeholder="选择入口节点" disabled={forwarding || (inboundRequest.loading && !inbounds.length)} /></Form.Item>
-            <Form.Item name="outbound" label="出站" rules={[{ required: true, message: '请选择出站' }]}><Select options={outbounds.map((item) => ({ value: item.id, label: item.tag }))} placeholder="选择出站" disabled={forwarding || (outboundRequest.loading && !outbounds.length)} /></Form.Item>
+            {!forwardTarget && (
+              <Form.Item name="inbound" label="入口节点" rules={[{ required: true, message: '请选择入口节点' }]}>
+                <Select options={forwardInboundOptions.map((item) => ({ value: item.id, label: `${item.server_name} · ${item.tag}` }))} placeholder="选择入口节点" disabled={forwarding || (inboundRequest.loading && !inbounds.length)} />
+              </Form.Item>
+            )}
+            <Form.Item name="outbound" label="落地节点" rules={[{ required: true, message: '请选择落地节点' }]}>
+              <Select options={outbounds.map((item) => ({ value: item.id, label: item.tag }))} placeholder={outbounds.length ? '选择落地节点' : '请先导入落地节点'} disabled={forwarding || (outboundRequest.loading && !outbounds.length)} />
+            </Form.Item>
+            {outbounds.length === 0 && (
+              <div className="mb-3">
+                <Button size="small" icon={<Plus />} onClick={() => { setForwardOpen(false); openImportModal() }}>导入落地节点</Button>
+              </div>
+            )}
+            <Form.Item name="bypass_server_routes" label="跳过服务器分流" valuePropName="checked" className="fm-switch">
+              <Switch disabled={forwarding} />
+            </Form.Item>
           </Form>
         </Modal>
         <Modal

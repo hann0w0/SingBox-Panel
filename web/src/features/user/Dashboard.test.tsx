@@ -24,6 +24,7 @@ vi.mock('../../lib/util', async (importOriginal) => ({
 
 const user = { id: 2, email: 'alice', role: 'user', enabled: true, forwarding_enabled: true, server_ids: [1], inbound_ids: [1] } as User
 const node: UserNode = {
+  id: 'managed:8', kind: 'managed', server_id: 1, inbound_id: 8, inbound_tag: 'vless-in', forwardable: true,
   name: 'Tokyo', type: 'vless', server: 'tokyo.example', port: 443, region: 'JP',
   link: 'vless://old-uuid@tokyo.example:443', params: { UUID: 'old-uuid' },
 }
@@ -32,6 +33,11 @@ const nextUrl = 'https://panel.example/sub/reset'
 const outbound: UserPrivateOutbound = { id: 7, tag: 'HK 家宽', type: 'vless', remark: '' }
 const inbound: UserInboundOption = { id: 8, server_id: 1, server_name: 'Tokyo', tag: 'vless-in', type: 'vless', port: 443, multi_user: true }
 const forward: UserForward = { id: 9, server_id: 1, server_name: 'Tokyo', inbound_tag: inbound.tag, outbound_id: 7, outbound_tag: outbound.tag, node_name: '我的转发', remark: '', enabled: true }
+const forwardNode: UserNode = {
+  id: 'forward:9', kind: 'forward', server_id: 1, inbound_id: 8, inbound_tag: 'vless-in', forward_id: 9, outbound_tag: outbound.tag,
+  name: '我的转发', type: 'vless', server: 'tokyo.example', port: 443, region: 'JP',
+  link: 'vless://fwd-uuid@tokyo.example:443', params: { UUID: 'fwd-uuid' },
+}
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: Error) => void
@@ -40,16 +46,15 @@ function deferred<T>() {
 }
 const mount = () => render(<TooltipProvider><Dashboard /><DialogHost /></TooltipProvider>)
 const openForward = async () => {
-  fireEvent.click(await screen.findByRole('tab', { name: /^转发/ }))
-  fireEvent.click(screen.getByRole('button', { name: '添加转发' }))
+  fireEvent.click(await screen.findByRole('button', { name: '新建转发' }))
 }
 const selectForward = async () => {
   fireEvent.click(screen.getByRole('combobox', { name: /入口节点/ }))
   fireEvent.click(await screen.findByRole('option', { name: 'Tokyo · vless-in' }))
   await waitFor(() => expect(screen.getByRole('combobox', { name: /入口节点/ }).textContent).toContain('Tokyo · vless-in'))
-  fireEvent.click(screen.getByRole('combobox', { name: /^出站/ }))
+  fireEvent.click(screen.getByRole('combobox', { name: /落地节点/ }))
   fireEvent.click(await screen.findByRole('option', { name: outbound.tag }))
-  await waitFor(() => expect(screen.getByRole('combobox', { name: /^出站/ }).textContent).toContain(outbound.tag))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: /落地节点/ }).textContent).toContain(outbound.tag))
 }
 const reset = async () => {
   fireEvent.click(screen.getByRole('button', { name: '重置链接' }))
@@ -82,33 +87,50 @@ afterEach(() => {
 })
 
 describe('user subscription dashboard', () => {
-  it('keeps the console tabs visible but disables forwarding views when the account lacks permission', async () => {
+  it('hides forwarding controls when the account lacks permission', async () => {
     vi.mocked(getMe).mockResolvedValue({ user: { ...user, forwarding_enabled: false }, subscription_url: 'https://panel.example/sub/test' })
     mount()
     await screen.findByText('Tokyo')
-    const tabs = screen.getByRole('tablist', { name: '控制台视图' })
-    expect(within(tabs).getByRole('tab', { name: /^节点/ }).getAttribute('aria-selected')).toBe('true')
-    expect((within(tabs).getByRole('tab', { name: /^出站/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(tabs).getByRole('tab', { name: /^转发/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: '导入落地' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '新建转发' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '转发 Tokyo' })).toBeNull()
     expect(screen.getByText('Tokyo')).toBeTruthy()
     expect(getUserOutbounds).not.toHaveBeenCalled()
     expect(getUserInbounds).not.toHaveBeenCalled()
     expect(getUserForwards).not.toHaveBeenCalled()
   })
 
-  it('shows the signed-in user usage and only their private outbounds', async () => {
+  it('shows the signed-in user usage and unified node pool including private landing nodes', async () => {
     vi.mocked(getUserOutbounds).mockResolvedValue([
       { id: 1, tag: 'HK 家宽', type: 'vless', remark: '' },
     ])
     mount()
     expect(await screen.findByRole('heading', { name: '用量', level: 2 })).toBeTruthy()
-    fireEvent.click(await screen.findByRole('tab', { name: /^出站/ }))
     expect(await screen.findByText('HK 家宽')).toBeTruthy()
     expect(screen.getByText('2.00 KB')).toBeTruthy()
     expect(screen.getByText('1.00 KB')).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: '7 天' }))
     await waitFor(() => expect(getMyTraffic).toHaveBeenLastCalledWith('7d', expect.anything()))
     for (const request of [getMe, getUserNodes, getUserOutbounds, getUserInbounds, getUserForwards]) expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports one-click inline forwarding from a multi-user node row', async () => {
+    vi.mocked(getUserOutbounds).mockResolvedValue([outbound])
+    vi.mocked(createUserForward).mockResolvedValue({ forward, apply_state: 'applied' })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: '转发 Tokyo' }))
+    const dialog = screen.getByRole('dialog', { name: '转发 · Tokyo' })
+    expect(within(dialog).queryByRole('combobox', { name: /入口节点/ })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('combobox', { name: /落地节点/ }))
+    fireEvent.click(await screen.findByRole('option', { name: outbound.tag }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(createUserForward).toHaveBeenCalledWith({
+      inbound_server_id: 1,
+      inbound_tag: 'vless-in',
+      outbound_id: 7,
+      bypass_server_routes: false,
+    }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it.each([false, true])('places reset in the subscription header without a page title or password action (mobile: %s)', async (mobile) => {
@@ -230,7 +252,7 @@ describe('user subscription dashboard', () => {
     })
     expect(screen.getByText('Tokyo')).toBeTruthy()
     expect(screen.getByText('2.00 KB')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: /^出站/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^落地/ }))
     expect(screen.getAllByRole('status', { name: '加载中' }).length).toBeGreaterThan(0)
     expect(screen.queryByText(/Stale|Obsolete/)).toBeNull()
     await act(async () => currentOutbounds.resolve([outbound]))
@@ -272,7 +294,7 @@ describe('user subscription dashboard', () => {
     vi.mocked(getUserForwards).mockRejectedValueOnce(new Error('转发加载失败'))
     vi.mocked(getUserInbounds).mockRejectedValueOnce(new Error('入口加载失败'))
     await reset()
-    fireEvent.click(screen.getByRole('tab', { name: /^出站/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^落地/ }))
     expect(await screen.findByText('出站加载失败')).toBeTruthy()
     expect(screen.getByText(outbound.tag)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
@@ -280,17 +302,12 @@ describe('user subscription dashboard', () => {
     expect(getUserOutbounds).toHaveBeenCalledTimes(3)
     expect(getMe).toHaveBeenCalledTimes(2)
     await openForward()
-    expect(screen.getByText('我的转发')).toBeTruthy()
-    const dialog = screen.getByRole('dialog', { name: '添加转发' })
+    const dialog = screen.getByRole('dialog', { name: '新建转发' })
     expect(within(dialog).getByText('入口加载失败')).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
     await waitFor(() => expect(screen.queryByText('入口加载失败')).toBeNull())
     expect(getUserInbounds).toHaveBeenCalledTimes(3)
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
-    expect(screen.getByText('转发加载失败')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await waitFor(() => expect(screen.queryByText('转发加载失败')).toBeNull())
-    expect(getUserForwards).toHaveBeenCalledTimes(3)
   })
 
   it.each(['uri', 'subscription'] as const)('validates %s imports and retains a failed draft with duplicate submission protection', async (mode) => {
@@ -298,9 +315,8 @@ describe('user subscription dashboard', () => {
     vi.mocked(importUserOutbound).mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ outbounds: [] })
     const errorToast = vi.spyOn(message, 'error')
     mount()
-    fireEvent.click(await screen.findByRole('tab', { name: /^出站/ }))
-    fireEvent.click(screen.getByRole('button', { name: '添加出站' }))
-    const dialog = screen.getByRole('dialog', { name: '添加出站' })
+    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
     if (mode === 'subscription') fireEvent.click(within(dialog).getByRole('radio', { name: '订阅导入' }))
     fireEvent.click(within(dialog).getByRole('button', { name: '导入' }))
     await screen.findByText(mode === 'uri' ? '请输入节点 URI' : '请输入订阅地址')
@@ -331,17 +347,17 @@ describe('user subscription dashboard', () => {
     const error = vi.spyOn(message, 'error')
     mount()
     await openForward()
-    const dialog = screen.getByRole('dialog', { name: '添加转发' })
-    fireEvent.click(within(dialog).getByRole('button', { name: '添加' }))
+    const dialog = screen.getByRole('dialog', { name: '新建转发' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     await screen.findByText('请选择入口节点')
-    await screen.findByText('请选择出站')
+    await screen.findByText('请选择落地节点')
     expect(createUserForward).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
     await selectForward()
-    fireEvent.click(within(dialog).getByRole('button', { name: '添加' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     fireEvent.submit(dialog.querySelector('form')!)
     await waitFor(() => expect(createUserForward).toHaveBeenCalledTimes(1))
-    expect(createUserForward).toHaveBeenCalledWith({ inbound_server_id: 1, inbound_tag: 'vless-in', outbound_id: 7 })
+    expect(createUserForward).toHaveBeenCalledWith({ inbound_server_id: 1, inbound_tag: 'vless-in', outbound_id: 7, bypass_server_routes: false })
     await act(async () => pending.resolve({ forward: { id: 9 } as UserForward, apply_state, apply_error: 'agent rejected config' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     if (apply_state === 'failed') expect(warning).toHaveBeenCalledWith(expect.objectContaining({ content: '已保存，但节点下发失败：agent rejected config' }))
@@ -357,23 +373,23 @@ describe('user subscription dashboard', () => {
     mount()
     await openForward()
     await selectForward()
-    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(error).toHaveBeenCalledWith('保存转发失败'))
     expect(screen.getByRole('combobox', { name: /入口节点/ }).textContent).toContain('Tokyo · vless-in')
-    expect(screen.getByRole('combobox', { name: /^出站/ }).textContent).toContain(outbound.tag)
-    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    expect(screen.getByRole('combobox', { name: /落地节点/ }).textContent).toContain(outbound.tag)
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(createUserForward).toHaveBeenCalledTimes(2)
   })
 
   it.each(['pending', 'failed'] as const)('reports %s configuration apply after forward deletion', async (apply_state) => {
+    vi.mocked(getUserNodes).mockResolvedValue([node, forwardNode])
     vi.mocked(getUserForwards).mockResolvedValue([forward])
     vi.mocked(deleteUserForward).mockResolvedValue({ apply_state, apply_error: 'apply deletion failed' })
     const info = vi.spyOn(message, 'info')
     const warning = vi.spyOn(message, 'warning')
     mount()
-    fireEvent.click(await screen.findByRole('tab', { name: /^转发/ }))
-    fireEvent.click(await screen.findByRole('button', { name: '删除转发 vless-in' }))
+    fireEvent.click(await screen.findByRole('button', { name: '删除转发 我的转发' }))
     const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
@@ -388,8 +404,7 @@ describe('user subscription dashboard', () => {
     vi.mocked(importUserOutbound).mockReturnValueOnce(pending.promise)
     const success = vi.spyOn(message, 'success')
     const view = mount()
-    fireEvent.click(await screen.findByRole('tab', { name: /^出站/ }))
-    fireEvent.click(screen.getByRole('button', { name: '添加出站' }))
+    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'vless://uuid@hk.example:443' } })
     fireEvent.click(screen.getByRole('button', { name: '导入' }))
     await waitFor(() => expect(importUserOutbound).toHaveBeenCalledTimes(1))
@@ -404,13 +419,12 @@ describe('user subscription dashboard', () => {
     vi.mocked(deleteUserOutbound).mockResolvedValue({ ok: true })
     const success = vi.spyOn(message, 'success')
     mount()
-    fireEvent.click(await screen.findByRole('tab', { name: /^出站/ }))
-    fireEvent.click(await screen.findByRole('button', { name: `删除出站 ${outbound.tag}` }))
+    fireEvent.click(await screen.findByRole('button', { name: `删除落地 ${outbound.tag}` }))
     const dialog = screen.getByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(deleteUserOutbound).toHaveBeenCalledWith(outbound.id)
-    expect(success).toHaveBeenCalledWith('已删除出站')
+    expect(success).toHaveBeenCalledWith('已删除落地节点')
     expect(getUserOutbounds).toHaveBeenCalledTimes(2)
   })
 
@@ -426,9 +440,8 @@ describe('user subscription dashboard', () => {
     })
     vi.mocked(importUserOutbound).mockResolvedValue({ outbounds: [{ id: 10, tag: 'HK-Confirmed', type: 'vless', remark: '' }] })
     mount()
-    fireEvent.click(await screen.findByRole('tab', { name: /^出站/ }))
-    fireEvent.click(screen.getByRole('button', { name: '添加出站' }))
-    const dialog = screen.getByRole('dialog', { name: '添加出站' })
+    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
 
     const uri = 'vless://11111111-1111-1111-1111-111111111111@hk.example.com:8443#HK-Original'
     fireEvent.change(within(dialog).getByLabelText(/^节点 URI/), { target: { value: uri } })
@@ -449,9 +462,8 @@ describe('user subscription dashboard', () => {
   it('creates a manual private outbound from the 手动配置 mode', async () => {
     vi.mocked(createUserOutbound).mockResolvedValue({ id: 12, tag: 'manual-vless', type: 'vless', remark: '' })
     mount()
-    fireEvent.click(await screen.findByRole('tab', { name: /^出站/ }))
-    fireEvent.click(screen.getByRole('button', { name: '添加出站' }))
-    const dialog = screen.getByRole('dialog', { name: '添加出站' })
+    fireEvent.click(await screen.findByRole('button', { name: '导入落地' }))
+    const dialog = screen.getByRole('dialog', { name: '导入落地节点' })
 
     fireEvent.click(within(dialog).getByRole('radio', { name: '手动配置' }))
     fireEvent.change(within(dialog).getByLabelText(/^出站标签/), { target: { value: 'manual-vless' } })

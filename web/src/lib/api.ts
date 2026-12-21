@@ -113,6 +113,14 @@ export const getMe = (signal?: AbortSignal) =>
 
 export interface UserNode {
   id?: string
+  kind?: 'managed' | 'forward' | 'custom'
+  server_id?: number
+  inbound_id?: number
+  inbound_tag?: string
+  forwardable?: boolean
+  forward_id?: number
+  outbound_tag?: string
+  bypass_server_routes?: boolean
   name: string
   type: string
   server: string
@@ -151,13 +159,14 @@ export interface UserForward {
   inbound_tag: string
   outbound_id: number
   outbound_tag: string
+  bypass_server_routes?: boolean
   node_name: string
   remark: string
   enabled: boolean
 }
 export const getUserForwards = (signal?: AbortSignal) =>
   http.get<{ forwards: UserForward[] }>('/api/user/forwards', { signal }).then((r) => r.data.forwards)
-export const createUserForward = (body: { inbound_server_id: number; inbound_tag: string; outbound_id: number; remark?: string }) =>
+export const createUserForward = (body: { inbound_server_id: number; inbound_tag: string; outbound_id: number; bypass_server_routes?: boolean; remark?: string }) =>
   http.post<{ forward: UserForward } & ConfigApplyResult>('/api/user/forwards', body).then((r) => r.data)
 export const deleteUserForward = (id: number) =>
   http.delete<ConfigApplyResult>(`/api/user/forwards/${id}`).then((r) => r.data)

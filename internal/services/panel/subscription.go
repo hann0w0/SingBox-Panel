@@ -19,18 +19,24 @@ import (
 
 // node bundles a server+inbound for a subscriber.
 type node struct {
-	orderType   string
-	orderID     uint
-	tag         string
-	name        string
-	server      string
-	port        int
-	typ         string
-	region      string // ISO-ish region code (US/HK/JP…) for the dashboard map; may be empty
-	settings    singbox.InboundSettings
-	user        singbox.ProxyUser
-	udp         *bool  // nil keeps the historical default: UDP enabled
-	sniFallback string // default host for TLS name inference when server is overridden
+	orderType          string
+	orderID            uint
+	serverID           uint
+	inboundID          uint
+	tag                string
+	name               string
+	server             string
+	port               int
+	typ                string
+	region             string // ISO-ish region code (US/HK/JP…) for the dashboard map; may be empty
+	settings           singbox.InboundSettings
+	user               singbox.ProxyUser
+	udp                *bool  // nil keeps the historical default: UDP enabled
+	sniFallback        string // default host for TLS name inference when server is overridden
+	forwardable        bool
+	forwardID          uint
+	outboundTag        string
+	bypassServerRoutes bool
 }
 
 func (n node) udpEnabled() bool {
@@ -218,6 +224,8 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 				out = append(out, node{
 					orderType:   userNodeTypeManaged,
 					orderID:     ib.ID,
+					serverID:    srv.ID,
+					inboundID:   ib.ID,
 					tag:         ib.Tag,
 					server:      host,
 					port:        st.EffectiveClientPort(ib.ListenPort),
@@ -226,6 +234,7 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 					settings:    st,
 					user:        identity,
 					sniFallback: sniFallback,
+					forwardable: srv.EffectiveConfigMode() == model.ConfigModeManaged && st.UseMultiUser(string(ib.Type)),
 				})
 			}
 			nameServerNodes(srv.Name, out[first:])
@@ -293,17 +302,22 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 				st.MultiUser = true
 				name := forwardNodeName(srv.Name, ib.Tag, outbound.Tag, forward.Remark)
 				out = append(out, node{
-					orderType:   userNodeTypeForward,
-					orderID:     forward.ID,
-					tag:         ib.Tag,
-					name:        name,
-					server:      host,
-					port:        st.EffectiveClientPort(ib.ListenPort),
-					typ:         string(ib.Type),
-					region:      srv.Region,
-					settings:    st,
-					user:        forwardProxyIdentity(user, forward.ID, ib.ID),
-					sniFallback: sniFallback,
+					orderType:          userNodeTypeForward,
+					orderID:            forward.ID,
+					serverID:           srv.ID,
+					inboundID:          ib.ID,
+					tag:                ib.Tag,
+					name:               name,
+					server:             host,
+					port:               st.EffectiveClientPort(ib.ListenPort),
+					typ:                string(ib.Type),
+					region:             srv.Region,
+					settings:           st,
+					user:               forwardProxyIdentity(user, forward.ID, ib.ID),
+					sniFallback:        sniFallback,
+					forwardID:          forward.ID,
+					outboundTag:        outbound.Tag,
+					bypassServerRoutes: forward.BypassServerRoutes,
 				})
 			}
 		}

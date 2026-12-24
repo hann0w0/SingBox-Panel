@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Alert, Form, Grid, Input, InputNumber, Modal, Segmented, message } from '../../../components/kit'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
-import type { User, UserTrafficInbound, UserTrafficSeries } from '../../../lib/types'
+import type { User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { formatProtocolShortLabel } from '../../../lib/protocols'
 import { TrafficTrend } from '../servers/ServerTraffic'
@@ -122,8 +122,14 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
   </Modal>
 }
 
+const NODE_TRAFFIC_RANGE_OPTIONS: { value: UserTrafficRange; label: string }[] = [
+  { value: '24h', label: '1天' },
+  { value: '7d', label: '7天' },
+  { value: '30d', label: '30天' },
+]
+
 // UserTraffic shows 30-day traffic attributed to one user in overview-style cards:
-// a 30-day usage bar chart alongside per-node traffic breakdown.
+// a 30-day usage bar chart alongside per-node traffic breakdown with 1d/7d/30d switching.
 function UserTraffic({ user }: { user: User }) {
   const screens = Grid.useBreakpoint()
   const isMobile = !screens.md
@@ -131,15 +137,25 @@ function UserTraffic({ user }: { user: User }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [nodeRange, setNodeRange] = useState<UserTrafficRange>('30d')
+  const [nodeCache, setNodeCache] = useState<Partial<Record<UserTrafficRange, UserTrafficSeries>>>({})
+  const [nodeLoading, setNodeLoading] = useState(false)
+  const [nodeError, setNodeError] = useState<string | null>(null)
+  const [nodeReloadKey, setNodeReloadKey] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
     setError(null)
     setData(null)
+    setNodeCache({})
+    setNodeError(null)
     getUserTraffic(user.id, '30d', controller.signal)
       .then((d) => {
-        if (!controller.signal.aborted) setData(d)
+        if (!controller.signal.aborted) {
+          setData(d)
+          setNodeCache({ '30d': d })
+        }
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(errMsg(e))
@@ -150,8 +166,34 @@ function UserTraffic({ user }: { user: User }) {
     return () => controller.abort()
   }, [user.id, reloadKey])
 
-  const inbounds: UserTrafficInbound[] = data
-    ? [...data.inbounds].sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
+  const activeNodeSeries = nodeRange === '30d' ? (nodeCache['30d'] ?? data) : nodeCache[nodeRange]
+
+  useEffect(() => {
+    if (nodeRange === '30d' || nodeCache[nodeRange]) {
+      setNodeLoading(false)
+      setNodeError(null)
+      return
+    }
+    const controller = new AbortController()
+    setNodeLoading(true)
+    setNodeError(null)
+    getUserTraffic(user.id, nodeRange, controller.signal)
+      .then((d) => {
+        if (!controller.signal.aborted) {
+          setNodeCache((prev) => ({ ...prev, [nodeRange]: d }))
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setNodeError(errMsg(e))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setNodeLoading(false)
+      })
+    return () => controller.abort()
+  }, [user.id, nodeRange, nodeCache, nodeReloadKey])
+
+  const inbounds: UserTrafficInbound[] = activeNodeSeries
+    ? [...activeNodeSeries.inbounds].sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
     : []
 
   return (
@@ -185,9 +227,28 @@ function UserTraffic({ user }: { user: User }) {
         <section className="sh-card" aria-label="节点流量">
           <div className="sh-card-head">
             <h3>节点流量</h3>
-            {inbounds.length > 0 && <span className="um-history-meta">{inbounds.length} 个节点</span>}
+            <div className="sh-card-head-ops">
+              <div className="sh-mini-range" role="tablist" aria-label="节点流量时间范围">
+                {NODE_TRAFFIC_RANGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={nodeRange === opt.value}
+                    className={`sh-mini-range-btn${nodeRange === opt.value ? ' is-active' : ''}`}
+                    onClick={() => setNodeRange(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-          {inbounds.length > 0 ? (
+          {nodeError && !activeNodeSeries ? (
+            <RequestState error={nodeError} loading={false} hasData={false} onRetry={() => setNodeReloadKey((k) => k + 1)}>{null}</RequestState>
+          ) : nodeLoading && !activeNodeSeries ? (
+            <div className="sh-port-empty">加载中…</div>
+          ) : inbounds.length > 0 ? (
             <div className="sh-port-scroll">
               <table className="sh-port-table um-node-traffic-table">
                 <thead>

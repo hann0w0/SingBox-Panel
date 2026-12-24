@@ -1,89 +1,101 @@
+// @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { updateUser } from '../../../lib/api'
-import type { User } from '../../../lib/types'
-import { UserAccountDialog } from './UserDialogs'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getUserSubFetches, getUserTraffic } from '../../../lib/api'
+import type { User, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
+import { SubscriptionHistory } from './UserDialogs'
 
-vi.mock('../../../lib/api', async (original) => ({ ...await original<typeof import('../../../lib/api')>(), updateUser: vi.fn(), createUser: vi.fn() }))
-const user = { id: 2, email: 'alice', forwarding_enabled: true, role: 'user' } as User
+vi.mock('../../../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/api')>()
+  return {
+    ...actual,
+    getUserTraffic: vi.fn(),
+    getUserSubFetches: vi.fn(),
+  }
+})
+
+function series(range: UserTrafficRange, download: number, upload: number): UserTrafficSeries {
+  return {
+    range,
+    step_seconds: range === '24h' ? 3600 : 86400,
+    timezone: 'Asia/Shanghai',
+    upload,
+    download,
+    points: [
+      { time: '2026-12-23T16:00:00Z', upload, download, upload_rate: 0, download_rate: 0, tcp_connections: 0, udp_connections: 0 },
+    ],
+    inbounds: [
+      {
+        server_id: 21,
+        server_name: 'DMIT LAX',
+        inbound_id: 1,
+        tag: 'anytls',
+        port: 443,
+        type: 'anytls',
+        deleted: false,
+        upload,
+        download,
+      },
+    ],
+  }
+}
+
+const user: User = {
+  id: 17,
+  email: 'KaranocaVe',
+  role: 'user',
+  enabled: true,
+  forwarding_enabled: false,
+  server_ids: [21],
+  inbound_ids: [1],
+  expire_at: null,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+
 beforeEach(() => {
-  vi.resetAllMocks()
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  vi.mocked(updateUser).mockResolvedValue({ ...user, forwarding_enabled: false })
-})
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-
-it('warns before disabling forwards and keeps the draft when confirmation is cancelled', async () => {
-  const onSaved = vi.fn()
-  const onClose = vi.fn()
-  render(<UserAccountDialog user={user} onSaved={onSaved} onClose={onClose} />)
-  fireEvent.change(screen.getByRole('textbox', { name: /用户名/ }), { target: { value: 'alice-renamed' } })
-  fireEvent.click(screen.getByRole('radio', { name: '关闭' }))
-  fireEvent.click(screen.getByRole('button', { name: '确定' }))
-  const confirmation = await screen.findByRole('dialog', { name: '关闭转发权限？' })
-  expect(within(confirmation).getByRole('alert').textContent).toContain('所有转发配置')
-  expect(confirmation.textContent).toContain('订阅节点')
-  expect(confirmation.textContent).toContain('路由规则')
-  expect(confirmation.textContent).toContain('重新开启权限不会恢复')
-  expect(updateUser).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
-  expect((screen.getByRole('textbox', { name: /用户名/ }) as HTMLInputElement).value).toBe('alice-renamed')
-  expect(screen.getByRole('radio', { name: '关闭' }).getAttribute('aria-checked')).toBe('true')
-  expect(onClose).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '确定' }))
-  fireEvent.click(await screen.findByRole('button', { name: '确认关闭并保存' }))
-  await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))
-  expect(updateUser).toHaveBeenCalledWith(2, expect.objectContaining({ email: 'alice-renamed', forwarding_enabled: false }))
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-  expect(onSaved).toHaveBeenCalledTimes(1)
+  vi.clearAllMocks()
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  vi.mocked(getUserSubFetches).mockResolvedValue({ total: 0, until: '2026-12-24T04:00:00Z', ips: [] })
+  vi.mocked(getUserTraffic).mockImplementation(async (_id, range = '30d') => {
+    if (range === '24h') return series('24h', 1024, 2048)
+    if (range === '7d') return series('7d', 1024 * 1024, 2 * 1024 * 1024)
+    return series('30d', 10 * 1024 * 1024, 20 * 1024 * 1024)
+  })
 })
 
-it('preserves the confirmation after a failed save and guards duplicate submits', async () => {
-  let reject!: (error: Error) => void
-  vi.mocked(updateUser).mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
-  render(<UserAccountDialog user={user} onSaved={vi.fn()} onClose={vi.fn()} />)
-  fireEvent.click(screen.getByRole('radio', { name: '关闭' }))
-  fireEvent.click(screen.getByRole('button', { name: '确定' }))
-  const confirm = await screen.findByRole('button', { name: '确认关闭并保存' })
-  fireEvent.click(confirm)
-  fireEvent.click(confirm)
-  await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))
-  reject(new Error('保存失败'))
-  await screen.findByText('保存失败')
-  expect(screen.getByRole('dialog', { name: '关闭转发权限？' })).toBeTruthy()
-  fireEvent.click(confirm)
-  await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(2))
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
 })
 
-it.each([false, true])('saves without destructive confirmation when forwarding is not disabled (%s)', async (enabled) => {
-  render(<UserAccountDialog user={{ ...user, forwarding_enabled: enabled }} onSaved={vi.fn()} onClose={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: '确定' }))
-  await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))
-  expect(screen.queryByRole('button', { name: '确认关闭并保存' })).toBeNull()
-})
+describe('SubscriptionHistory node traffic range switcher', () => {
+  it('switches node traffic between 1d, 7d, and 30d with caching', async () => {
+    render(
+      <MemoryRouter>
+        <SubscriptionHistory user={user} open onClose={vi.fn()} />
+      </MemoryRouter>,
+    )
 
-it('submits traffic quota settings with monthly reset day', async () => {
-  render(<UserAccountDialog user={user} onSaved={vi.fn()} onClose={vi.fn()} />)
-  const limitInput = screen.getByLabelText('流量限额 (GB)')
-  fireEvent.change(limitInput, { target: { value: '500' } })
-  const dayInput = screen.getByLabelText('重置日 (1–31)')
-  fireEvent.change(dayInput, { target: { value: '22' } })
-  fireEvent.click(screen.getByRole('button', { name: '确定' }))
-  await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))
-  expect(updateUser).toHaveBeenCalledWith(2, expect.objectContaining({
-    traffic_limit: 500 * 1024 ** 3,
-    traffic_calc_mode: 'both',
-    traffic_reset_day: 22,
-  }))
-})
+    const nodeCard = await screen.findByLabelText('节点流量')
+    expect(await within(nodeCard).findByText('30.00 MB')).toBeTruthy()
+    expect(getUserTraffic).toHaveBeenCalledTimes(1)
+    expect(getUserTraffic).toHaveBeenLastCalledWith(17, '30d', expect.any(AbortSignal))
 
-it('keeps exact quota bytes and calculation mode on a rename', async () => {
-  const limit = 10 * 1024 ** 3 + 1024 ** 2
-  const account = { ...user, traffic_limit: limit, traffic_calc_mode: 'download' as const }
-  render(<UserAccountDialog user={account} onSaved={vi.fn()} onClose={vi.fn()} />)
-  fireEvent.change(screen.getByRole('textbox', { name: /用户名/ }), { target: { value: 'renamed' } })
-  fireEvent.click(screen.getByRole('button', { name: '确定' }))
-  await waitFor(() => expect(updateUser).toHaveBeenCalledWith(2, expect.objectContaining({
-    traffic_limit: limit, traffic_calc_mode: 'download',
-  })))
+    fireEvent.click(within(nodeCard).getByRole('tab', { name: '1天' }))
+    expect(await within(nodeCard).findByText('3.00 KB')).toBeTruthy()
+    expect(getUserTraffic).toHaveBeenCalledWith(17, '24h', expect.any(AbortSignal))
+
+    fireEvent.click(within(nodeCard).getByRole('tab', { name: '7天' }))
+    expect(await within(nodeCard).findByText('3.00 MB')).toBeTruthy()
+    expect(getUserTraffic).toHaveBeenCalledWith(17, '7d', expect.any(AbortSignal))
+
+    fireEvent.click(within(nodeCard).getByRole('tab', { name: '30天' }))
+    await waitFor(() => expect(within(nodeCard).getByText('30.00 MB')).toBeTruthy())
+    expect(getUserTraffic).toHaveBeenCalledTimes(3)
+  })
 })

@@ -24,15 +24,23 @@ func trafficCycleBounds(now time.Time, resetDay int) (start, nextReset time.Time
 	return start, boundary(month.AddDate(0, 1, 0))
 }
 
-// serverTrafficWindow preserves the selected chart window and excludes usage
-// before the most recent UTC reset. Old buckets remain stored; the leading
-// chart points simply have no usage when a reset falls inside the window.
+// serverTrafficWindow preserves the selected chart window (in UTC) and
+// excludes usage before the most recent UTC reset.
 func serverTrafficWindow(now time.Time, rangeName string, resetDay int) (cfg trafficRangeConfig, start, end, usageStart time.Time, ok bool) {
+	return serverTrafficWindowInLocation(now, rangeName, resetDay, time.UTC)
+}
+
+// serverTrafficWindowInLocation aligns daily chart buckets to loc (e.g.
+// Asia/Shanghai) while keeping the monthly server traffic reset boundary in UTC.
+func serverTrafficWindowInLocation(now time.Time, rangeName string, resetDay int, loc *time.Location) (cfg trafficRangeConfig, start, end, usageStart time.Time, ok bool) {
 	cfg, ok = trafficRanges[rangeName]
 	if !ok {
 		return cfg, time.Time{}, time.Time{}, time.Time{}, false
 	}
-	start, end = trafficWindow(now, cfg, time.UTC)
+	if loc == nil {
+		loc = time.UTC
+	}
+	start, end = trafficWindow(now, cfg, loc)
 	usageStart, _ = trafficCycleBounds(now, resetDay)
 	if usageStart.Before(start) {
 		usageStart = start

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Collapsible } from 'radix-ui'
 import { ChevronDown, ChevronsUpDown, Clock3, History, MapPin } from 'lucide-react'
-import dayjs from 'dayjs'
 import { Button } from '../../../components/kit'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu'
 import { RegionFlag } from '../../../components/RegionFlag'
@@ -10,6 +9,7 @@ import { errMsg, getUserSubFetchDetails, getUserSubFetches, getUserSubFetchLocat
 import type { SubscriptionFetch, SubscriptionHistorySummary, SubscriptionIPLocation, SubscriptionIPSummary } from '../../../lib/api'
 import type { UserTrafficRange } from '../../../lib/types'
 import { relativeTime } from '../../../lib/util'
+import { formatDateTime, formatMonthDayHM } from '../../../lib/time'
 import '../../../styles/subscription-history.css'
 
 const FETCH_RANGE: UserTrafficRange = '7d'
@@ -62,7 +62,7 @@ function FetchDetails({ userID, ip, range, until }: { userID: number; ip: string
   return <RequestState loading={loading} error={error} hasData={loaded} empty={loaded && !rows.length} emptyDescription="暂无拉取记录" onRetry={() => loaded ? void load(cursor || undefined) : setReload(value => value + 1)}>
     <div className="sh-detail-table-wrap"><table className="sh-detail-table">
       <thead><tr><th>时间</th><th>客户端</th><th>格式</th><th>结果</th></tr></thead>
-      <tbody>{rows.map(row => <tr key={row.id}><td><time>{dayjs(row.created_at).format('YYYY-MM-DD HH:mm:ss')}</time></td><td title={row.user_agent}>{row.client}</td><td className="muted">{row.format}</td><td>{row.status >= 200 && row.status < 300 ? '成功' : <span className="sh-fetch-error">失败 · {row.status}</span>}</td></tr>)}</tbody>
+      <tbody>{rows.map(row => <tr key={row.id}><td><time>{formatDateTime(row.created_at)}</time></td><td title={row.user_agent}>{row.client}</td><td className="muted">{row.format}</td><td>{row.status >= 200 && row.status < 300 ? '成功' : <span className="sh-fetch-error">失败 · {row.status}</span>}</td></tr>)}</tbody>
     </table></div>
     {cursor && <Button type="text" size="small" className="sh-more-records" loading={loading} onClick={() => void load(cursor)}>显示更多 <ChevronDown size={13} /></Button>}
   </RequestState>
@@ -75,7 +75,7 @@ function IPEntry({ group, geo, userID, range, until, onRetry }: { group: Subscri
       <span className="sh-ip-address"><code>{group.ip || '未知 IP'}</code><small>{group.ip.includes(':') ? 'IPv6' : 'IPv4'}</small></span>
       <span className="sh-ip-location"><span>{geo?.country_code ? <RegionFlag code={geo.country_code} size={14} /> : <MapPin size={14} />}<span>{subscriptionLocationLabel(geo)}</span></span>{geo?.organization && <small title={geo.organization}>{geo.organization}</small>}</span>
       <span className="sh-ip-client"><span>{group.client}</span><small>{group.client_count > 1 ? `另有 ${group.client_count - 1} 种客户端` : group.format}</small></span>
-      <span className="sh-ip-time" title={dayjs(group.last_seen).format('YYYY-MM-DD HH:mm:ss')}><span>{relativeTime(group.last_seen)}</span><small>{dayjs(group.last_seen).format('MM-DD HH:mm')}</small></span>
+      <span className="sh-ip-time" title={formatDateTime(group.last_seen)}><span>{relativeTime(group.last_seen)}</span><small>{formatMonthDayHM(group.last_seen)}</small></span>
       <span className="sh-ip-count"><strong>{group.fetches.toLocaleString('zh-CN')}<small> 次</small></strong>{group.failures ? <small className="sh-fetch-error">{group.failures} 次失败</small> : <small>全部成功</small>}</span>
       <ChevronDown className="sh-row-chevron" size={16} />
     </Collapsible.Trigger>

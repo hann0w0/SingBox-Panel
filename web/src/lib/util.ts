@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { formatDateCN } from "./time"
 
 /** Merge conditional class names, letting later Tailwind classes win. */
 export function cn(...inputs: ClassValue[]) {
@@ -150,7 +151,7 @@ export function relativeTime(value: string | null | undefined, now: number = Dat
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`
   if (seconds < 30 * 86400) return `${Math.floor(seconds / 86400)} 天前`
-  return new Date(t).toLocaleDateString('zh-CN')
+  return formatDateCN(t)
 }
 
 // daysUntil returns whole days until a timestamp (negative when past), or null.

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { errMsg, isCanceledRequest, listServers, serverLogs, setServerLogLevel, streamLogs } from '../../../lib/api'
 import { showConfigApplyResult } from '../../../lib/configApply'
+import { formatTimeHMS } from '../../../lib/time'
 import type { Server } from '../../../lib/types'
 import { parseServerId } from '../../../lib/serverNavigation'
 import { useSSE } from '../../../hooks/useSSE'
@@ -260,7 +261,7 @@ export function splitAddress(message: string): { address: string; detail: string
 
 function formatUpdatedAt(value: number | null) {
   if (!value) return '--:--:--'
-  return new Date(value).toLocaleTimeString('zh-CN', { hour12: false })
+  return formatTimeHMS(value)
 }
 
 // Logs renders one node's native sing-box log stream. With serverId fixed (server

@@ -16,6 +16,7 @@ import {
 } from '../../../components/kit'
 import type { ColumnsType } from '../../../components/kit'
 import { Pills, Status, StatusDetail } from '../../../components/kit/Page'
+import { formatDateTime, formatMonthDayHM } from '../../../lib/time'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import {
   ChevronDown,
@@ -622,7 +623,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
   ]
 
   const syncLabel = (subscription: CustomNodeSubscription) => subscription.last_sync_at
-    ? new Date(subscription.last_sync_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    ? formatMonthDayHM(subscription.last_sync_at)
     : '尚未同步'
 
   const subscriptionActions = (subscription: CustomNodeSubscription) => (
@@ -735,7 +736,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
                 title: '最近同步',
                 width: 130,
                 render: (_: unknown, subscription) => (
-                  <span className="mono muted" title={subscription.last_sync_at ? new Date(subscription.last_sync_at).toLocaleString('zh-CN') : undefined}>
+                  <span className="mono muted" title={subscription.last_sync_at ? formatDateTime(subscription.last_sync_at) : undefined}>
                     {syncLabel(subscription)}
                   </span>
                 ),

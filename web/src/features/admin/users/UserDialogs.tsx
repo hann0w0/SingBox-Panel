@@ -174,6 +174,7 @@ function UserTraffic({ user }: { user: User }) {
               range="30d"
               stepSeconds={data.step_seconds}
               mode="usage"
+              timezone={data.timezone}
               height={isMobile ? 172 : 250}
             />
           ) : (

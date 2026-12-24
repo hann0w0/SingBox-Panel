@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { getServerLatency } from '../../../lib/api'
 import type { LatencySeries, TrafficRange } from '../../../lib/types'
 import { useForegroundQuery } from '../../../hooks/useForegroundQuery'
+import { formatMonthDay, formatMonthDayHM, formatTimeHM, formatTimeHMS } from '../../../lib/time'
 
 const LINE_PALETTE = [
   { color: '#3b82f6', dash: undefined },
@@ -28,21 +29,17 @@ function formatMs(ms: number): string {
 }
 
 function formatAxisTime(ts: number, range: TrafficRange): string {
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ''
   if (range === '7d' || range === '30d') {
-    return d.toLocaleDateString('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit' })
+    return formatMonthDay(ts)
   }
-  return d.toLocaleTimeString('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })
+  return formatTimeHM(ts)
 }
 
 function formatTooltipTime(ts: number, range: TrafficRange): string {
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ''
   if (range === '7d' || range === '30d') {
-    return d.toLocaleString('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    return formatMonthDayHM(ts)
   }
-  return d.toLocaleTimeString('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  return formatTimeHMS(ts)
 }
 
 function LatencyChart({

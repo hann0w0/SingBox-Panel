@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerTraffic } from '../../../lib/api'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
-import ServerTraffic from './ServerTraffic'
+import ServerTraffic, { TrafficTrend } from './ServerTraffic'
+import { formatTimeHMS } from '../../../lib/time'
 
 vi.mock('../../../lib/api', () => ({
   getServerTraffic: vi.fn(),
@@ -70,8 +71,8 @@ describe('live traffic freshness', () => {
     expectRates(false)
 
     const chart = screen.getByRole('img', { name: '上传下载实时速度趋势图' })
-    expect(within(chart).getByText('10:00:00')).toBeTruthy()
-    expect(within(chart).getByText('10:00:15')).toBeTruthy()
+    expect(within(chart).getByText(formatTimeHMS(SERVER_TS))).toBeTruthy()
+    expect(within(chart).getByText(formatTimeHMS(SERVER_TS + 15_000))).toBeTruthy()
   })
 
   it('ignores forward and backward changes to the browser wall clock', () => {
@@ -94,7 +95,7 @@ describe('live traffic freshness', () => {
     emit({ age_ms: 60_000 })
     expectRates(false)
     const chart = screen.getByRole('img', { name: '上传下载实时速度趋势图' })
-    expect(within(chart).getByText('10:01:00')).toBeTruthy()
+    expect(within(chart).getByText(formatTimeHMS(SERVER_TS + 60_000))).toBeTruthy()
     const zeroLine = chart.querySelector('.tr-line-download')!.getAttribute('points')
 
     advance(3000)
@@ -153,5 +154,23 @@ describe('live traffic freshness', () => {
     await waitFor(() => expect(getServerTraffic).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByText('加载失败')).toBeNull())
     expect(screen.getAllByText('300 B').length).toBeGreaterThan(0)
+  })
+
+  it('formats daily traffic buckets in the server-provided timezone instead of UTC', () => {
+    render(
+      <TrafficTrend
+        points={[
+          { time: '2026-12-22T16:00:00Z', upload: 100, download: 200, upload_rate: 0, download_rate: 0, tcp_connections: 0, udp_connections: 0 },
+          { time: '2026-12-23T16:00:00Z', upload: 300, download: 400, upload_rate: 0, download_rate: 0, tcp_connections: 0, udp_connections: 0 },
+        ]}
+        range="30d"
+        stepSeconds={86400}
+        mode="usage"
+        timezone="Asia/Shanghai"
+      />,
+    )
+    const chart = screen.getByRole('img', { name: '上传下载历史流量柱状图' })
+    expect(within(chart).getByText('12/23')).toBeTruthy()
+    expect(within(chart).getByText('12/24')).toBeTruthy()
   })
 })

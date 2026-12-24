@@ -6,6 +6,7 @@ import { RequestState } from '../../../components/RequestState'
 import { errMsg, getServerTraffic, isCanceledRequest } from '../../../lib/api'
 import type { TrafficPoint, TrafficPortSeries, TrafficRange, TrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
+import { formatDateTimeHM, formatDateWeekday, formatMonthDay, formatTimeHM, formatTimeHMS } from '../../../lib/time'
 import { useSSE } from '../../../hooks/useSSE'
 import type { SSEMessage } from '../../../hooks/useSSE'
 import { Section, Stats } from '../../../components/kit/Page'
@@ -21,16 +22,14 @@ function isDailyRange(range: TrafficRange): boolean {
   return !SUB_DAY_RANGES.includes(range)
 }
 
-function pointLabel(time: string, range: TrafficRange): string {
-  const date = new Date(time)
-  if (Number.isNaN(date.getTime())) return ''
+function pointLabel(time: string, range: TrafficRange, timezone?: string): string {
   if (range === '15m') {
-    return date.toLocaleTimeString('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    return formatTimeHMS(time)
   }
   if (!isDailyRange(range)) {
-    return date.toLocaleTimeString('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })
+    return formatTimeHM(time)
   }
-  return date.toLocaleDateString('zh-CN', { timeZone: 'UTC', month: '2-digit', day: '2-digit' })
+  return formatMonthDay(time, timezone)
 }
 
 // Axis labels use at most one decimal so they fit the left gutter.
@@ -79,20 +78,14 @@ function chartLabelCount(range: TrafficRange, width: number): number {
   return compact ? 5 : 10
 }
 
-function tooltipTime(time: string, range: TrafficRange): string {
-  const date = new Date(time)
-  if (Number.isNaN(date.getTime())) return ''
+function tooltipTime(time: string, range: TrafficRange, timezone?: string): string {
   if (range === '15m') {
-    return date.toLocaleTimeString('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    return formatTimeHMS(time)
   }
   if (isDailyRange(range)) {
-    return date.toLocaleDateString('zh-CN', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })
+    return formatDateWeekday(time, timezone)
   }
-  return date.toLocaleString('zh-CN', {
-    timeZone: 'UTC',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit',
-  })
+  return formatDateTimeHM(time)
 }
 
 // TrafficTrend renders one SVG area chart. Memoized: geometry, axes and path
@@ -103,12 +96,14 @@ export const TrafficTrend = memo(function TrafficTrend({
   range,
   stepSeconds,
   mode,
+  timezone,
   height: heightProp = 250,
 }: {
   points: TrafficPoint[]
   range: TrafficRange
   stepSeconds: number
   mode: TrafficChartMode
+  timezone?: string
   height?: number
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -172,14 +167,14 @@ export const TrafficTrend = memo(function TrafficTrend({
     const labels = points.length
       ? [...new Set(labelIndices)]
           .filter((i) => i < points.length)
-          .map((index) => ({ index, text: pointLabel(points[index].time, range) }))
+          .map((index) => ({ index, text: pointLabel(points[index].time, range, timezone) }))
       : []
     const gridLines = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
       const gridY = top + chartHeight * ratio
       return { key: ratio, y: gridY, value: max * (1 - ratio) }
     })
     return { valueFor, movingAvg, barWidth, max, x, y, line, maLine, labels, gridLines }
-  }, [points, range, stepSeconds, isUsage, width, left, top, chartWidth, chartHeight])
+  }, [points, range, stepSeconds, isUsage, timezone, width, left, top, chartWidth, chartHeight])
 
   const activeIndex = hoveredIndex === null || points.length === 0 ? null : Math.min(hoveredIndex, points.length - 1)
   const activePoint = activeIndex === null ? null : points[activeIndex]
@@ -299,7 +294,7 @@ export const TrafficTrend = memo(function TrafficTrend({
               </>
             )}
             <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height={tooltipHeight} rx="8" className="tr-tooltip-box" />
-            <text x={tooltipX + 12} y={tooltipY + 20} className="tr-tooltip-time">{tooltipTime(activePoint.time, range)}</text>
+            <text x={tooltipX + 12} y={tooltipY + 20} className="tr-tooltip-time">{tooltipTime(activePoint.time, range, timezone)}</text>
             {isUsage ? (
               <>
                 <text x={tooltipX + 12} y={tooltipY + 44} className="tr-tooltip-value">{maLabel}：{formatBytes(chart.movingAvg[activeIndex])}</text>
@@ -551,7 +546,7 @@ export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverI
             onRetry={() => void load()}
           >
             {data ? (
-              <TrafficTrend points={data.points} range={range} stepSeconds={data.step_seconds} mode="usage" />
+              <TrafficTrend points={data.points} range={range} stepSeconds={data.step_seconds} mode="usage" timezone={data.timezone} />
             ) : (
               <div className="tr-chart-empty">暂无数据</div>
             )}

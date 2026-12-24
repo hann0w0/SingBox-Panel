@@ -162,7 +162,7 @@ func TestServerTrafficResetDayUpdateAndDefault24Hours(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Range != "24h" || result.TrafficResetDay != 31 || result.Timezone != "UTC" || len(result.Points) != 24 {
+	if result.Range != "24h" || result.TrafficResetDay != 31 || result.Timezone != "Asia/Shanghai" || len(result.Points) != 24 {
 		t.Fatalf("24h response = %+v", result)
 	}
 	if result.Upload != 20 || result.Download != 100 {
@@ -176,8 +176,12 @@ func TestServerTrafficResetDayUpdateAndDefault24Hours(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Timezone != "UTC" || len(result.Points) != 7 || result.Points[0].Time.Hour() != 0 {
-		t.Fatalf("relative range not aligned to UTC: %+v", result)
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Timezone != "Asia/Shanghai" || len(result.Points) != 7 || result.Points[0].Time.In(shanghai).Hour() != 0 {
+		t.Fatalf("relative range not aligned to Asia/Shanghai: %+v", result)
 	}
 	if result.Upload != 20 || result.Download != 100 {
 		t.Fatalf("history range included pre-reset traffic: %+v", result)

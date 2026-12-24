@@ -8,6 +8,7 @@ import type { CustomNode } from '../../../lib/api'
 import { useAuth } from '../../../lib/store'
 import type { Server, User } from '../../../lib/types'
 import { formatBytes, relativeTime } from '../../../lib/util'
+import { formatDateTime } from '../../../lib/time'
 import { RequestState } from '../../../components/RequestState'
 import { UserAccountDialog } from './UserDialogs'
 import '../../../styles/users.css'
@@ -227,7 +228,7 @@ export default function Users() {
         const active = lastActive(u)
         if (!active) return <span className="faint">—</span>
         return (
-          <span className="um-stack" title={`${new Date(active.at).toLocaleString('zh-CN')}${active.ip ? ` · ${active.ip}` : ''}`}>
+          <span className="um-stack" title={`${formatDateTime(active.at)}${active.ip ? ` · ${active.ip}` : ''}`}>
             <span>{relativeTime(active.at)}</span>
             <small>{active.what}</small>
           </span>

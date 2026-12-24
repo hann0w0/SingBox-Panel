@@ -23,6 +23,7 @@ import {
   type OneDriveStatus,
 } from '../../../lib/api'
 import { formatDuration } from '../../../lib/util'
+import { formatDateCN, formatDateTime } from '../../../lib/time'
 import { useAuth } from '../../../lib/store'
 import { updateFailureMessage, updateRestartCompleted } from '../../../lib/maintenanceUpdate'
 import { PageHeader, Pills, Status } from '../../../components/kit/Page'
@@ -576,7 +577,7 @@ export default function Settings() {
                       <span className="mono">{r.version}</span>
                       {r.current && <span className="ui-tag">当前</span>}
                       {r.prerelease && <span className="ui-tag">预发布</span>}
-                      {r.published_at && <span className="faint">{new Date(r.published_at).toLocaleDateString('zh-CN')}</span>}
+                      {r.published_at && <span className="faint">{formatDateCN(r.published_at)}</span>}
                     </span>,
                   }))}
                 />
@@ -639,7 +640,7 @@ export default function Settings() {
               {cloud?.connected ? <Status tone="ok">已连接</Status> : <Status>未连接</Status>}
               {cloud?.connected && cloud.last_sync_at && (
                 <span className="settings-row-meta">
-                  {new Date(cloud.last_sync_at).toLocaleString()}
+                  {formatDateTime(cloud.last_sync_at)}
                 </span>
               )}
             </div>
@@ -671,7 +672,7 @@ export default function Settings() {
                 <div className="settings-file" key={file.id}>
                   <div className="settings-file-main">
                     <span className="settings-file-name mono">{file.name}</span>
-                    <span className="settings-row-meta">{formatBackupSize(file.size)} · {new Date(file.lastModifiedDateTime).toLocaleString()}</span>
+                    <span className="settings-row-meta">{formatBackupSize(file.size)} · {formatDateTime(file.lastModifiedDateTime)}</span>
                   </div>
                   <div className="ui-row-actions">
                     <Button type="text" size="small" loading={cloudRestoringId === file.id} disabled={restoring || (cloudRestoringId !== null && cloudRestoringId !== file.id)} onClick={() => doCloudRestore(file.id, file.name)}>恢复</Button>

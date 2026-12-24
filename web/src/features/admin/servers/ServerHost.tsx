@@ -93,7 +93,7 @@ function formatDateUTC(iso?: string | null): string {
   if (!iso) return '—'
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
-  return d.toISOString().slice(0, 10)
+  return `${d.toISOString().slice(0, 10)} UTC`
 }
 
 function formatUptime(seconds: number): string {
@@ -731,6 +731,7 @@ export default function ServerHost({
                 range={usageRange}
                 stepSeconds={usageData.step_seconds}
                 mode="usage"
+                timezone={usageData.timezone}
               />
             ) : (
               <div className="tr-chart-empty">暂无流量数据</div>

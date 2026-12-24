@@ -716,12 +716,16 @@ func trafficPointIndex(bucketUnix int64, start, end time.Time, step time.Duratio
 }
 
 // buildAggregatedTrafficPoints turns one server's rows into the node total
-// series and per-inbound series.
+// series and per-inbound series (UTC buckets).
 func buildAggregatedTrafficPoints(records []aggregatedTrafficRecord, start, end time.Time, step time.Duration) ([]trafficPoint, map[uint][]trafficPoint) {
-	total := emptyTrafficPoints(start, end, step)
+	return buildAggregatedTrafficPointsInLocation(records, start, end, step, time.UTC)
+}
+
+func buildAggregatedTrafficPointsInLocation(records []aggregatedTrafficRecord, start, end time.Time, step time.Duration, loc *time.Location) ([]trafficPoint, map[uint][]trafficPoint) {
+	total := emptyTrafficPointsInLocation(start, end, step, loc)
 	byInbound := make(map[uint][]trafficPoint)
 	for _, record := range records {
-		index := trafficPointIndex(record.BucketIndex, start, end, step, len(total))
+		index := trafficPointIndexInLocation(record.BucketIndex, start, end, step, total, loc)
 		if index < 0 {
 			continue
 		}
@@ -729,16 +733,20 @@ func buildAggregatedTrafficPoints(records []aggregatedTrafficRecord, start, end 
 		if record.InboundID != 0 {
 			points = byInbound[record.InboundID]
 			if points == nil {
-				points = emptyTrafficPoints(start, end, step)
+				points = emptyTrafficPointsInLocation(start, end, step, loc)
 				byInbound[record.InboundID] = points
 			}
 		}
-		points[index].Upload = record.Upload
-		points[index].Download = record.Download
-		points[index].UploadRate = record.UploadRate
-		points[index].DownloadRate = record.DownloadRate
-		points[index].TCPConnections = record.TCPConnections
-		points[index].UDPConnections = record.UDPConnections
+		points[index].Upload += record.Upload
+		points[index].Download += record.Download
+		points[index].UploadRate = maxUint64(points[index].UploadRate, record.UploadRate)
+		points[index].DownloadRate = maxUint64(points[index].DownloadRate, record.DownloadRate)
+		if record.TCPConnections > points[index].TCPConnections {
+			points[index].TCPConnections = record.TCPConnections
+		}
+		if record.UDPConnections > points[index].UDPConnections {
+			points[index].UDPConnections = record.UDPConnections
+		}
 	}
 	return total, byInbound
 }
@@ -764,20 +772,27 @@ func (a *App) serverTraffic(c *gin.Context) {
 	}
 	rangeName := c.DefaultQuery("range", "24h")
 	now := time.Now()
-	rangeConfig, start, end, usageStart, ok := serverTrafficWindow(now, rangeName, server.TrafficResetDay)
+	loc := a.location()
+	rangeConfig, start, end, usageStart, ok := serverTrafficWindowInLocation(now, rangeName, server.TrafficResetDay, loc)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("unsupported range %q", rangeName)})
 		return
 	}
 	a.flushTraffic()
+	queryStep := rangeConfig.step
+	if rangeConfig.step >= 24*time.Hour && loc != nil && loc != time.UTC {
+		// Keep hourly granularity so Go can group hours into local calendar days
+		// while preserving exact UTC monthly reset cutoffs.
+		queryStep = time.Hour
+	}
 	records, err := queryTrafficBuckets(a.db, trafficQuery{
-		hourly: rangeConfig.hourly, start: usageStart, end: end, step: rangeConfig.step, serverID: serverID,
+		hourly: rangeConfig.hourly, start: usageStart, end: end, step: queryStep, serverID: serverID,
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	totalPoints, byInbound := buildAggregatedTrafficPoints(records, start, end, rangeConfig.step)
+	totalPoints, byInbound := buildAggregatedTrafficPointsInLocation(records, start, end, rangeConfig.step, loc)
 	totalUpload, totalDownload := sumTraffic(totalPoints)
 	peakUpload, peakDownload := peakRates(totalPoints)
 
@@ -791,7 +806,7 @@ func (a *App) serverTraffic(c *gin.Context) {
 	for _, inbound := range inbounds {
 		points := byInbound[inbound.ID]
 		if points == nil {
-			points = emptyTrafficPoints(start, end, rangeConfig.step)
+			points = emptyTrafficPointsInLocation(start, end, rangeConfig.step, loc)
 		}
 		upload, download := sumTraffic(points)
 		portUpload += upload
@@ -826,7 +841,7 @@ func (a *App) serverTraffic(c *gin.Context) {
 
 	c.JSON(http.StatusOK, trafficSeries{
 		Available: server.TrafficAvailable,
-		Range:     rangeName, StepSeconds: int64(rangeConfig.step / time.Second), Timezone: "UTC",
+		Range:     rangeName, StepSeconds: int64(rangeConfig.step / time.Second), Timezone: loc.String(),
 		TrafficResetDay: server.TrafficResetDay,
 		UpdatedAt:       server.TrafficUpdatedAt,
 		Upload:          totalUpload, Download: totalDownload,

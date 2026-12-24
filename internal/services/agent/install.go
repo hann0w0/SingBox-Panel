@@ -211,6 +211,9 @@ func (i singboxInstaller) installScript(ctx context.Context, channel, version st
 		"--max-filesize", fmt.Sprintf("%d", maxSingboxInstallScriptBytes),
 		"--connect-timeout", "15",
 		"--max-time", "60",
+		"--retry", "3",
+		"--retry-delay", "2",
+		"--retry-connrefused",
 		"https://sing-box.app/install.sh")
 	if err != nil {
 		return output, fmt.Errorf("download sing-box installer: %w", err)

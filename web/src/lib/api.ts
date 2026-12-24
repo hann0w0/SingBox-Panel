@@ -268,6 +268,84 @@ export const getSingboxReleases = (signal?: AbortSignal) =>
   http.get<SingboxReleases>('/api/admin/singbox/releases', { signal }).then((r) => r.data)
 export const installSingbox = (id: number, body: { channel?: string; version?: string; method?: string }, signal?: AbortSignal) =>
   http.post<{ ok: boolean; output: string }>(`/api/admin/servers/${id}/install-singbox`, body, { signal }).then((r) => r.data)
+export interface SingboxInstallServerResult {
+  server_id: number
+  server_name: string
+  status: 'pending' | 'running' | 'succeeded' | 'failed'
+  success: boolean
+  singbox_version?: string
+  output?: string
+  error?: string
+}
+export interface SingboxInstallJob {
+  id: string
+  channel: string
+  version?: string
+  method: string
+  status: 'running' | 'completed'
+  requested: number
+  completed: number
+  succeeded: number
+  failed: number
+  results: SingboxInstallServerResult[]
+  created_at: string
+  updated_at: string
+  finished_at?: string
+}
+export const startSingboxInstallJob = (
+  body: { server_ids?: number[]; channel?: string; version?: string; method?: string },
+  signal?: AbortSignal,
+) => http.post<SingboxInstallJob>('/api/admin/servers/install-singbox-jobs', body, { signal }).then((r) => r.data)
+export const getSingboxInstallJob = (jobID: string, signal?: AbortSignal) =>
+  http.get<SingboxInstallJob>(`/api/admin/servers/install-singbox-jobs/${encodeURIComponent(jobID)}`, { signal }).then((r) => r.data)
+
+const sleepWithAbort = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+
+export async function waitForSingboxInstallJob(
+  initial: SingboxInstallJob,
+  options: {
+    signal?: AbortSignal
+    pollIntervalMs?: number
+    maxConsecutiveErrors?: number
+    onProgress?: (job: SingboxInstallJob) => void
+  } = {},
+): Promise<SingboxInstallJob> {
+  let job = initial
+  options.onProgress?.(job)
+  const pollIntervalMs = options.pollIntervalMs ?? 2000
+  const maxConsecutiveErrors = options.maxConsecutiveErrors ?? 15
+  let consecutiveErrors = 0
+  while (job.status !== 'completed') {
+    await sleepWithAbort(pollIntervalMs, options.signal)
+    try {
+      job = await getSingboxInstallJob(job.id, options.signal)
+      consecutiveErrors = 0
+      options.onProgress?.(job)
+    } catch (err) {
+      if (isCanceledRequest(err)) throw err
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined
+      if (status === 401 || status === 403 || status === 404) throw err
+      consecutiveErrors += 1
+      if (consecutiveErrors >= maxConsecutiveErrors) throw err
+    }
+  }
+  return job
+}
 export const uninstallSingbox = (id: number) =>
   http.post<{ ok: boolean; output: string }>(`/api/admin/servers/${id}/uninstall-singbox`).then((r) => r.data)
 export const uninstallAgent = (id: number) =>
@@ -292,8 +370,63 @@ export interface AgentUpdateBatchResult {
   failed: number
   results: AgentUpdateResult[]
 }
+export interface AgentUpdateJobServerResult {
+  server_id: number
+  server_name: string
+  status: 'pending' | 'running' | 'succeeded' | 'failed'
+  success: boolean
+  output?: string
+  error?: string
+}
+export interface AgentUpdateJob {
+  id: string
+  status: 'running' | 'completed'
+  requested: number
+  completed: number
+  succeeded: number
+  failed: number
+  results: AgentUpdateJobServerResult[]
+  created_at: string
+  updated_at: string
+  finished_at?: string
+}
 export const updateAllAgents = () =>
   http.post<AgentUpdateBatchResult>('/api/admin/servers/update-all-agents').then((r) => r.data)
+export const startAgentUpdateJob = (body?: { server_ids?: number[] }, signal?: AbortSignal) =>
+  http.post<AgentUpdateJob>('/api/admin/servers/update-agent-jobs', body ?? {}, { signal }).then((r) => r.data)
+export const getAgentUpdateJob = (jobID: string, signal?: AbortSignal) =>
+  http.get<AgentUpdateJob>(`/api/admin/servers/update-agent-jobs/${encodeURIComponent(jobID)}`, { signal }).then((r) => r.data)
+
+export async function waitForAgentUpdateJob(
+  initial: AgentUpdateJob,
+  options: {
+    signal?: AbortSignal
+    pollIntervalMs?: number
+    maxConsecutiveErrors?: number
+    onProgress?: (job: AgentUpdateJob) => void
+  } = {},
+): Promise<AgentUpdateJob> {
+  let job = initial
+  options.onProgress?.(job)
+  const pollIntervalMs = options.pollIntervalMs ?? 2000
+  const maxConsecutiveErrors = options.maxConsecutiveErrors ?? 15
+  let consecutiveErrors = 0
+  while (job.status !== 'completed') {
+    await sleepWithAbort(pollIntervalMs, options.signal)
+    try {
+      job = await getAgentUpdateJob(job.id, options.signal)
+      consecutiveErrors = 0
+      options.onProgress?.(job)
+    } catch (err) {
+      if (isCanceledRequest(err)) throw err
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined
+      if (status === 401 || status === 403 || status === 404) throw err
+      consecutiveErrors += 1
+      if (consecutiveErrors >= maxConsecutiveErrors) throw err
+    }
+  }
+  return job
+}
 export const setConfigMode = (id: number, mode: 'managed') =>
   http.post<{ ok: boolean; config_mode: string }>(`/api/admin/servers/${id}/config-mode`, { mode }).then((r) => r.data)
 export const serverLogs = (id: number, lines = 200, signal?: AbortSignal) =>

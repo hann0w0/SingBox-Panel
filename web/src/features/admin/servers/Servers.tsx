@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerE
 import { Button, Dropdown, Form, Grid, Input, Modal, Select, Typography, message } from '../../../components/kit'
 import { ChevronDown, Pencil, ChevronsUpDown, Plus, Terminal, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { createServer, deleteServer, errMsg, getOverview, getServer, getServersMeta, installSingbox, isCanceledRequest, updateAllAgents, updateServer, updateServerOrder } from '../../../lib/api'
+import { createServer, deleteServer, errMsg, getOverview, getServer, getServersMeta, isCanceledRequest, startAgentUpdateJob, startSingboxInstallJob, updateServer, updateServerOrder, waitForAgentUpdateJob, waitForSingboxInstallJob } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { RequestState } from '../../../components/RequestState'
@@ -28,7 +28,9 @@ export default function Servers() {
   const [saving, setSaving] = useState(false)
   const [installLoadingID, setInstallLoadingID] = useState<number | null>(null)
   const [updatingAll, setUpdatingAll] = useState(false)
+  const [agentBatchProgress, setAgentBatchProgress] = useState<{ completed: number; requested: number } | null>(null)
   const [updatingSingbox, setUpdatingSingbox] = useState(false)
+  const [singboxBatchProgress, setSingboxBatchProgress] = useState<{ completed: number; requested: number } | null>(null)
   const [singboxModalOpen, setSingboxModalOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Server | null>(null)
@@ -54,42 +56,74 @@ export default function Servers() {
     nav(`/admin/servers/${server.id}${pendingView === 'traffic' || pendingView === 'logs' ? `/${pendingView}` : ''}`)
   }
 
+  const agentBatchAbortRef = useRef<AbortController | null>(null)
+  const singboxBatchAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    agentBatchAbortRef.current?.abort()
+    singboxBatchAbortRef.current?.abort()
+  }, [])
+
+  const runAgentBatch = async (serverIDs?: number[]) => {
+    agentBatchAbortRef.current?.abort()
+    const controller = new AbortController()
+    agentBatchAbortRef.current = controller
+    setUpdatingAll(true)
+    setAgentBatchProgress(serverIDs ? { completed: 0, requested: serverIDs.length } : null)
+    try {
+      const started = await startAgentUpdateJob(serverIDs ? { server_ids: serverIDs } : undefined, controller.signal)
+      if (started.requested === 0) {
+        message.warning('当前没有在线的服务器')
+        return
+      }
+      setAgentBatchProgress({ completed: started.completed, requested: started.requested })
+      const finished = await waitForAgentUpdateJob(started, {
+        signal: controller.signal,
+        onProgress: (job) => setAgentBatchProgress({ completed: job.completed, requested: job.requested }),
+      })
+      if (controller.signal.aborted) return
+      const failures = finished.results.filter((result) => !result.success)
+      if (failures.length === 0) {
+        message.success(`Agent 同步完成（${finished.succeeded} 台成功）`)
+      } else {
+        const failedIDs = failures.map((item) => item.server_id)
+        Modal.confirm({
+          title: `Agent 同步完成：${finished.succeeded} 台成功，${failures.length} 台失败`,
+          width: MODAL_MD,
+          okText: `重试失败节点 (${failures.length})`,
+          cancelText: '关闭',
+          content: (
+            <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+              {failures.map((result) => (
+                <Typography.Paragraph key={result.server_id} style={{ marginBottom: 8 }}>
+                  <Typography.Text strong>{result.server_name || `#${result.server_id}`}</Typography.Text>
+                  <br />
+                  <Typography.Text type="danger">{result.error || '同步失败'}</Typography.Text>
+                </Typography.Paragraph>
+              ))}
+            </div>
+          ),
+          onOk: () => { void runAgentBatch(failedIDs) },
+        })
+      }
+      load()
+    } catch (e) {
+      if (isCanceledRequest(e) || controller.signal.aborted) return
+      message.error(errMsg(e))
+    } finally {
+      if (agentBatchAbortRef.current === controller) {
+        agentBatchAbortRef.current = null
+        setUpdatingAll(false)
+        setAgentBatchProgress(null)
+      }
+    }
+  }
+
   const handleUpdateAllAgents = () => {
     Modal.confirm({
       title: '批量同步 Agent',
       content: '所有在线服务器将同步到当前 Agent 版本。',
       okText: '确认同步',
-      onOk: async () => {
-        setUpdatingAll(true)
-        try {
-          const res = await updateAllAgents()
-          if (res.failed > 0) {
-            const failed = res.results.filter((result) => !result.success)
-            Modal.warning({
-              title: res.message,
-              width: MODAL_MD,
-              content: (
-                <div style={{ maxHeight: 320, overflowY: 'auto' }}>
-                  {failed.map((result) => (
-                    <Typography.Paragraph key={result.server_id} style={{ marginBottom: 8 }}>
-                      <Typography.Text strong>{result.server_name}</Typography.Text>
-                      <br />
-                      <Typography.Text type="danger">{result.error || '同步失败'}</Typography.Text>
-                    </Typography.Paragraph>
-                  ))}
-                </div>
-              ),
-            })
-          } else {
-            message.success(res.message || 'Agent 同步完成')
-          }
-          load()
-        } catch (e) {
-          message.error(errMsg(e))
-        } finally {
-          setUpdatingAll(false)
-        }
-      },
+      onOk: () => { void runAgentBatch() },
     })
   }
 
@@ -97,61 +131,71 @@ export default function Servers() {
     setSingboxModalOpen(true)
   }
 
-  const singboxBatchAbortRef = useRef<AbortController | null>(null)
-  useEffect(() => () => { singboxBatchAbortRef.current?.abort() }, [])
-
-  const doUpdateSingbox = async () => {
-    const values = await singboxForm.validateFields()
-    const onlineServers = servers.filter((s) => s.online)
-    setSingboxModalOpen(false)
-    if (onlineServers.length === 0) {
+  const runSingboxBatch = async (serverIDs: number[], options: { channel: string; version: string }) => {
+    if (serverIDs.length === 0) {
       message.warning('没有在线节点可更新')
       return
     }
     singboxBatchAbortRef.current?.abort()
     const controller = new AbortController()
     singboxBatchAbortRef.current = controller
-    message.info(`已开始向 ${onlineServers.length} 台在线节点下发 sing-box 更新，完成后会汇总结果`)
+    message.info(`已开始向 ${serverIDs.length} 台节点下发 sing-box 更新，完成后会汇总结果`)
     setUpdatingSingbox(true)
-    const failures: { id: number; name: string; error: string }[] = []
-    let succeeded = 0
-    const concurrency = Math.min(4, onlineServers.length)
-    let cursor = 0
-    const worker = async () => {
-      while (cursor < onlineServers.length && !controller.signal.aborted) {
-        const srv = onlineServers[cursor++]
-        try {
-          await installSingbox(srv.id, {
-            channel: values.channel || 'stable',
-            version: values.version || '',
-            method: 'script',
-          }, controller.signal)
-          succeeded += 1
-        } catch (err) {
-          if (isCanceledRequest(err)) return
-          failures.push({ id: srv.id, name: srv.name, error: errMsg(err) })
-        }
+    setSingboxBatchProgress({ completed: 0, requested: serverIDs.length })
+    try {
+      const started = await startSingboxInstallJob({
+        server_ids: serverIDs,
+        channel: options.channel,
+        version: options.version,
+        method: 'script',
+      }, controller.signal)
+      setSingboxBatchProgress({ completed: started.completed, requested: started.requested })
+      const finished = await waitForSingboxInstallJob(started, {
+        signal: controller.signal,
+        onProgress: (job) => setSingboxBatchProgress({ completed: job.completed, requested: job.requested }),
+      })
+      if (controller.signal.aborted) return
+      const failures = finished.results.filter((item) => !item.success)
+      if (failures.length === 0) {
+        message.success(`sing-box 更新完成（${finished.succeeded} 台成功）`)
+      } else {
+        const failedIDs = failures.map((item) => item.server_id)
+        Modal.confirm({
+          title: `sing-box 更新完成：${finished.succeeded} 台成功，${failures.length} 台失败`,
+          width: MODAL_MD,
+          okText: `重试失败节点 (${failures.length})`,
+          cancelText: '关闭',
+          content: (
+            <ul className="space-y-1 text-sm">
+              {failures.map((item) => (
+                <li key={item.server_id}><strong>{item.server_name || `#${item.server_id}`}</strong>：{item.error || 'sing-box 更新失败'}</li>
+              ))}
+            </ul>
+          ),
+          onOk: () => { void runSingboxBatch(failedIDs, options) },
+        })
+      }
+      load()
+    } catch (err) {
+      if (isCanceledRequest(err) || controller.signal.aborted) return
+      message.error(errMsg(err))
+    } finally {
+      if (singboxBatchAbortRef.current === controller) {
+        singboxBatchAbortRef.current = null
+        setUpdatingSingbox(false)
+        setSingboxBatchProgress(null)
       }
     }
-    await Promise.all(Array.from({ length: concurrency }, () => worker()))
-    if (controller.signal.aborted) return
-    singboxBatchAbortRef.current = null
-    setUpdatingSingbox(false)
-    if (failures.length === 0) {
-      message.success(`sing-box 更新完成（${succeeded} 台成功）`)
-    } else {
-      Modal.warning({
-        title: `sing-box 更新完成：${succeeded} 台成功，${failures.length} 台失败`,
-        content: (
-          <ul className="space-y-1 text-sm">
-            {failures.map((item) => (
-              <li key={item.id}><strong>{item.name}</strong>：{item.error}</li>
-            ))}
-          </ul>
-        ),
-      })
-    }
-    load()
+  }
+
+  const doUpdateSingbox = async () => {
+    const values = await singboxForm.validateFields()
+    const onlineServers = servers.filter((s) => s.online)
+    setSingboxModalOpen(false)
+    await runSingboxBatch(onlineServers.map((s) => s.id), {
+      channel: values.channel || 'stable',
+      version: values.version || '',
+    })
   }
 
   const hasDataRef = useRef(false)
@@ -467,7 +511,14 @@ export default function Servers() {
             { key: 'singbox', label: '更新 sing-box', disabled: updatingSingbox, onClick: handleUpdateSingbox },
             { key: 'agent', label: '同步 Agent', disabled: updatingAll, onClick: handleUpdateAllAgents },
           ] }}>
-            <Button loading={updatingSingbox || updatingAll}>批量维护 <ChevronDown style={{ fontSize: 10 }} /></Button>
+            <Button loading={updatingSingbox || updatingAll}>
+              {updatingSingbox
+                ? (singboxBatchProgress ? `更新中 ${singboxBatchProgress.completed}/${singboxBatchProgress.requested}` : '更新中')
+                : updatingAll
+                  ? (agentBatchProgress ? `同步中 ${agentBatchProgress.completed}/${agentBatchProgress.requested}` : '同步中')
+                  : '批量维护'}{' '}
+              <ChevronDown style={{ fontSize: 10 }} />
+            </Button>
           </Dropdown>
           <Button type="primary" icon={<Plus />} onClick={openCreate}>新增服务器</Button>
         </>}

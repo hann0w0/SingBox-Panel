@@ -18,6 +18,83 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/protocol"
 )
 
+// validateInstallSingboxReq normalizes defaults and rejects invalid option combinations.
+func validateInstallSingboxReq(req *protocol.InstallSingboxCmd) error {
+	req.Channel = strings.TrimSpace(req.Channel)
+	req.Version = strings.TrimSpace(req.Version)
+	req.Method = strings.TrimSpace(req.Method)
+	if req.Channel == "" {
+		req.Channel = protocol.ChannelStable
+	}
+	if req.Method == "" {
+		req.Method = protocol.MethodScript
+	}
+	if req.Version != "" && (req.Method == protocol.MethodAPT || req.Method == protocol.MethodDNF) {
+		return errors.New("指定 sing-box 版本请使用官方脚本安装方式；APT/DNF 仅支持软件源最新版本")
+	}
+	return nil
+}
+
+// executeSingboxInstall runs a single-server sing-box install/upgrade over the
+// agent WebSocket, updates the DB/live status, pushes managed config, and logs
+// panel events. Shared by both the synchronous endpoint and async batch jobs.
+func (a *App) executeSingboxInstall(ctx context.Context, id uint, req protocol.InstallSingboxCmd, actor string) (output string, version string, statusCode int, err error) {
+	unlockOperation := a.lockServerOperation(id)
+	defer unlockOperation()
+
+	runCtx, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	defer cancel()
+	res, sendErr := a.hub.SendCommand(runCtx, id, protocol.CmdInstallSingbox, req)
+	if sendErr != nil {
+		sid := id
+		recordPanelEvent(a.db, model.PanelEvent{
+			Level:    panelEventLevelError,
+			Category: panelEventCatAgent,
+			Action:   "安装 / 更新 sing-box 失败",
+			Target:   serverLabel(a.db, id),
+			ServerID: &sid,
+			Actor:    actor,
+			Message:  "节点执行安装命令失败",
+			Error:    sendErr.Error(),
+		})
+		return res.Output, "", http.StatusBadGateway, sendErr
+	}
+	// Invalidate the release cache so the UI immediately reflects the new
+	// version instead of comparing against a stale "latest" until cache expiry.
+	invalidateSingboxReleaseCache()
+	var installInfo protocol.InstallSingboxData
+	if len(res.Data) > 0 {
+		_ = json.Unmarshal(res.Data, &installInfo)
+	}
+	ver := strings.TrimSpace(installInfo.SingboxVersion)
+	if ver != "" {
+		if dbErr := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{
+			"singbox_installed": true,
+			"singbox_version":   ver,
+		}).Error; dbErr != nil {
+			return res.Output, ver, http.StatusInternalServerError, errors.New("更新节点 Sing-box 版本失败")
+		}
+		installed := true
+		a.hub.publishServerVersions(id, nil, &installed, &ver, nil)
+	}
+	// Once installed, push the panel's config ONLY if this server has protocols
+	// configured in the panel — never overwrite an existing config with an empty one.
+	if a.orch != nil {
+		a.orch.PushConfigIfManaged(id)
+	}
+	sid := id
+	recordPanelEvent(a.db, model.PanelEvent{
+		Level:    panelEventLevelInfo,
+		Category: panelEventCatAgent,
+		Action:   "安装 / 更新 sing-box",
+		Target:   serverLabel(a.db, id),
+		ServerID: &sid,
+		Actor:    actor,
+		Message:  strings.TrimSpace("sing-box " + ver),
+	})
+	return res.Output, ver, http.StatusOK, nil
+}
+
 // installSingbox triggers an official sing-box install on the agent.
 func (a *App) installSingbox(c *gin.Context) {
 	id, ok := uintParam(c, "id")
@@ -28,68 +105,16 @@ func (a *App) installSingbox(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	unlockOperation := a.lockServerOperation(id)
-	defer unlockOperation()
-	if req.Channel == "" {
-		req.Channel = protocol.ChannelStable
-	}
-	if req.Method == "" {
-		req.Method = protocol.MethodScript
-	}
-	if req.Version != "" && (req.Method == protocol.MethodAPT || req.Method == protocol.MethodDNF) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "指定 sing-box 版本请使用官方脚本安装方式；APT/DNF 仅支持软件源最新版本"})
+	if err := validateInstallSingboxReq(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 6*time.Minute)
-	defer cancel()
-	res, err := a.hub.SendCommand(ctx, id, protocol.CmdInstallSingbox, req)
+	output, _, statusCode, err := a.executeSingboxInstall(c.Request.Context(), id, req, a.actorLabel(c))
 	if err != nil {
-		sid := id
-		recordPanelEvent(a.db, model.PanelEvent{
-			Level:    panelEventLevelError,
-			Category: panelEventCatAgent,
-			Action:   "安装 / 更新 sing-box 失败",
-			Target:   serverLabel(a.db, id),
-			ServerID: &sid,
-			Actor:    a.actorLabel(c),
-			Message:  "节点执行安装命令失败",
-			Error:    err.Error(),
-		})
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "output": res.Output})
+		c.JSON(statusCode, gin.H{"error": err.Error(), "output": output})
 		return
 	}
-	// Invalidate the release cache so the UI immediately reflects the new
-	// version instead of comparing against a stale "latest" until cache expiry.
-	invalidateSingboxReleaseCache()
-	var installInfo protocol.InstallSingboxData
-	if len(res.Data) > 0 {
-		_ = json.Unmarshal(res.Data, &installInfo)
-	}
-	if ver := strings.TrimSpace(installInfo.SingboxVersion); ver != "" {
-		if err := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{
-			"singbox_installed": true,
-			"singbox_version":   ver,
-		}).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新节点 Sing-box 版本失败"})
-			return
-		}
-		installed := true
-		a.hub.publishServerVersions(id, nil, &installed, &ver, nil)
-	}
-	// Once installed, push the panel's config ONLY if this server has protocols
-	// configured in the panel — never overwrite an existing config with an empty one.
-	a.orch.PushConfigIfManaged(id)
-	sid := id
-	recordPanelEvent(a.db, model.PanelEvent{
-		Level:    panelEventLevelInfo,
-		Category: panelEventCatAgent,
-		Action:   "安装 / 更新 sing-box",
-		Target:   serverLabel(a.db, id),
-		ServerID: &sid,
-		Actor:    a.actorLabel(c),
-		Message:  strings.TrimSpace("sing-box " + installInfo.SingboxVersion),
-	})
-	c.JSON(http.StatusOK, gin.H{"ok": true, "output": res.Output})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "output": output})
 }
 
 // uninstallSingbox removes the remote sing-box package, binary and host service

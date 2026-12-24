@@ -72,7 +72,11 @@ type App struct {
 	agentInstallCodes    map[string]agentInstallCode
 	agentRegisterLimiter *loginGuard
 	agentArtifactMu      sync.Mutex
-	agentArtifacts    map[string]agentArtifactChecksum
+	agentArtifacts       map[string]agentArtifactChecksum
+	singboxInstallJobsMu sync.Mutex
+	singboxInstallJobs   map[string]*singboxInstallJob
+	agentUpdateJobsMu    sync.Mutex
+	agentUpdateJobs      map[string]*agentUpdateJob
 	logSessionsMu     sync.Mutex
 	logSessions       map[uint]map[string]logSessionLease
 	logStreamActive   map[uint]bool
@@ -130,6 +134,8 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		agentInstallCodes:    make(map[string]agentInstallCode),
 		agentRegisterLimiter: newLoginGuard(),
 		agentArtifacts:       make(map[string]agentArtifactChecksum),
+		singboxInstallJobs:   make(map[string]*singboxInstallJob),
+		agentUpdateJobs:      make(map[string]*agentUpdateJob),
 		logSessions:          make(map[uint]map[string]logSessionLease),
 		logStreamActive:      make(map[uint]bool),
 		serverOperations:     newKeyedMutex[uint](),
@@ -288,11 +294,15 @@ func (a *App) routes() *gin.Engine {
 		admin.POST("/servers/:id/rotate-agent-token", a.rotateAgentToken)
 		admin.DELETE("/servers/:id", a.deleteServer)
 		admin.POST("/servers/:id/install-singbox", a.installSingbox)
+		admin.POST("/servers/install-singbox-jobs", a.startSingboxInstallJob)
+		admin.GET("/servers/install-singbox-jobs/:jobID", a.getSingboxInstallJob)
 		admin.POST("/servers/:id/uninstall-singbox", a.uninstallSingbox)
 		admin.POST("/servers/:id/uninstall-agent", a.uninstallAgent)
 		admin.POST("/servers/:id/service", a.serviceAction)
 		admin.POST("/servers/:id/update-agent", a.updateAgent)
 		admin.POST("/servers/update-all-agents", a.updateAllAgents)
+		admin.POST("/servers/update-agent-jobs", a.startAgentUpdateJob)
+		admin.GET("/servers/update-agent-jobs/:jobID", a.getAgentUpdateJob)
 		admin.GET("/servers/:id/status", a.serverStatus)
 		admin.GET("/servers/:id/traffic", a.serverTraffic)
 		admin.GET("/servers/:id/traffic/live", a.handleTrafficSSE)

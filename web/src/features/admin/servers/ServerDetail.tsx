@@ -32,7 +32,8 @@ import {
   errMsg,
   getServer,
   importConfig,
-  installSingbox,
+  startSingboxInstallJob,
+  waitForSingboxInstallJob,
   isCanceledRequest,
   listOutbounds,
   listRules,
@@ -757,12 +758,18 @@ export default function ServerDetail() {
     const v = await installForm.validateFields()
     setInstallOpen(false)
     run('install', async () => {
-      const r = await installSingbox(sid, {
+      const started = await startSingboxInstallJob({
+        server_ids: [sid],
         channel: v.channel || 'stable',
         version: v.version || '',
         method: 'script',
       })
-      Modal.info({ title: '安装输出', width: MODAL_MD, content: <pre style={{ whiteSpace: 'pre-wrap' }}>{r.output || 'ok'}</pre> })
+      const finished = await waitForSingboxInstallJob(started)
+      const result = finished.results[0]
+      if (!result || !result.success) {
+        throw new Error(result?.error || 'sing-box 更新失败')
+      }
+      Modal.info({ title: '安装输出', width: MODAL_MD, content: <pre style={{ whiteSpace: 'pre-wrap' }}>{result.output || 'ok'}</pre> })
     }, '安装完成')
   }
 

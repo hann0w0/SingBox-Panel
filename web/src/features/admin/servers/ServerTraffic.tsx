@@ -10,6 +10,7 @@ import { formatDateTimeHM, formatDateWeekday, formatMonthDay, formatTimeHM, form
 import { useSSE } from '../../../hooks/useSSE'
 import type { SSEMessage } from '../../../hooks/useSSE'
 import { Section, Stats } from '../../../components/kit/Page'
+import { clientXToViewBoxX, useSvgChartSize } from './svgChart'
 import '../../../styles/traffic-logs.css'
 
 function rate(n: number): string {
@@ -108,26 +109,15 @@ export const TrafficTrend = memo(function TrafficTrend({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
-  const [width, setWidth] = useState(1)
+  const { width, height } = useSvgChartSize(svgRef, containerRef, heightProp)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
 
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const measure = () => setWidth(Math.max(1, Math.floor(el.getBoundingClientRect().width || el.clientWidth)))
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  const height = heightProp
   const left = width < 260 ? 44 : 56
   const right = width < 260 ? 18 : 26
   const top = 18
   const bottom = 34
   const chartWidth = Math.max(1, width - left - right)
-  const chartHeight = height - top - bottom
+  const chartHeight = Math.max(1, height - top - bottom)
 
   const isUsage = mode === 'usage'
   const maLabel = isDailyRange(range) ? '7 日均值' : '滑动均值'
@@ -182,7 +172,7 @@ export const TrafficTrend = memo(function TrafficTrend({
   const choosePoint = useCallback((clientX: number) => {
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0 || points.length === 0) return
-    const plotX = ((clientX - rect.left) / rect.width) * width
+    const plotX = clientXToViewBoxX(clientX, rect, width, height)
     if (isUsage) {
       const raw = Math.floor(((plotX - left) / chartWidth) * points.length)
       setHoveredIndex(Math.max(0, Math.min(points.length - 1, raw)))
@@ -190,7 +180,7 @@ export const TrafficTrend = memo(function TrafficTrend({
     }
     const raw = ((plotX - left) / chartWidth) * (points.length - 1)
     setHoveredIndex(Math.max(0, Math.min(points.length - 1, Math.round(raw))))
-  }, [points.length, width, left, chartWidth, isUsage])
+  }, [points.length, width, height, left, chartWidth, isUsage])
 
   const tooltipWidth = Math.min(188, Math.max(112, width - 8))
   const tooltipHeight = isUsage ? 102 : 80

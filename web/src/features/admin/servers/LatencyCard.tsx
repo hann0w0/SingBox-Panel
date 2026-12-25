@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { RequestState } from '../../../components/RequestState'
 import { Link } from 'react-router-dom'
 import { getServerLatency } from '../../../lib/api'
 import type { LatencySeries, TrafficRange } from '../../../lib/types'
 import { useForegroundQuery } from '../../../hooks/useForegroundQuery'
 import { formatMonthDay, formatMonthDayHM, formatTimeHM, formatTimeHMS } from '../../../lib/time'
+import { clientXToViewBoxX, useSvgChartSize } from './svgChart'
 
 const LINE_PALETTE = [
   { color: '#3b82f6', dash: undefined },
@@ -53,31 +54,21 @@ function LatencyChart({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
-  const [width, setWidth] = useState(1)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
-
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const measure = () => setWidth(Math.max(1, Math.floor(el.getBoundingClientRect().width || el.clientWidth)))
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
 
   const visibleSeries = useMemo(
     () => series.filter((s) => !hiddenTaskIds.has(s.task_id)),
     [series, hiddenTaskIds],
   )
+  const hasChart = visibleSeries.some((s) => s.points.length > 0)
+  const { width, height } = useSvgChartSize(svgRef, containerRef, 180, hasChart)
 
-  const height = 180
   const left = 46
   const right = 14
   const top = 14
   const bottom = 28
   const chartW = Math.max(1, width - left - right)
-  const chartH = height - top - bottom
+  const chartH = Math.max(1, height - top - bottom)
 
   const geom = useMemo(() => {
     let minT = Infinity
@@ -122,10 +113,10 @@ function LatencyChart({
   const handleMove = useCallback((clientX: number) => {
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0 || !hasAnyPoints) return
-    const plotX = ((clientX - rect.left) / rect.width) * width
+    const plotX = clientXToViewBoxX(clientX, rect, width, height)
     const ratio = Math.max(0, Math.min(1, (plotX - left) / chartW))
     setHoverTime(geom.minT + (geom.maxT - geom.minT) * ratio)
-  }, [hasAnyPoints, width, left, chartW, geom.minT, geom.maxT])
+  }, [hasAnyPoints, width, height, left, chartW, geom.minT, geom.maxT])
 
   const hoveredRows = useMemo(() => {
     if (hoverTime === null) return []

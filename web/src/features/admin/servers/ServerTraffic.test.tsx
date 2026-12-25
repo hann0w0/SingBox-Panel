@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerTraffic } from '../../../lib/api'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
 import ServerTraffic, { TrafficTrend } from './ServerTraffic'
+import { clientXToViewBoxX } from './svgChart'
 import { formatTimeHMS } from '../../../lib/time'
 
 vi.mock('../../../lib/api', () => ({
@@ -172,5 +173,63 @@ describe('live traffic freshness', () => {
     const chart = screen.getByRole('img', { name: '上传下载历史流量柱状图' })
     expect(within(chart).getByText('12/23')).toBeTruthy()
     expect(within(chart).getByText('12/24')).toBeTruthy()
+  })
+
+  it('syncs viewBox height to rendered SVG height and aligns hovered bar with cursor', () => {
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 100,
+      y: 0,
+      left: 100,
+      top: 0,
+      right: 700,
+      bottom: 208,
+      width: 600,
+      height: 208,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    const points = Array.from({ length: 10 }, (_, idx) => ({
+      time: `2026-12-${String(idx + 1).padStart(2, '0')}T00:00:00Z`,
+      upload: (idx + 1) * 1024,
+      download: (idx + 1) * 2048,
+      upload_rate: 0,
+      download_rate: 0,
+      tcp_connections: 0,
+      udp_connections: 0,
+    }))
+
+    render(
+      <TrafficTrend
+        points={points}
+        range="30d"
+        stepSeconds={86400}
+        mode="usage"
+        timezone="Asia/Shanghai"
+      />,
+    )
+
+    const chart = screen.getByRole('img', { name: '上传下载历史流量柱状图' })
+    expect(chart.getAttribute('viewBox')).toBe('0 0 600 208')
+
+    // Plot area for width=600: left=56, right=26, chartWidth=518, slotWidth=51.8.
+    // Bar 1 center is at viewBox x = 56 + 51.8 * 1.5 = 133.7 => clientX = 100 + 133.7.
+    fireEvent.mouseMove(chart, { clientX: 233.7 })
+    expect(within(chart).getByText('上行：2.00 KB')).toBeTruthy()
+    expect(within(chart).getByText('下行：4.00 KB')).toBeTruthy()
+
+    // Bar 8 center is at viewBox x = 56 + 51.8 * 8.5 = 496.3 => clientX = 100 + 496.3.
+    fireEvent.mouseMove(chart, { clientX: 596.3 })
+    expect(within(chart).getByText('上行：9.00 KB')).toBeTruthy()
+    expect(within(chart).getByText('下行：18.00 KB')).toBeTruthy()
+
+    rectSpy.mockRestore()
+  })
+
+  it('maps pointer clientX accurately when SVG viewBox is letterboxed by height', () => {
+    // 600x250 viewBox rendered inside a 600x200 box => scale=0.8, renderedWidth=480, offsetX=60.
+    const rect = { left: 100, width: 600, height: 200 }
+    expect(clientXToViewBoxX(160, rect, 600, 250)).toBeCloseTo(0, 5)
+    expect(clientXToViewBoxX(400, rect, 600, 250)).toBeCloseTo(300, 5)
+    expect(clientXToViewBoxX(640, rect, 600, 250)).toBeCloseTo(600, 5)
   })
 })

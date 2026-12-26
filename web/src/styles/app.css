@@ -7,7 +7,8 @@
   --app-radius: 12px;
   --app-radius-control: 6px;
   --app-radius-pop: 8px;
-  --app-control-h: 32px;
+  --app-control-h: 34px;
+  --app-control-h-sm: 28px;
   /* Keep layout and portal measurements in the same browser coordinate space. */
   --dvh: 1dvh;
   color-scheme: light;
@@ -43,10 +44,10 @@ a { color: inherit; }
 .app-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--console-success); flex: none; }
 .app-dot.is-off { background: var(--console-faint); opacity: .7; }
 .app-account { display: inline-flex; align-items: center; height: var(--app-control-h); padding: 0 2px; border: 1px solid var(--console-border); border-radius: var(--app-radius-control); background: var(--console-container); }
-.app-account .app-icon-btn { width: 28px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--console-muted); font-size: 14px; cursor: pointer; }
+.app-account .app-icon-btn { width: 28px; height: var(--app-control-h-sm); display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--console-muted); font-size: 14px; cursor: pointer; }
 .app-account .app-icon-btn:hover:not(:disabled) { color: var(--console-ink); background: var(--console-hover); }
 .app-account .app-icon-btn:disabled { opacity: .5; cursor: default; }
-.app-account-name { max-width: 160px; height: 26px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: 13px; color: var(--console-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.app-account-name { max-width: 160px; height: var(--app-control-h-sm); padding: 0 10px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: 13px; color: var(--console-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .app-account-name:hover { background: var(--console-hover); }
 .app-account-name:focus-visible { outline: 2px solid var(--console-focus); outline-offset: 2px; }
 .app-account-sep { width: 1px; height: 16px; margin: 0 2px; background: var(--console-border); }
@@ -76,7 +77,7 @@ a { color: inherit; }
 .ui-stat > small { display: block; margin-top: 2px; color: var(--console-faint); font-size: 12px; }
 .ui-pills-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .ui-pills { display: inline-flex; gap: 2px; height: var(--app-control-h); box-sizing: border-box; padding: 2px; border: 1px solid var(--console-border); border-radius: var(--app-radius-pop); background: var(--console-surface); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-.ui-pill { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--console-muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ui-pill { flex: none; display: inline-flex; align-items: center; gap: 6px; height: calc(var(--app-control-h) - 6px); padding: 0 12px; border: 0; border-radius: var(--app-radius-control); background: transparent; color: var(--console-muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .ui-pill:hover { color: var(--console-ink); }
 .ui-pill:disabled, .ui-pill.is-disabled { color: var(--console-faint); cursor: not-allowed; opacity: .55; }
 .ui-pill:disabled:hover, .ui-pill.is-disabled:hover { color: var(--console-faint); }

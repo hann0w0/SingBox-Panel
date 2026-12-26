@@ -4,6 +4,7 @@ import { EditorModeToggle } from '../../../components/EditorModeToggle'
 import { JsonCodeEditor } from '../../../components/JsonCodeEditor'
 import { SchemaFieldList } from '../../../components/SchemaFormFields'
 import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tooltip, type FormInstance } from '../../../components/kit'
+import { MODAL_MD } from '../../../components/kit/modal'
 import { TooltipProvider } from '../../../components/ui/tooltip'
 import { createInbound, updateInbound } from '../../../lib/api'
 import { applyWithToast } from '../../../lib/configApply'
@@ -850,7 +851,7 @@ export default function InboundForm({
       confirmLoading={submitting}
       okText="保存"
       cancelText="取消"
-      width={680}
+      width={MODAL_MD}
     >
       <fieldset disabled={submitting} aria-busy={submitting} className="inbound-compact-fieldset">
       <div className="mb-4 flex items-center justify-between gap-3">

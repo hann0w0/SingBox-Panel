@@ -7,7 +7,7 @@ import { formatBytes } from '../../../lib/util'
 import { formatProtocolShortLabel } from '../../../lib/protocols'
 import { TrafficTrend } from '../servers/ServerTraffic'
 import { RequestState } from '../../../components/RequestState'
-import { MODAL_SM } from '../../../components/kit/modal'
+import { MODAL_SM, MODAL_XL } from '../../../components/kit/modal'
 import { SubscriptionFetchHistory } from './SubscriptionFetchHistory'
 import '../../../styles/server-host.css'
 import '../../../styles/traffic-logs.css'
@@ -288,7 +288,7 @@ function UserTraffic({ user }: { user: User }) {
 
 export function SubscriptionHistory({ user, open, onClose }: { user: User | null; open: boolean; onClose: () => void }) {
   return (
-    <Modal title={user ? `${user.email} · 使用记录` : ''} open={open} onCancel={onClose} footer={null} width={960} className="um-modal um-history-modal">
+    <Modal title={user ? `${user.email} · 使用记录` : ''} open={open} onCancel={onClose} footer={null} width={MODAL_XL} className="um-modal um-history-modal">
       {open && user && (
         <div className="um-history-stack">
           <UserTraffic key={`traffic:${user.id}`} user={user} />

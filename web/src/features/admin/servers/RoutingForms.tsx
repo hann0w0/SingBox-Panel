@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch } from '../../../components/kit'
+import { MODAL_MD } from '../../../components/kit/modal'
 import {
   createOutbound,
   createRule,
@@ -409,7 +410,7 @@ export function OutboundForm({
         <Button type="primary" htmlType="submit" form={importFormId} disabled={!importReady} loading={submitting}>保存</Button>
       </> : undefined}
       confirmLoading={submitting}
-      width={680}
+      width={MODAL_MD}
     >
       {outbound?.source_kind && (
         <Alert
@@ -1957,7 +1958,7 @@ export function RuleForm({
       confirmLoading={submitting}
       okText="保存"
       cancelText="取消"
-      width={680}
+      width={MODAL_MD}
     >
       <fieldset disabled={submitting} aria-busy={submitting} className="inbound-compact-fieldset">
       <div className="mb-4 flex items-center justify-between gap-3">

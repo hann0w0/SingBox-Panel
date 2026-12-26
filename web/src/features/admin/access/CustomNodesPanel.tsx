@@ -979,7 +979,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
         okText="保存"
         cancelText="取消"
         className="um-modal inbound-compact"
-        width={680}
+        width={MODAL_MD}
       >
         <Form form={nodeForm} layout="vertical" className="fm-form inbound-compact-form" onFinish={submitNode}>
           <Tabs value={nodeMode} onValueChange={(value) => setNodeMode(value as 'manual' | 'uri')}>

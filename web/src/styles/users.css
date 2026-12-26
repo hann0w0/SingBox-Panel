@@ -28,7 +28,6 @@
 .um-detail-flag.is-error { color: var(--console-error); }
 .um-detail-delete-btn.ui-btn:hover { color: var(--console-error); }
 .um-user-detail .ui-section-actions { gap: 6px; }
-.um-user-detail .ui-section-actions .ui-btn { height: 30px; min-height: 30px; padding: 0 11px; font-size: 13px; }
 
 /* ---------- Unified admin user node table ---------- */
 .um-node-card { overflow: hidden; }

@@ -214,13 +214,13 @@ describe('live traffic freshness', () => {
     // Plot area for width=600: left=56, right=26, chartWidth=518, slotWidth=51.8.
     // Bar 1 center is at viewBox x = 56 + 51.8 * 1.5 = 133.7 => clientX = 100 + 133.7.
     fireEvent.mouseMove(chart, { clientX: 233.7 })
-    expect(within(chart).getByText('上行：2.00 KB')).toBeTruthy()
-    expect(within(chart).getByText('下行：4.00 KB')).toBeTruthy()
+    expect(within(chart).getByText('下载：4.00 KB')).toBeTruthy()
+    expect(within(chart).getByText('上传：2.00 KB')).toBeTruthy()
 
     // Bar 8 center is at viewBox x = 56 + 51.8 * 8.5 = 496.3 => clientX = 100 + 496.3.
     fireEvent.mouseMove(chart, { clientX: 596.3 })
-    expect(within(chart).getByText('上行：9.00 KB')).toBeTruthy()
-    expect(within(chart).getByText('下行：18.00 KB')).toBeTruthy()
+    expect(within(chart).getByText('下载：18.00 KB')).toBeTruthy()
+    expect(within(chart).getByText('上传：9.00 KB')).toBeTruthy()
 
     rectSpy.mockRestore()
   })

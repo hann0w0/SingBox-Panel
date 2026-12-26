@@ -288,8 +288,8 @@ export const TrafficTrend = memo(function TrafficTrend({
             {isUsage ? (
               <>
                 <text x={tooltipX + 12} y={tooltipY + 44} className="tr-tooltip-value">{maLabel}：{formatBytes(chart.movingAvg[activeIndex])}</text>
-                <text x={tooltipX + 12} y={tooltipY + 66} className="tr-tooltip-value">上行：{formatBytes(activePoint.upload)}</text>
-                <text x={tooltipX + 12} y={tooltipY + 88} className="tr-tooltip-value">下行：{formatBytes(activePoint.download)}</text>
+                <text x={tooltipX + 12} y={tooltipY + 66} className="tr-tooltip-value">下载：{formatBytes(activePoint.download)}</text>
+                <text x={tooltipX + 12} y={tooltipY + 88} className="tr-tooltip-value">上传：{formatBytes(activePoint.upload)}</text>
               </>
             ) : (
               <>
@@ -415,11 +415,11 @@ const LiveChart = memo(function LiveChart({ serverId, rateStore, onStatus }: {
 })
 
 const RANGE_OPTIONS: { label: string; value: TrafficRange }[] = [
-  { label: '1 小时', value: '1h' },
-  { label: '12 小时', value: '12h' },
-  { label: '24 小时', value: '24h' },
-  { label: '7 天', value: '7d' },
-  { label: '30 天', value: '30d' },
+  { label: '1小时', value: '1h' },
+  { label: '12小时', value: '12h' },
+  { label: '1天', value: '24h' },
+  { label: '7天', value: '7d' },
+  { label: '30天', value: '30d' },
 ]
 
 type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>

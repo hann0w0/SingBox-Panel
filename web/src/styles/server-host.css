@@ -145,18 +145,19 @@
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 7px;
+  border: 1px solid var(--console-border);
+  border-radius: var(--app-radius-pop);
   background: var(--console-surface);
-  gap: 1px;
+  gap: 2px;
   flex: none;
 }
 .sh-mini-range-btn {
   border: 0;
   background: transparent;
-  padding: 2px 7px;
-  border-radius: 5px;
+  padding: 2px 8px;
+  border-radius: var(--app-radius-control);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--console-muted);
   cursor: pointer;
@@ -168,7 +169,11 @@
   background: var(--console-container);
   color: var(--console-ink);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 0 0 1px var(--console-border);
+}
+:root[data-console-theme='dark'] .sh-mini-range-btn.is-active {
+  background: var(--console-spotlight);
+  box-shadow: none;
 }
 
 .sh-tile-stack {

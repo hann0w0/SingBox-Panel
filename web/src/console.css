@@ -48,8 +48,8 @@
 }
 
 .console-app .ui-card {
-  box-shadow: 0 3px 14px rgb(var(--console-shadow) / 3%);
-  transition: border-color 200ms ease, box-shadow 200ms ease;
+  box-shadow: none;
+  transition: border-color 150ms ease;
 }
 
 .console-app .ui-btn {
@@ -60,18 +60,9 @@
   transform: translateY(1px);
 }
 
-:root[data-console-theme='blue'] .console-app {
-  -webkit-font-smoothing: auto;
-}
-
-:root[data-console-theme='blue'] .console-app .ui-card {
-  box-shadow: none;
-}
-
 @media (hover: hover) and (pointer: fine) {
   .console-app .ui-card:hover {
-    border-color: var(--console-border-hover);
-    box-shadow: 0 6px 24px rgb(var(--console-shadow) / 5%);
+    border-color: var(--console-border-strong);
   }
 }
 

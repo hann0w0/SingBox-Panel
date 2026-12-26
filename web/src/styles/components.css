@@ -102,7 +102,7 @@ input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
 .ui-form-item-explain { margin-top: 5px; color: var(--console-error); font-size: 12px; }
 .ui-form-item-extra { margin-top: 5px; color: var(--console-faint); font-size: 12px; }
 .ui-form-item-has-error :is(.ui-input,.ui-input-affix-wrapper,.ui-input-number,.ui-select-selector) { border-color: var(--console-error); }
-.ui-modal { display: flex; flex-direction: column; gap: 0; padding: 0; max-width: calc(100vw - 32px); max-height: min(calc(88 * var(--dvh)), 820px); border: 1px solid var(--console-border); border-radius: var(--radius-lg); background: var(--console-container); color: var(--console-ink); box-shadow: 0 12px 36px rgb(0 0 0 / 12%); overflow: hidden; }
+.ui-modal { display: flex; flex-direction: column; gap: 0; padding: 0; max-width: calc(100vw - 32px); max-height: min(calc(88 * var(--dvh)), 820px); border: 1px solid var(--console-border); border-radius: var(--app-radius); background: var(--console-container); color: var(--console-ink); box-shadow: 0 12px 36px rgb(0 0 0 / 12%); overflow: hidden; }
 .ui-modal-header { flex: none; padding: 24px 48px 0 24px; text-align: left; }
 .ui-modal .ui-modal-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; color: var(--console-ink); overflow-wrap: anywhere; }
 .ui-modal-body { min-height: 0; padding: 16px 24px 24px; color: var(--console-muted); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -190,8 +190,8 @@ input.ui-input-lg, .ui-input-affix-wrapper-lg { height: 40px; }
 .quota-bar.is-exceeded .quota-bar-value strong { color: var(--console-error); }
 
 .entity-link { color: inherit; text-decoration: none; transition: color .12s ease; }
-.entity-link:hover { color: var(--console-accent); text-decoration: underline; text-underline-offset: 2px; }
+.entity-link:hover { color: var(--console-link); text-decoration: underline; text-underline-offset: 2px; }
 a.ui-tag-link { color: inherit; text-decoration: none; transition: border-color .12s ease, color .12s ease; }
-a.ui-tag-link:hover { border-color: var(--console-border-strong, var(--console-accent)); color: var(--console-accent); }
+a.ui-tag-link:hover { border-color: var(--console-border-strong); color: var(--console-link); }
 a.sd-chip { color: inherit; text-decoration: none; transition: border-color .12s ease, color .12s ease; }
-a.sd-chip:hover { border-color: var(--console-border-strong, var(--console-accent)); color: var(--console-accent); }
+a.sd-chip:hover { border-color: var(--console-border-strong); color: var(--console-link); }

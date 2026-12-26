@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { getConsolePalette } from '../lib/theme'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Appearance from './Appearance'
 import { THEME_STORAGE_KEY, USER_THEME_STORAGE_KEY, ThemePreferenceProvider, useThemePreference } from '../lib/themePreference'
@@ -9,8 +9,8 @@ const auth = vi.hoisted(() => ({ role: 'admin' }))
 vi.mock('../lib/store', () => ({ useAuth: (select: (state: { user: { role: string } }) => unknown) => select({ user: { role: auth.role } }) }))
 vi.mock('../App', () => ({
   default: function ThemeProbe() {
-    const { setTheme, resolvedThemeId } = useThemePreference(auth.role === 'admin' ? 'admin' : 'user')
-    const { colors: token } = getConsolePalette(useLocation().pathname === '/login' ? 'blue' : resolvedThemeId)
+    const { setTheme, resolvedThemeId } = useThemePreference(auth.role === 'user' ? 'user' : 'admin')
+    const { colors: token } = getConsolePalette(resolvedThemeId)
     return <>
       <output data-testid="primary">{token.primary}</output>
       <output data-testid="selection">{token.selected}</output>
@@ -97,16 +97,17 @@ describe('theme scope', () => {
     expect(document.documentElement.dataset.consoleTheme).toBe('dark')
   })
 
-  it('keeps login independent and removes console colors when leaving the console', () => {
+  it('keeps login aligned with saved theme preference and cleans up on unmount', () => {
     const view = render(page('/admin/overview'))
     fireEvent.click(screen.getByRole('button', { name: '选择夜间' }))
     view.unmount()
+    expect(document.documentElement.dataset.consoleTheme).toBeUndefined()
     vi.stubGlobal('localStorage', { getItem: () => 'dark', setItem: vi.fn() })
     render(page('/login'))
-    expect(screen.getByTestId('primary').textContent).toBe('#111111')
-    expect(screen.getByTestId('container').textContent).toBe('#ffffff')
-    expect(document.documentElement.dataset.consoleTheme).toBe('blue')
-    expect(document.documentElement.style.getPropertyValue('--console-primary')).toBe('#111111')
-    expect(document.documentElement.style.getPropertyValue('--console-container')).toBe('#ffffff')
+    expect(screen.getByTestId('primary').textContent).toBe('#ececec')
+    expect(screen.getByTestId('container').textContent).toBe('#1e1e1e')
+    expect(document.documentElement.dataset.consoleTheme).toBe('dark')
+    expect(document.documentElement.style.getPropertyValue('--console-primary')).toBe('#ececec')
+    expect(document.documentElement.style.getPropertyValue('--console-container')).toBe('#1e1e1e')
   })
 })

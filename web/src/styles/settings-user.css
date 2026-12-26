@@ -329,7 +329,7 @@
   align-self: center;
   background: var(--console-faint);
 }
-.panel-log-dot.is-warn { background: var(--console-warn, #d97706); }
+.panel-log-dot.is-warn { background: var(--console-warning, #d97706); }
 .panel-log-dot.is-error { background: var(--console-error, #dc2626); }
 .panel-log-action { font-size: 13px; font-weight: 500; color: var(--console-ink); }
 .panel-log-sep { color: var(--console-faint); font-size: 12px; }
@@ -356,8 +356,8 @@
   word-break: break-word;
 }
 .panel-log-row.is-warn .panel-log-err {
-  border-left-color: color-mix(in srgb, var(--console-warn, #d97706) 50%, transparent);
-  color: color-mix(in srgb, var(--console-warn, #d97706) 85%, var(--console-ink));
+  border-left-color: color-mix(in srgb, var(--console-warning, #d97706) 50%, transparent);
+  color: color-mix(in srgb, var(--console-warning, #d97706) 85%, var(--console-ink));
 }
 .panel-logs-foot {
   flex: none;

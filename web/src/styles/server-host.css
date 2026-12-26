@@ -58,7 +58,7 @@
   transition: width 200ms ease;
 }
 .sh-bar-fill.is-warn { background: var(--console-warning); }
-.sh-bar-fill.is-danger { background: var(--console-danger); }
+.sh-bar-fill.is-danger { background: var(--console-error); }
 
 .sh-two-col {
   display: grid;
@@ -256,7 +256,7 @@
 .sh-tile-v.is-mono { font-family: var(--app-mono); }
 .sh-tile-v.is-wrap { white-space: normal; word-break: break-word; line-height: 1.35; }
 .sh-tile-v.is-lg { font-size: 15px; font-weight: 600; }
-.sh-tile-v.is-exceeded { color: var(--console-danger); }
+.sh-tile-v.is-exceeded { color: var(--console-error); }
 .sh-tile-v-sub {
   font-size: 12px;
   font-weight: 400;
@@ -288,8 +288,8 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
-  background: color-mix(in srgb, var(--console-danger) 12%, transparent);
-  color: var(--console-danger);
+  background: color-mix(in srgb, var(--console-error) 12%, transparent);
+  color: var(--console-error);
 }
 
 .sh-form-row {
@@ -421,7 +421,7 @@
 .sh-lat-loss {
   font-size: 11px;
   font-family: var(--app-mono);
-  color: var(--console-danger);
+  color: var(--console-error);
 }
 
 .sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }

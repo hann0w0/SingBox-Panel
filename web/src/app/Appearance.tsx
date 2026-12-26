@@ -1,5 +1,4 @@
 import { useLayoutEffect } from 'react'
-import { useLocation } from 'react-router-dom'
 import { TooltipProvider } from '../components/ui/tooltip'
 import { consoleCssVariables, getConsolePalette } from '../lib/theme'
 import { useThemePreference } from '../lib/themePreference'
@@ -7,10 +6,9 @@ import { useAuth } from '../lib/store'
 import App from '../App'
 
 export default function Appearance() {
-  const { pathname } = useLocation()
   const role = useAuth(state => state.user?.role)
-  const { resolvedThemeId } = useThemePreference(role === 'admin' ? 'admin' : 'user')
-  const palette = getConsolePalette(pathname === '/login' ? 'blue' : resolvedThemeId)
+  const { resolvedThemeId } = useThemePreference(role === 'user' ? 'user' : 'admin')
+  const palette = getConsolePalette(resolvedThemeId)
   useLayoutEffect(() => {
     const root = document.documentElement
     const variables = consoleCssVariables(palette)

@@ -454,7 +454,7 @@
   color-scheme: dark;
 }
 
-@media (max-width: 709px) {
+@media (max-width: 767px) {
   .ui-modal.inbound-compact {
     max-height: calc(94 * var(--dvh));
   }
@@ -476,7 +476,7 @@
   }
 }
 
-@media (max-width: 459px) {
+@media (max-width: 575px) {
   .inbound-compact .fm-grid {
     grid-template-columns: minmax(0, 1fr);
   }

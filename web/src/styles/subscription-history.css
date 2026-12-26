@@ -45,7 +45,7 @@
 .sh-empty-state strong { color: var(--console-ink); font-weight: 500; }
 .sh-heading { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .um-history-modal .um-group:first-child .um-group-head { justify-content: flex-start; }
-@media (max-width: 850px) {
+@media (max-width: 767px) {
   .sh-history-toolbar { row-gap: 10px; }
   .sh-history-search { gap: 8px; }
   .sh-history-search input { font-size: 16px; height: 36px; }

@@ -141,3 +141,27 @@ it('resets stale validation errors when opening the edit modal', async () => {
   expect((within(editDialog).getByRole('textbox', { name: /标签/ }) as HTMLInputElement).value).toBe('geosite-cn')
   expect((within(editDialog).getByRole('textbox', { name: /^URL/ }) as HTMLInputElement).value).toBe('https://example.com/cn.srs')
 })
+
+it('auto-detects remote/local type and binary/source format from the URL or path', async () => {
+  vi.mocked(createSharedRuleSet).mockResolvedValue({
+    ruleset: { id: 9, tag: 'custom-json', type: 'remote', format: 'source', url: 'https://example.com/custom.json?v=1' },
+  })
+  render(<MemoryRouter><RuleSetsPage /></MemoryRouter>)
+  await screen.findByText('geosite-cn')
+
+  fireEvent.click(screen.getByRole('button', { name: '新增规则集' }))
+  const dialog = screen.getByRole('dialog', { name: '新增规则集' })
+  expect(within(dialog).queryByText('类型')).toBeNull()
+  expect(within(dialog).queryByText('格式')).toBeNull()
+
+  fireEvent.change(within(dialog).getByRole('textbox', { name: /标签/ }), { target: { value: 'custom-json' } })
+  fireEvent.change(within(dialog).getByRole('textbox', { name: /^URL/ }), { target: { value: 'https://example.com/custom.json?v=1' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '确定' }))
+  await waitFor(() => expect(createSharedRuleSet).toHaveBeenCalledWith({
+    tag: 'custom-json',
+    type: 'remote',
+    format: 'source',
+    url: 'https://example.com/custom.json?v=1',
+    update_interval: '1d',
+  }))
+})

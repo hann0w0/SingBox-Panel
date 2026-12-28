@@ -24,7 +24,6 @@ import {
 } from '../../../components/ui/dialog'
 import { Input } from '../../../components/ui/input'
 import { Label } from '../../../components/ui/label'
-import { Segmented } from '../../../components/ui/segmented'
 import {
   Table,
   TableBody,
@@ -61,20 +60,22 @@ function useIsMd() {
 
 interface RuleSetFormState {
   tag: string
-  type: 'remote' | 'local'
-  format: 'binary' | 'source'
-  url: string
-  path: string
+  source: string
   update_interval: UpdateIntervalValue
 }
 
 const DEFAULT_FORM: RuleSetFormState = {
   tag: '',
-  type: 'remote',
-  format: 'binary',
-  url: '',
-  path: '',
+  source: '',
   update_interval: { amount: 1, unit: 'd' },
+}
+
+function detectRuleSetMeta(rawSource: string): { type: 'remote' | 'local'; format: 'binary' | 'source' } {
+  const s = rawSource.trim()
+  const type: 'remote' | 'local' = s.startsWith('/') ? 'local' : 'remote'
+  const cleanPath = s.split(/[?#]/, 1)[0].toLowerCase()
+  const format: 'binary' | 'source' = cleanPath.endsWith('.json') ? 'source' : 'binary'
+  return { type, format }
 }
 
 /** Panel-wide rule-set definitions shared by any number of servers. */
@@ -136,10 +137,7 @@ export default function RuleSetsPage() {
     setEditing(rs)
     setFormState({
       tag: rs.tag,
-      type: rs.type || 'remote',
-      format: rs.format || 'binary',
-      url: rs.url || '',
-      path: rs.path || '',
+      source: rs.type === 'local' ? (rs.path || '') : (rs.url || ''),
       update_interval: parseDurationToIntervalValue(rs.update_interval, { amount: 1, unit: 'd' }),
     })
     setFieldErrors({})
@@ -155,6 +153,8 @@ export default function RuleSetsPage() {
     })
   }
 
+  const detected = detectRuleSetMeta(formState.source)
+
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault()
     const errors: Record<string, string> = {}
@@ -164,16 +164,16 @@ export default function RuleSetsPage() {
       errors.tag = '标签只能包含字母、数字、下划线与连字符'
     }
 
-    if (formState.type === 'remote') {
-      if (!formState.url.trim()) {
-        errors.url = '请输入远程规则集下载 URL'
-      } else if (!/^https?:\/\/\S+$/i.test(formState.url.trim())) {
-        errors.url = '请输入有效的 http(s):// 地址'
+    const src = formState.source.trim()
+    const { type, format } = detectRuleSetMeta(src)
+    if (!src) {
+      errors.source = '请输入远程规则集下载 URL'
+    } else if (type === 'remote') {
+      if (!/^https?:\/\/\S+$/i.test(src)) {
+        errors.source = '请输入有效的 http(s):// 地址或以 / 开头的本地路径'
       }
       const intervalErr = validateUpdateInterval(formState.update_interval, { minMinutes: 1, maxMinutes: 43200 })
       if (intervalErr) errors.update_interval = intervalErr
-    } else if (!formState.path) {
-      errors.path = '请输入服务器上的本地文件路径'
     }
 
     if (Object.keys(errors).length > 0) {
@@ -183,13 +183,13 @@ export default function RuleSetsPage() {
 
     setSaving(true)
     try {
-      const payload: RuleSetBody = formState.type === 'local'
-        ? { tag: formState.tag, type: 'local', format: formState.format, path: formState.path }
+      const payload: RuleSetBody = type === 'local'
+        ? { tag: formState.tag, type: 'local', format, path: src }
         : {
             tag: formState.tag,
             type: 'remote',
-            format: formState.format,
-            url: formState.url,
+            format,
+            url: src,
             update_interval: formatIntervalDuration(formState.update_interval, '1d'),
           }
       if (editing) await updateSharedRuleSet(editing.id, payload)
@@ -339,80 +339,37 @@ export default function RuleSetsPage() {
               {fieldErrors.tag ? <p className="text-xs text-[var(--console-error)]">{fieldErrors.tag}</p> : null}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label>类型</Label>
-                <Segmented<'remote' | 'local'>
-                  block
-                  value={formState.type}
-                  onChange={(type) => {
-                    setFormState((prev) => ({ ...prev, type }))
-                    clearFieldError('url')
-                    clearFieldError('path')
-                    clearFieldError('update_interval')
-                  }}
-                  options={[{ value: 'remote', label: '远程' }, { value: 'local', label: '本地' }]}
-                />
-              </div>
-
-              <div className="grid gap-1.5">
-                <Label>格式</Label>
-                <Segmented<'binary' | 'source'>
-                  block
-                  value={formState.format}
-                  onChange={(format) => setFormState((prev) => ({ ...prev, format }))}
-                  options={[{ value: 'binary', label: 'SRS' }, { value: 'source', label: 'JSON' }]}
-                />
-              </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="rs-url">URL</Label>
+              <Input
+                id="rs-url"
+                className="h-[34px]"
+                value={formState.source}
+                aria-invalid={Boolean(fieldErrors.source)}
+                onChange={(e) => {
+                  setFormState((prev) => ({ ...prev, source: e.target.value }))
+                  clearFieldError('source')
+                  clearFieldError('update_interval')
+                }}
+              />
+              {fieldErrors.source ? <p className="text-xs text-[var(--console-error)]">{fieldErrors.source}</p> : null}
             </div>
 
-            {formState.type === 'remote' ? (
-              <>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="rs-url" className="text-xs text-[var(--console-muted)]">URL</Label>
-                  <Input
-                    id="rs-url"
-                    className="h-[34px]"
-                    value={formState.url}
-                    aria-invalid={Boolean(fieldErrors.url)}
-                    onChange={(e) => {
-                      setFormState((prev) => ({ ...prev, url: e.target.value }))
-                      clearFieldError('url')
-                    }}
-                  />
-                  {fieldErrors.url ? <p className="text-xs text-[var(--console-error)]">{fieldErrors.url}</p> : null}
-                </div>
-
-                <div className="grid gap-1.5">
-                  <Label htmlFor="rs-interval" className="text-xs text-[var(--console-muted)]">更新间隔</Label>
-                  <UpdateIntervalInput
-                    id="rs-interval"
-                    maxMinutes={43200}
-                    value={formState.update_interval}
-                    onChange={(update_interval) => {
-                      setFormState((prev) => ({ ...prev, update_interval }))
-                      clearFieldError('update_interval')
-                    }}
-                  />
-                  {fieldErrors.update_interval ? (
-                    <p className="text-xs text-[var(--console-error)]">{fieldErrors.update_interval}</p>
-                  ) : null}
-                </div>
-              </>
-            ) : (
+            {detected.type === 'remote' && (
               <div className="grid gap-1.5">
-                <Label htmlFor="rs-path" className="text-xs text-[var(--console-muted)]">路径</Label>
-                <Input
-                  id="rs-path"
-                  className="h-[34px]"
-                  value={formState.path}
-                  aria-invalid={Boolean(fieldErrors.path)}
-                  onChange={(e) => {
-                    setFormState((prev) => ({ ...prev, path: e.target.value }))
-                    clearFieldError('path')
+                <Label htmlFor="rs-interval">更新间隔</Label>
+                <UpdateIntervalInput
+                  id="rs-interval"
+                  maxMinutes={43200}
+                  value={formState.update_interval}
+                  onChange={(update_interval) => {
+                    setFormState((prev) => ({ ...prev, update_interval }))
+                    clearFieldError('update_interval')
                   }}
                 />
-                {fieldErrors.path ? <p className="text-xs text-[var(--console-error)]">{fieldErrors.path}</p> : null}
+                {fieldErrors.update_interval ? (
+                  <p className="text-xs text-[var(--console-error)]">{fieldErrors.update_interval}</p>
+                ) : null}
               </div>
             )}
 

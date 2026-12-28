@@ -350,7 +350,7 @@
 .fm-source-picker .ui-pill.is-active { box-shadow: none; outline: 1px solid var(--console-border); }
 .fm-source-picker:disabled { opacity: .6; }
 .fm-source-picker:disabled .ui-pill { cursor: not-allowed; }
-.fm-modal .fm-grid { grid-template-columns: minmax(0, 1fr); }
+.fm-modal:not(.inbound-compact) .fm-grid { grid-template-columns: minmax(0, 1fr); }
 .fm-modal .fm-group { padding: 0; margin-bottom: 16px; }
 .fm-modal .fm-group:last-child { margin-bottom: 0; }
 .fm-modal .fm-group-basic > .fm-group-title { display: none; }

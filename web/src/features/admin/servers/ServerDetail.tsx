@@ -1482,7 +1482,6 @@ export default function ServerDetail() {
           <div className="sd-tab-actions" ref={setTabToolbar} />
           <div className="sd-toolbar-actions">
             {section !== 'host' && section !== 'traffic' && section !== 'logs' && <>
-              {addButton[section]}
               {server.config_dirty && (
                 <Button
                   className="sd-apply-btn h-[34px] px-3 text-[13px]"
@@ -1494,6 +1493,7 @@ export default function ServerDetail() {
                   应用配置
                 </Button>
               )}
+              {addButton[section]}
               <ServerOverviewCard
                 server={server}
                 busy={busy}

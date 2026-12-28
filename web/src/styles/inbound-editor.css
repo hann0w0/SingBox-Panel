@@ -98,7 +98,8 @@
   display: none;
 }
 
-.inbound-compact .fm-grid {
+.inbound-compact .fm-grid,
+.fm-modal.inbound-compact .fm-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 16px;
@@ -477,7 +478,8 @@
 }
 
 @media (max-width: 575px) {
-  .inbound-compact .fm-grid {
+  .inbound-compact .fm-grid,
+  .fm-modal.inbound-compact .fm-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

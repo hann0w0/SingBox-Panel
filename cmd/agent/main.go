@@ -18,7 +18,7 @@ import (
 )
 
 // version is set via -ldflags "-X main.version=x.y.z".
-var version = "v1.0.29"
+var version = "v1.0.30"
 
 func tuneAgentRuntimeMemory() {
 	if os.Getenv("GOGC") == "" {

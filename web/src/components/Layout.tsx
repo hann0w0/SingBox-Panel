@@ -22,6 +22,7 @@ const ADMIN_NAV = [
   { to: '/admin/rules', label: '规则' },
   { to: '/admin/users', label: '用户' },
   { to: '/admin/external-nodes', label: '节点' },
+  { to: '/admin/domains', label: '域名' },
   { to: '/admin/settings', label: '设置' },
 ]
 

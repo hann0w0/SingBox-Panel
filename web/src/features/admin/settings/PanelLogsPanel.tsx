@@ -11,6 +11,7 @@ const CATEGORY_OPTIONS = [
   { value: 'all', label: '全部分类' },
   { value: 'config', label: '配置' },
   { value: 'agent', label: '节点' },
+  { value: 'ddns', label: '域名' },
   { value: 'subscription', label: '订阅' },
   { value: 'user', label: '用户' },
   { value: 'backup', label: '备份' },

@@ -273,6 +273,56 @@ export interface UserTrafficSeries {
   inbounds: UserTrafficInbound[]
 }
 
+export type DDNSProviderType = 'cloudflare' | 'dnspod' | 'aliyun' | 'huaweicloud'
+export type DDNSRecordMode = 'ipv4' | 'ipv6' | 'dual'
+
+export interface DDNSZone {
+  id: string
+  name: string
+}
+
+export interface DDNSProvider {
+  id: number
+  name: string
+  type: DDNSProviderType
+  default_zone: string
+  is_default: boolean
+  has_credentials: boolean
+  credential_hint: string
+  region?: string
+  endpoint?: string
+  record_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface DDNSRecord {
+  id: number
+  server_id: number
+  provider_id: number
+  zone: string
+  domain: string
+  record_mode: DDNSRecordMode
+  ttl: number
+  proxied: boolean
+  sync_server_address: boolean
+  enabled: boolean
+  last_ipv4: string
+  last_ipv6: string
+  status: 'pending' | 'synced' | 'error' | 'disabled'
+  last_error?: string
+  last_synced_at?: string | null
+  created_at: string
+  updated_at: string
+  server_name: string
+  server_online: boolean
+  server_address: string
+  server_public_ip: string
+  server_public_ipv6: string
+  provider_name: string
+  provider_type: DDNSProviderType | ''
+}
+
 export type InboundType =
   | 'shadowsocks'
   | 'snell'

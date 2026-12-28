@@ -1040,3 +1040,86 @@ export const listPanelEvents = (
 
 export const clearPanelEvents = () =>
   http.delete<{ ok: boolean }>('/api/admin/events').then((r) => r.data)
+
+export interface DDNSCredentialsInput {
+  api_token?: string
+  secret_id?: string
+  secret_key?: string
+  access_key_id?: string
+  access_key_secret?: string
+  access_key?: string
+  secret?: string
+  region?: string
+  endpoint?: string
+}
+
+export interface DDNSProviderBody {
+  name: string
+  type: import('./types').DDNSProviderType
+  default_zone?: string
+  is_default?: boolean
+  credentials: DDNSCredentialsInput
+}
+
+export interface DDNSRecordBody {
+  server_id: number
+  provider_id: number
+  zone?: string
+  domain: string
+  record_mode: import('./types').DDNSRecordMode
+  ttl?: number
+  proxied?: boolean
+  sync_server_address?: boolean
+  enabled?: boolean
+}
+
+export interface DDNSBatchBindBody {
+  provider_id: number
+  zone?: string
+  record_mode: import('./types').DDNSRecordMode
+  ttl?: number
+  proxied?: boolean
+  sync_server_address?: boolean
+  items: { server_id: number; domain: string }[]
+}
+
+export const listDDNSProviders = (signal?: AbortSignal) =>
+  http.get<{ providers: import('./types').DDNSProvider[] }>('/api/admin/ddns/providers', { signal }).then((r) => r.data.providers || [])
+
+export const createDDNSProvider = (body: DDNSProviderBody) =>
+  http.post<{ provider: import('./types').DDNSProvider }>('/api/admin/ddns/providers', body).then((r) => r.data.provider)
+
+export const updateDDNSProvider = (id: number, body: DDNSProviderBody) =>
+  http.put<{ provider: import('./types').DDNSProvider }>(`/api/admin/ddns/providers/${id}`, body).then((r) => r.data.provider)
+
+export const deleteDDNSProvider = (id: number) =>
+  http.delete<{ ok: boolean }>(`/api/admin/ddns/providers/${id}`).then((r) => r.data)
+
+export const testDDNSProviderPayload = (body: Pick<DDNSProviderBody, 'type' | 'credentials'>) =>
+  http.post<{ ok: boolean; zones: import('./types').DDNSZone[] }>('/api/admin/ddns/providers/test', body).then((r) => r.data)
+
+export const testDDNSProviderByID = (id: number) =>
+  http.post<{ ok: boolean; zones: import('./types').DDNSZone[] }>(`/api/admin/ddns/providers/${id}/test`).then((r) => r.data)
+
+export const listDDNSRecords = (serverId?: number, signal?: AbortSignal) =>
+  http.get<{ records: import('./types').DDNSRecord[] }>('/api/admin/ddns/records', {
+    params: serverId ? { server_id: serverId } : undefined,
+    signal,
+  }).then((r) => r.data.records || [])
+
+export const createDDNSRecord = (body: DDNSRecordBody) =>
+  http.post<{ record: import('./types').DDNSRecord }>('/api/admin/ddns/records', body).then((r) => r.data.record)
+
+export const batchCreateDDNSRecords = (body: DDNSBatchBindBody) =>
+  http.post<{ records: import('./types').DDNSRecord[] }>('/api/admin/ddns/records/batch', body).then((r) => r.data.records || [])
+
+export const updateDDNSRecord = (id: number, body: Partial<DDNSRecordBody>) =>
+  http.put<{ record: import('./types').DDNSRecord }>(`/api/admin/ddns/records/${id}`, body).then((r) => r.data.record)
+
+export const deleteDDNSRecord = (id: number, deleteRemote = false) =>
+  http.delete<{ ok: boolean; warning?: string }>(`/api/admin/ddns/records/${id}`, {
+    params: deleteRemote ? { delete_remote: 'true' } : undefined,
+  }).then((r) => r.data)
+
+export const syncDDNSRecord = (id: number) =>
+  http.post<{ ok: boolean; record: import('./types').DDNSRecord }>(`/api/admin/ddns/records/${id}/sync`).then((r) => r.data)

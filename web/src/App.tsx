@@ -15,6 +15,7 @@ const Servers = lazy(() => import('./features/admin/servers/Servers'))
 const ServerDetail = lazy(() => import('./features/admin/servers/ServerDetail'))
 const ExternalNodes = lazy(() => import('./features/admin/nodes/ExternalNodes'))
 const RuleSetsPage = lazy(() => import('./features/admin/rules/RuleSetsPage'))
+const DomainsPage = lazy(() => import('./features/admin/domains/DomainsPage'))
 const Users = lazy(() => import('./features/admin/users/UsersPage'))
 const UserDetail = lazy(() => import('./features/admin/users/UserDetail'))
 const Settings = lazy(() => import('./features/admin/settings/Settings'))
@@ -163,6 +164,7 @@ export default function App() {
           <Route path="/admin/users" element={<AdminGuard><Users /></AdminGuard>} />
           <Route path="/admin/users/:id" element={<AdminGuard><UserDetail /></AdminGuard>} />
           <Route path="/admin/external-nodes" element={<AdminGuard><ExternalNodes /></AdminGuard>} />
+          <Route path="/admin/domains" element={<AdminGuard><DomainsPage /></AdminGuard>} />
           <Route path="/admin/rules" element={<AdminGuard><RuleSetsPage /></AdminGuard>} />
           <Route path="/admin/settings" element={<AdminGuard><Settings /></AdminGuard>} />
         </Route>

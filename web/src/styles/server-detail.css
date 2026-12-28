@@ -44,17 +44,30 @@
 .sd-final { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 10px 16px; border: 1px solid var(--console-border); border-radius: var(--app-radius); background: var(--console-container); color: var(--console-muted); font-size: 13px; }
 .sd-final :is(.ui-select, [data-slot='select-trigger']) { min-width: 160px; font-family: var(--app-mono); }
 @media (max-width: 767px) {
-  .sd-toolbar { align-items: stretch; flex-wrap: wrap; }
+  .sd-toolbar { align-items: stretch; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
   .sd-toolbar .ui-pills-row { flex-basis: 100%; }
-  .sd-toolbar-actions { width: 100%; flex-wrap: wrap; }
-  .sd-apply-btn { order: 1; }
-  .sd-overview { order: 2; flex-basis: 100%; }
+  .sd-toolbar-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .sd-apply-btn { order: 0; flex: none; }
+  .sd-overview { order: 0; flex: none; margin-left: auto; }
+  .sd-overview-actions { flex-wrap: nowrap; gap: 8px; }
   .sd-tab-actions { flex: 1 1 100%; margin-left: 0; }
   .sd-tab-actions .tr-actions,
   .sd-tab-actions .lg-toolbar { width: 100%; }
   .sd-tab-actions .lg-toolbar { flex-wrap: wrap; }
   .sd-tab-actions .lg-filter-select,
   .sd-tab-actions .lg-search { flex: 1 1 0; width: auto; max-width: none; }
+}
+@media (max-width: 440px) {
+  .sd-toolbar-actions,
+  .sd-overview-actions { gap: 6px; }
+  .sd-toolbar-actions [data-slot='button'] { padding-inline: 10px; gap: 4px; font-size: 12.5px; }
+  .sd-toolbar-actions [data-slot='button'] > svg:first-child:not(.animate-spin) { display: none; }
 }
 .sd-m-list { overflow: hidden; }
 .sd-m-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }

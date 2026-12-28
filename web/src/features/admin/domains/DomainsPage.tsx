@@ -594,11 +594,11 @@ export default function DomainsPage() {
             <TableHeader>
               <TableRow className="border-b border-[var(--console-border)] bg-[var(--console-surface)] hover:bg-[var(--console-surface)]">
                 <TableHead className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">域名</TableHead>
-                <TableHead className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">服务器</TableHead>
-                <TableHead className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">解析 IP</TableHead>
-                <TableHead className="h-10 w-[110px] px-4 text-xs font-medium text-[var(--console-muted)]">状态</TableHead>
-                <TableHead className="h-10 w-[120px] px-4 text-xs font-medium text-[var(--console-muted)]">上次同步</TableHead>
-                <TableHead className="h-10 w-[160px] px-4 text-right text-xs font-medium text-[var(--console-muted)]">操作</TableHead>
+                <TableHead className="hidden h-10 px-4 text-xs font-medium text-[var(--console-muted)] sm:table-cell">服务器</TableHead>
+                <TableHead className="hidden h-10 px-4 text-xs font-medium text-[var(--console-muted)] md:table-cell">解析 IP</TableHead>
+                <TableHead className="h-10 w-[88px] px-3 text-xs font-medium text-[var(--console-muted)] sm:w-[110px] sm:px-4">状态</TableHead>
+                <TableHead className="hidden h-10 w-[120px] px-4 text-xs font-medium text-[var(--console-muted)] lg:table-cell">上次同步</TableHead>
+                <TableHead className="h-10 w-[132px] px-3 text-right text-xs font-medium text-[var(--console-muted)] sm:w-[160px] sm:px-4">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -626,7 +626,7 @@ export default function DomainsPage() {
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="hidden px-4 py-3 sm:table-cell">
                         <Link
                           className="entity-link inline-flex items-center gap-1.5"
                           to={`/admin/servers/${rec.server_id}`}
@@ -635,13 +635,13 @@ export default function DomainsPage() {
                           <span>{rec.server_name || `#${rec.server_id}`}</span>
                         </Link>
                       </TableCell>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="hidden px-4 py-3 md:table-cell">
                         <div className="mono flex flex-col gap-0.5 text-xs">
                           {showV4 && <span>A: {rec.last_ipv4 || rec.server_public_ip || '—'}</span>}
                           {showV6 && <span className="text-[var(--console-muted)]">AAAA: {rec.last_ipv6 || rec.server_public_ipv6 || '—'}</span>}
                         </div>
                       </TableCell>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="px-3 py-3 sm:px-4">
                         {!rec.enabled || rec.status === 'disabled' ? (
                           <Status>已停用</Status>
                         ) : rec.status === 'synced' ? (
@@ -656,7 +656,7 @@ export default function DomainsPage() {
                           <Status tone="warn">待同步</Status>
                         )}
                       </TableCell>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="hidden px-4 py-3 lg:table-cell">
                         <span
                           className="text-[13px] text-[var(--console-muted)]"
                           title={rec.last_synced_at ? formatDateTime(rec.last_synced_at) : undefined}
@@ -664,7 +664,7 @@ export default function DomainsPage() {
                           {rec.last_synced_at ? formatMonthDayHM(rec.last_synced_at) : '—'}
                         </span>
                       </TableCell>
-                      <TableCell className="px-4 py-3 text-right">
+                      <TableCell className="px-3 py-3 text-right sm:px-4">
                         <div className="inline-flex items-center justify-end gap-1">
                           <Switch
                             size="sm"
@@ -967,7 +967,7 @@ export default function DomainsPage() {
           </DialogHeader>
 
           <div className="flex flex-col gap-3.5">
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <Label className="text-[13px] font-medium text-[var(--console-muted)]">DNS 账号</Label>
                 <SimpleSelect
@@ -1044,7 +1044,7 @@ export default function DomainsPage() {
                   return (
                     <div
                       key={s.id}
-                      className="grid h-8 shrink-0 grid-cols-[18px_140px_minmax(0,1fr)] items-center gap-2"
+                      className="grid shrink-0 grid-cols-[18px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 sm:h-8 sm:grid-cols-[18px_140px_minmax(0,1fr)]"
                     >
                       <Checkbox
                         checked={checked}
@@ -1063,7 +1063,7 @@ export default function DomainsPage() {
                         {isBound && <span className="ui-tag h-[18px] px-1.5 text-[11px]">已绑</span>}
                       </span>
                       <div
-                        className={`flex h-8 items-center overflow-hidden rounded-[var(--app-radius-control)] border transition-[opacity,border-color] duration-150 ${
+                        className={`col-span-2 flex h-8 items-center overflow-hidden rounded-[var(--app-radius-control)] border transition-[opacity,border-color] duration-150 sm:col-span-1 ${
                           checked
                             ? 'border-[var(--console-border-strong)] bg-[var(--console-container)] opacity-100'
                             : 'border-[var(--console-border)] bg-transparent opacity-55'
@@ -1171,7 +1171,7 @@ export default function DomainsPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <Label className="text-[13px] font-medium text-[var(--console-muted)]">记录类型</Label>
                 <SimpleSelect

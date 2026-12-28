@@ -1580,7 +1580,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
 
       {/* 自定义节点弹窗 */}
       <Dialog open={nodeOpen} onOpenChange={setNodeOpen}>
-        <DialogContent className="um-modal inbound-compact max-h-[88vh] gap-5 overflow-y-auto rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[600px]">
+        <DialogContent className="inbound-compact max-h-[88dvh] gap-5 overflow-y-auto rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-5 sm:max-w-[600px] sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-[15px] font-semibold">{editingNode ? '编辑节点' : '新增节点'}</DialogTitle>
           </DialogHeader>

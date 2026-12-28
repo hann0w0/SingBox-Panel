@@ -33,13 +33,13 @@ export function ServerOverviewCard({
           <Download className="size-3.5" />
           导出节点
         </Button>
-        <Button variant="outline" className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={onEditConfig}>
+        <Button variant="outline" className="hidden h-[34px] gap-1.5 px-3 text-[13px] md:inline-flex" onClick={onEditConfig}>
           <FileJson className="size-3.5" />
           配置文件
         </Button>
         <Button
           variant="outline"
-          className="h-[34px] gap-1.5 px-3 text-[13px]"
+          className="hidden h-[34px] gap-1.5 px-3 text-[13px] md:inline-flex"
           loading={busy === 'import'}
           disabled={!!busy && busy !== 'import'}
           onClick={onImport}
@@ -55,6 +55,19 @@ export function ServerOverviewCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem className="md:hidden" onSelect={onEditConfig}>
+              <FileJson className="size-3.5" />
+              配置文件
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="md:hidden"
+              disabled={!!busy && busy !== 'import'}
+              onSelect={onImport}
+            >
+              <FileSearch className="size-3.5" />
+              识别配置
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="md:hidden" />
             <DropdownMenuItem disabled={!server.online || !!busy} onSelect={onRestart}>
               重启 sing-box
             </DropdownMenuItem>

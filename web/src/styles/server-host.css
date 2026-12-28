@@ -451,12 +451,9 @@
 
 @media (max-width: 1023px) {
   .sh-two-col { grid-template-columns: 1fr; }
-  .sh-two-col > .sh-card { height: auto; }
-  .sh-tile-stack > .sh-tile,
-  .sh-tile-stack > .sh-tile-row { flex: none; }
-  .sh-tile { justify-content: flex-start; }
 }
 @media (max-width: 767px) {
+  .sh-two-col > .sh-card { height: 216px; }
   .sh-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sh-meter:nth-child(3) { border-left: 0; border-top: 1px solid var(--console-border); }
   .sh-meter:nth-child(4) { border-top: 1px solid var(--console-border); }
@@ -468,10 +465,10 @@
   .sh-card-head { margin-bottom: 8px; min-height: 24px; flex-wrap: wrap; row-gap: 4px; }
   .sh-tile-stack { gap: 6px; }
   .sh-tile-row { gap: 6px; }
-  .sh-tile { padding: 7px 9px; gap: 2px; }
+  .sh-tile { padding: 5px 8px; gap: 1px; }
   .sh-tile-k { font-size: 11px; }
   .sh-tile-v { font-size: 12px; }
-  .sh-tile-v.is-lg { font-size: 13.5px; }
+  .sh-tile-v.is-lg { font-size: 13px; }
   .sh-rate-pair {
     display: inline-flex;
     flex-direction: row;
@@ -488,6 +485,7 @@
   .sh-port-table th:nth-child(1) { width: 40% !important; }
   .sh-port-table th:nth-child(2) { width: 33% !important; }
   .sh-port-table th:nth-child(5) { width: 27% !important; }
-  .sh-card .tr-chart.sh-lat-chart svg { height: 188px; max-height: none; }
-  .sh-card .tr-chart:not(.sh-lat-chart) svg { height: 220px; max-height: none; }
+  .sh-card .tr-chart.sh-lat-chart svg { height: 100%; max-height: 124px; }
+  .sh-card .tr-chart:not(.sh-lat-chart) svg { height: 100%; max-height: 154px; }
+  .sh-card .tr-chart-empty { min-height: 124px; }
 }

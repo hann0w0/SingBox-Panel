@@ -137,20 +137,6 @@ function detailValue(value: unknown): string {
   return String(value)
 }
 
-const SENSITIVE_DETAIL_KEYS = new Set([
-  'uuid', '密码', 'obfs密码', 'psk', '认证', '公钥', '私钥',
-  'publickey', 'privatekey', 'shortid', 'obfs',
-  'password', 'obfspassword', 'presharedkey', 'auth', 'authstr', 'token', 'secret',
-])
-const isSensitiveDetailKey = (key: string) =>
-  SENSITIVE_DETAIL_KEYS.has(key.trim().toLowerCase().replace(/[\s_-]+/g, ''))
-const maskSecretValue = (val: string) => (val ? '••••••••' : '—')
-const maskNodeURI = (uri: string, protocol?: string) => {
-  const schemeMatch = uri.match(/^([a-z][a-z0-9+.-]*):\/\//i)
-  const scheme = schemeMatch?.[1] || protocol?.trim()
-  return scheme ? `${scheme}://••••••••` : '••••••••'
-}
-
 function CopyableText({
   children,
   copyText,
@@ -431,15 +417,8 @@ export function CustomNodesPanel({ title = '节点', nodes, loading, error, onNo
   const [groupFilterOpen, setGroupFilterOpen] = useState(false)
   const [subsListOpen, setSubsListOpen] = useState(false)
   const [detailNode, setDetailNode] = useState<CustomNode | null>(null)
-  const [revealDetailSecrets, setRevealDetailSecrets] = useState(false)
-  const openDetailNode = (node: CustomNode) => {
-    setRevealDetailSecrets(false)
-    setDetailNode(node)
-  }
-  const closeDetailNode = () => {
-    setDetailNode(null)
-    setRevealDetailSecrets(false)
-  }
+  const openDetailNode = (node: CustomNode) => setDetailNode(node)
+  const closeDetailNode = () => setDetailNode(null)
   const [groupMoving, setGroupMoving] = useState(false)
   const [subscriptions, setSubscriptions] = useState<CustomNodeSubscription[]>([])
   const [subscriptionsLoading, setSubscriptionsLoading] = useState(false)
@@ -889,9 +868,6 @@ export function CustomNodesPanel({ title = '节点', nodes, loading, error, onNo
       .filter(([key, value]) => !['服务器', '端口', '协议'].includes(key) && hasPreviewValue(value))
       .map(([key, value]) => [detailParamLabels[key] ?? key, detailValue(value)] as const)
   }, [detailNode])
-
-  const hasDetailSecrets = Boolean(detailNode?.detail?.uri)
-    || detailParams.some(([label, value]) => !!value && isSensitiveDetailKey(label))
 
   const detailSubscription = detailNode?.subscription_id
     ? subscriptions.find((subscription) => subscription.id === detailNode.subscription_id)
@@ -1570,7 +1546,7 @@ export function CustomNodesPanel({ title = '节点', nodes, loading, error, onNo
 
       {/* 节点详情弹窗 */}
       <Dialog open={!!detailNode} onOpenChange={(open) => { if (!open) closeDetailNode() }}>
-        <DialogContent className="um-modal max-h-[88vh] gap-5 overflow-y-auto rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[600px]">
+        <DialogContent className="um-modal max-h-[88vh] gap-5 overflow-y-auto rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-5 sm:max-w-[600px] sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-[15px] font-semibold">
               {detailNode ? nodeDisplayName(detailNode) : '节点详情'}
@@ -1587,40 +1563,26 @@ export function CustomNodesPanel({ title = '节点', nodes, loading, error, onNo
                 <dd>
                   {detailNode.detail?.uri ? (
                     <CopyableText className="um-detail-value mono" copyText={detailNode.detail.uri}>
-                      {revealDetailSecrets ? detailNode.detail.uri : maskNodeURI(detailNode.detail.uri, detailNode.detail.protocol || detailNode.protocol)}
+                      {detailNode.detail.uri}
                     </CopyableText>
                   ) : <span className="faint">—</span>}
                 </dd>
               </div>
-              {detailParams.map(([label, value]) => {
-                const masked = !revealDetailSecrets && !!value && isSensitiveDetailKey(label)
-                return (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>
-                      <CopyableText className="um-detail-value mono" copyText={value}>
-                        {masked ? maskSecretValue(value) : value}
-                      </CopyableText>
-                    </dd>
-                  </div>
-                )
-              })}
+              {detailParams.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>
+                    <CopyableText className="um-detail-value mono" copyText={value}>
+                      {value}
+                    </CopyableText>
+                  </dd>
+                </div>
+              ))}
             </dl>
           ) : null}
-          <footer className={cn('flex w-full items-center gap-2 pt-1', hasDetailSecrets ? 'justify-between' : 'justify-end')}>
-            {hasDetailSecrets ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 gap-1.5 px-3 text-xs"
-                onClick={() => setRevealDetailSecrets((v) => !v)}
-              >
-                {revealDetailSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                {revealDetailSecrets ? '隐藏凭据' : '显示凭据'}
-              </Button>
-            ) : null}
+          <DialogFooter>
             <Button variant="outline" className="h-[34px] px-4 text-[13px]" onClick={closeDetailNode}>关闭</Button>
-          </footer>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

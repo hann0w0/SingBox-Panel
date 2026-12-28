@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronsUpDown, Copy, Eye, EyeOff } from 'lucide-react'
+import { Check, ChevronsUpDown, Copy, Eye } from 'lucide-react'
 import { Button } from '../../../components/ui/button'
 import {
   Command,
@@ -36,8 +36,6 @@ export function NodeFormatsExportModal({ serverId, open, onCancel }: { serverId:
     </Dialog>
   )
 }
-
-const SENSITIVE_DETAIL_KEYS = new Set(['UUID', '密码', 'Obfs密码', 'PSK', '认证', '公钥', 'Short ID'])
 
 function CopyableValue({ display, copyText }: { display: string; copyText?: string }) {
   const [copied, setCopied] = useState(false)
@@ -167,7 +165,6 @@ function NodeExportSession({ serverId }: { serverId: number }) {
 export function NodeFormatsModalContent({ data }: { data: NodeFormats }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [detailItem, setDetailItem] = useState<NodeFormats['items'][number] | null>(null)
-  const [revealSecrets, setRevealSecrets] = useState(false)
   const copiedTimerRef = useRef<number | null>(null)
   const mountedRef = useRef(true)
 
@@ -263,13 +260,10 @@ export function NodeFormatsModalContent({ data }: { data: NodeFormats }) {
       <Dialog
         open={!!detailItem}
         onOpenChange={(next) => {
-          if (!next) {
-            setDetailItem(null)
-            setRevealSecrets(false)
-          }
+          if (!next) setDetailItem(null)
         }}
       >
-        <DialogContent className="fm-modal gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[640px]">
+        <DialogContent className="fm-modal gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-5 sm:max-w-[640px] sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-[15px] font-semibold">
               {detailItem?.tag || detailItem?.name || '节点详情'}
@@ -281,28 +275,17 @@ export function NodeFormatsModalContent({ data }: { data: NodeFormats }) {
                 <div><dt>地址</dt><dd><CopyableValue display={detailItem.server || '—'} /></dd></div>
                 <div><dt>端口</dt><dd><CopyableValue display={String(detailItem.port)} /></dd></div>
                 <div><dt>协议</dt><dd><span className="ui-tag">{detailItem.type}</span></dd></div>
-                {detailParams.map(([key, value]) => {
-                  const masked = !revealSecrets && !!value && SENSITIVE_DETAIL_KEYS.has(key)
-                  return (
-                    <div key={key}>
-                      <dt>{key}</dt>
-                      <dd><CopyableValue display={masked ? '••••••••' : (value || '—')} copyText={value} /></dd>
-                    </div>
-                  )
-                })}
+                {detailParams.map(([key, value]) => (
+                  <div key={key}>
+                    <dt>{key}</dt>
+                    <dd><CopyableValue display={value || '—'} copyText={value} /></dd>
+                  </div>
+                ))}
               </dl>
             </div>
           )}
-          <DialogFooter className="w-full justify-between">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRevealSecrets((v) => !v)}
-            >
-              {revealSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-              {revealSecrets ? '隐藏凭据' : '显示凭据'}
-            </Button>
-            <Button variant="outline" onClick={() => { setDetailItem(null); setRevealSecrets(false) }}>关闭</Button>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDetailItem(null)}>关闭</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

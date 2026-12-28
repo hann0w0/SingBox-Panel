@@ -275,8 +275,8 @@ describe('新增节点 dialog', () => {
   })
 })
 
-describe('external node detail credential masking', () => {
-  it('masks URI and sensitive parameters by default, copies plaintext, and toggles visibility', async () => {
+describe('external node detail view', () => {
+  it('shows URI and parameters directly in plaintext and supports one-click copy', async () => {
     const secretUri = 'vless://11111111-2222-4333-8444-555555555555@jp.example.com:443?pbk=pub-secret#Tokyo'
     const secretNode: CustomNode = {
       id: 42,
@@ -310,15 +310,14 @@ describe('external node detail credential masking', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看 Tokyo VLESS' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Tokyo VLESS' })
-    expect(within(dialog).getByText('vless://••••••••')).toBeTruthy()
-    expect(within(dialog).queryByText(secretUri)).toBeNull()
-    expect(within(dialog).queryByText('11111111-2222-4333-8444-555555555555')).toBeNull()
-    expect(within(dialog).queryByText('top-secret-password')).toBeNull()
-    expect(within(dialog).queryByText('snell-psk-secret')).toBeNull()
-    expect(within(dialog).queryByText('wg-private-key')).toBeNull()
+    expect(within(dialog).getByText(secretUri)).toBeTruthy()
+    expect(within(dialog).getByText('11111111-2222-4333-8444-555555555555')).toBeTruthy()
+    expect(within(dialog).getByText('top-secret-password')).toBeTruthy()
+    expect(within(dialog).getByText('snell-psk-secret')).toBeTruthy()
+    expect(within(dialog).getByText('wg-private-key')).toBeTruthy()
     expect(within(dialog).getByText('cdn.example.com')).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: /显示凭据|隐藏凭据/ })).toBeNull()
 
-    // Copy buttons copy plaintext even while values are masked.
     const uriRow = within(dialog).getByText('URI').closest('div')!
     fireEvent.click(within(uriRow).getByRole('button', { name: '复制' }))
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(secretUri))
@@ -326,94 +325,5 @@ describe('external node detail credential masking', () => {
     const passwordRow = within(dialog).getByText('密码').closest('div')!
     fireEvent.click(within(passwordRow).getByRole('button', { name: '复制' }))
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('top-secret-password'))
-
-    // Toggle reveal reveals URI and all sensitive parameters.
-    fireEvent.click(within(dialog).getByRole('button', { name: '显示凭据' }))
-    expect(within(dialog).getByText(secretUri)).toBeTruthy()
-    expect(within(dialog).getByText('11111111-2222-4333-8444-555555555555')).toBeTruthy()
-    expect(within(dialog).getByText('top-secret-password')).toBeTruthy()
-    expect(within(dialog).getByText('snell-psk-secret')).toBeTruthy()
-    expect(within(dialog).getByText('wg-private-key')).toBeTruthy()
-
-    // Toggle back hides credentials again.
-    fireEvent.click(within(dialog).getByRole('button', { name: '隐藏凭据' }))
-    expect(within(dialog).queryByText('top-secret-password')).toBeNull()
-
-    // Reopening resets reveal state to masked.
-    fireEvent.click(within(dialog).getByRole('button', { name: '显示凭据' }))
-    expect(within(dialog).getByText('top-secret-password')).toBeTruthy()
-    fireEvent.click(within(dialog.querySelector('footer')!).getByRole('button', { name: '关闭' }))
-    fireEvent.click(screen.getByRole('button', { name: '查看 Tokyo VLESS' }))
-    const reopened = await screen.findByRole('dialog', { name: 'Tokyo VLESS' })
-    expect(within(reopened).queryByText('top-secret-password')).toBeNull()
-    expect(within(reopened).getByText('vless://••••••••')).toBeTruthy()
-  })
-
-  it('hides the credential toggle when the node detail has neither URI nor sensitive parameters', async () => {
-    const plainNode: CustomNode = {
-      id: 43,
-      name: 'Plain SOCKS',
-      group: 'HK',
-      link: '',
-      protocol: 'socks',
-      address: 'hk.example.com',
-      port: 1080,
-      sort_order: 0,
-      all_users: true,
-      user_ids: [],
-      excluded_user_ids: [],
-      params: {},
-      detail: {
-        protocol: 'socks',
-        address: 'hk.example.com',
-        port: 1080,
-        uri: '',
-        params: {
-          SNI: 'plain.example.com',
-          传输: 'tcp',
-        },
-      },
-    }
-    const secretParamOnlyNode: CustomNode = {
-      ...plainNode,
-      id: 44,
-      name: 'Password Only',
-      detail: {
-        protocol: 'socks',
-        address: 'hk.example.com',
-        port: 1080,
-        uri: '',
-        params: { 密码: 'only-param-secret' },
-      },
-    }
-    const uriOnlyNode: CustomNode = {
-      ...plainNode,
-      id: 45,
-      name: 'URI Only',
-      detail: {
-        protocol: 'socks',
-        address: 'hk.example.com',
-        port: 1080,
-        uri: 'socks://hk.example.com:1080#URIOnly',
-        params: { SNI: 'uri-only.example.com' },
-      },
-    }
-
-    await showNodes([plainNode, secretParamOnlyNode, uriOnlyNode])
-
-    fireEvent.click(screen.getByRole('button', { name: '查看 Plain SOCKS' }))
-    const plainDialog = await screen.findByRole('dialog', { name: 'Plain SOCKS' })
-    expect(within(plainDialog).getByText('plain.example.com')).toBeTruthy()
-    expect(within(plainDialog).queryByRole('button', { name: /显示凭据|隐藏凭据/ })).toBeNull()
-    fireEvent.click(within(plainDialog.querySelector('footer')!).getByRole('button', { name: '关闭' }))
-
-    fireEvent.click(screen.getByRole('button', { name: '查看 Password Only' }))
-    const secretParamDialog = await screen.findByRole('dialog', { name: 'Password Only' })
-    expect(within(secretParamDialog).getByRole('button', { name: '显示凭据' })).toBeTruthy()
-    fireEvent.click(within(secretParamDialog.querySelector('footer')!).getByRole('button', { name: '关闭' }))
-
-    fireEvent.click(screen.getByRole('button', { name: '查看 URI Only' }))
-    const uriDialog = await screen.findByRole('dialog', { name: 'URI Only' })
-    expect(within(uriDialog).getByRole('button', { name: '显示凭据' })).toBeTruthy()
   })
 })

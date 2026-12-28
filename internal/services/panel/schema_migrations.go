@@ -580,6 +580,11 @@ var applicationMigrations = []schemaMigration{
 		name:    "relational user access grant tables",
 		up:      migrateUserAccessGrants,
 	},
+	{
+		version: 58,
+		name:    "ddns providers and records",
+		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DDNSProvider{}, &model.DDNSRecord{}) },
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration

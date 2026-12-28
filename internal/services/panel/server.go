@@ -160,6 +160,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		a.runCallback(orch.PushConfigOnReconnect, serverID)
 		a.runCallback(a.resumeLogStream, serverID)
 		a.runCallback(a.syncLatencyTasksForServer, serverID)
+		a.runCallback(a.syncDDNSForServer, serverID)
 		if a.notifier != nil {
 			a.runCallback(a.notifier.OnServerOnline, serverID)
 		}
@@ -174,6 +175,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	}
 	hub.AfterAddressChange = func(serverID uint) {
 		a.runCallback(a.reconcileNodeAddresses, serverID)
+		a.runCallback(a.syncDDNSForServer, serverID)
 	}
 	a.engine = a.routes()
 	return a
@@ -388,6 +390,19 @@ func (a *App) routes() *gin.Engine {
 		admin.PUT("/custom-node-subscriptions/:id", a.updateCustomNodeSubscription)
 		admin.DELETE("/custom-node-subscriptions/:id", a.deleteCustomNodeSubscription)
 		admin.POST("/custom-node-subscriptions/:id/sync", a.syncCustomNodeSubscription)
+
+		admin.GET("/ddns/providers", a.listDDNSProviders)
+		admin.POST("/ddns/providers", a.createDDNSProvider)
+		admin.PUT("/ddns/providers/:id", a.updateDDNSProvider)
+		admin.DELETE("/ddns/providers/:id", a.deleteDDNSProvider)
+		admin.POST("/ddns/providers/test", a.testDDNSProviderPayload)
+		admin.POST("/ddns/providers/:id/test", a.testDDNSProviderByID)
+		admin.GET("/ddns/records", a.listDDNSRecords)
+		admin.POST("/ddns/records", a.createDDNSRecord)
+		admin.POST("/ddns/records/batch", a.batchCreateDDNSRecords)
+		admin.PUT("/ddns/records/:id", a.updateDDNSRecord)
+		admin.DELETE("/ddns/records/:id", a.deleteDDNSRecord)
+		admin.POST("/ddns/records/:id/sync", a.syncDDNSRecordNow)
 
 		admin.GET("/events", a.listPanelEvents)
 		admin.DELETE("/events", a.clearPanelEvents)

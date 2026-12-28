@@ -400,8 +400,15 @@ func (a *App) updateServer(c *gin.Context) {
 			return
 		}
 	}
-	if req.Address != nil && a.orch != nil {
-		a.reconcileNodeConsumers(id)
+	if req.Address != nil {
+		if addr, ok := updates["address"].(string); ok {
+			_ = a.db.Model(&model.DDNSRecord{}).
+				Where("server_id = ? AND sync_server_address = ? AND LOWER(domain) <> ?", id, true, strings.ToLower(addr)).
+				Update("sync_server_address", false).Error
+		}
+		if a.orch != nil {
+			a.reconcileNodeConsumers(id)
+		}
 	}
 	// Server metadata and traffic cycles do not belong in the
 	// sing-box config, so editing a node must not restart its service.
@@ -567,7 +574,7 @@ func (a *App) deleteServerData(id uint) error {
 		if err := deleteForwardState(tx, forwards); err != nil {
 			return err
 		}
-		for _, row := range []any{&model.Inbound{}, &model.Outbound{}, &model.RouteRule{}, &model.ServerRuleSet{}} {
+		for _, row := range []any{&model.Inbound{}, &model.Outbound{}, &model.RouteRule{}, &model.ServerRuleSet{}, &model.DDNSRecord{}} {
 			if err := tx.Where("server_id = ?", id).Delete(row).Error; err != nil {
 				return err
 			}

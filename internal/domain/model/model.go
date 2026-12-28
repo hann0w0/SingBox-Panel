@@ -773,11 +773,50 @@ type PanelEvent struct {
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 }
 
+// DDNSProvider stores encrypted credentials for a DNS provider (Cloudflare,
+// Tencent DNSPod, Alibaba Cloud DNS, Huawei Cloud DNS).
+type DDNSProvider struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	Name           string    `gorm:"size:128;not null" json:"name"`
+	Type           string    `gorm:"size:32;not null;index" json:"type"`
+	CredentialsEnc string    `gorm:"type:text;not null" json:"-"`
+	DefaultZone    string    `gorm:"size:255" json:"default_zone"`
+	IsDefault      bool      `gorm:"default:false" json:"is_default"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// DDNSRecord binds one domain to a server and tracks its DNS sync state.
+// A server may hold multiple records (e.g. shared dual-stack domain, or
+// separate IPv4 A and IPv6 AAAA domains).
+type DDNSRecord struct {
+	ID                uint       `gorm:"primaryKey" json:"id"`
+	ServerID          uint       `gorm:"not null;index" json:"server_id"`
+	ProviderID        uint       `gorm:"not null;index" json:"provider_id"`
+	Zone              string     `gorm:"size:255;not null" json:"zone"`
+	Domain            string     `gorm:"size:255;not null;uniqueIndex" json:"domain"`
+	RecordMode        string     `gorm:"size:16;not null;default:dual" json:"record_mode"` // ipv4 | ipv6 | dual
+	TTL               int        `gorm:"default:0" json:"ttl"`
+	Proxied           bool       `gorm:"default:false" json:"proxied"`
+	SyncServerAddress bool       `gorm:"not null" json:"sync_server_address"`
+	Enabled           bool       `gorm:"not null" json:"enabled"`
+	LastIPv4          string     `gorm:"size:64" json:"last_ipv4"`
+	LastIPv6          string     `gorm:"size:64" json:"last_ipv6"`
+	RemoteV4ID        string     `gorm:"size:128" json:"-"`
+	RemoteV6ID        string     `gorm:"size:128" json:"-"`
+	Status            string     `gorm:"size:32;not null;default:pending" json:"status"` // pending | synced | error | disabled
+	LastError         string     `gorm:"type:text" json:"last_error,omitempty"`
+	LastSyncedAt      *time.Time `json:"last_synced_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
 // AllModels lists every entity for AutoMigrate.
 func AllModels() []any {
 	return []any{
 		&User{}, &UserNodeOrder{}, &UserNode{}, &UserServerGrant{}, &UserInboundGrant{}, &UserCustomNodeGrant{}, &Server{}, &Inbound{}, &Outbound{}, &RouteRule{}, &RuleSet{}, &ServerRuleSet{}, &Setting{}, &TrafficRecord{},
 		&CustomNodeSubscription{}, &CustomNode{}, &UserForward{}, &TrafficHourly{}, &HostTrafficRecord{}, &HostTrafficHourly{}, &LatencyTask{}, &LatencyRecord{}, &SubscriptionFetch{}, &TrafficUserHourly{}, &UserTrafficIdentity{}, &TrafficReportCursor{}, &InboundTrafficIdentity{}, &StagedRoutingRetention{}, &PanelEvent{},
+		&DDNSProvider{}, &DDNSRecord{},
 	}
 }
 

@@ -355,6 +355,13 @@ func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeS
 		c.JSON(http.StatusBadRequest, gin.H{"error": "恢复 OneDrive 配置失败：" + err.Error()})
 		return
 	}
+	if err := a.reencryptDDNSProviders(staged, importedSecret, runtimeSecret); err != nil {
+		if sqlDB, closeErr := staged.DB(); closeErr == nil {
+			_ = sqlDB.Close()
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "重加密 DDNS 凭据失败：" + err.Error()})
+		return
+	}
 	if cloudWarning != "" {
 		if secretWarning != "" {
 			secretWarning += "；"

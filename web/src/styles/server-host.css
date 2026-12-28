@@ -297,15 +297,10 @@
   color: var(--console-error);
 }
 
-.sh-form-row {
-  display: grid;
-  grid-template-columns: 1fr 104px;
-  gap: 8px;
-}
 .sh-adjust-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 .sh-adjust-field {
   display: flex;

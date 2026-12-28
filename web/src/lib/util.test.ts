@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { SHADOWSOCKS_METHODS, daysUntil, relativeTime, toCSV, validateGoDuration } from './util'
+import {
+  SHADOWSOCKS_METHODS,
+  daysUntil,
+  formatBytes,
+  formatTrafficLimitInput,
+  parseTrafficLimitInput,
+  relativeTime,
+  toCSV,
+  validateGoDuration,
+} from './util'
 
 describe('Shadowsocks methods', () => {
   it('offers aes-128-gcm in every form through the shared method list', () => {
@@ -36,5 +45,42 @@ describe('Go duration validation', () => {
     expect(validateGoDuration('0ms')).toContain('大于 0')
     expect(validateGoDuration('5')).toContain('请输入时长')
     expect(validateGoDuration('-1s')).toContain('请输入时长')
+  })
+})
+
+describe('traffic limit auto-unit parsing and formatting', () => {
+  const GIB = 1024 ** 3
+  const TIB = 1024 ** 4
+
+  it('parses unit suffixes case-insensitively using binary (1024) units', () => {
+    expect(parseTrafficLimitInput('')).toBe(0)
+    expect(parseTrafficLimitInput('0')).toBe(0)
+    expect(parseTrafficLimitInput('1000g')).toBe(1000 * GIB)
+    expect(parseTrafficLimitInput('1000 GB')).toBe(1000 * GIB)
+    expect(parseTrafficLimitInput('1tb')).toBe(TIB)
+    expect(parseTrafficLimitInput('1.5T')).toBe(Math.round(1.5 * TIB))
+    expect(parseTrafficLimitInput('1425g')).toBe(1425 * GIB)
+    expect(parseTrafficLimitInput('500')).toBe(500 * GIB)
+    expect(parseTrafficLimitInput('512m')).toBe(512 * 1024 ** 2)
+  })
+
+  it('displays 1000g as GB, 1tb as TB, and 1425g as binary TB via formatBytes', () => {
+    expect(formatBytes(parseTrafficLimitInput('1000g')!)).toBe('1000.00 GB')
+    expect(formatBytes(parseTrafficLimitInput('1tb')!)).toBe('1.00 TB')
+    expect(formatBytes(parseTrafficLimitInput('1425g')!)).toBe('1.39 TB')
+  })
+
+  it('rejects invalid limit strings', () => {
+    expect(parseTrafficLimitInput('-10g')).toBeNull()
+    expect(parseTrafficLimitInput('abc')).toBeNull()
+    expect(parseTrafficLimitInput('100xx')).toBeNull()
+  })
+
+  it('formats stored byte limits back into concise editable strings', () => {
+    expect(formatTrafficLimitInput(0)).toBe('')
+    expect(formatTrafficLimitInput(1000 * GIB)).toBe('1000GB')
+    expect(formatTrafficLimitInput(TIB)).toBe('1TB')
+    expect(formatTrafficLimitInput(Math.round(1.5 * TIB))).toBe('1.5TB')
+    expect(formatTrafficLimitInput(1425 * GIB)).toBe('1425GB')
   })
 })

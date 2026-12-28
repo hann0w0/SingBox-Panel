@@ -549,7 +549,12 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 		if !validTrafficResetDay(resetDay) {
 			resetDay = 1
 		}
-		cycleStart, _ := trafficCycleBounds(now, resetDay)
+		resetHour := srv.HostTrafficResetHour
+		if !validTrafficResetHour(resetHour) {
+			resetHour = 0
+		}
+		srvLoc, _ := hostTrafficLocation(srv.HostTrafficTimezone)
+		cycleStart, _ := trafficCycleBoundsAtHour(now, resetDay, resetHour, srvLoc)
 		cycleUp, cycleDown, qErr := queryHostTrafficCycleTotals(e.app.db, srv.ID, cycleStart, now)
 		if qErr != nil {
 			continue

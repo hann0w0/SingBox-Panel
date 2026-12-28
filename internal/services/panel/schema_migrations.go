@@ -585,6 +585,21 @@ var applicationMigrations = []schemaMigration{
 		name:    "ddns providers and records",
 		up:      func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DDNSProvider{}, &model.DDNSRecord{}) },
 	},
+	{
+		version: 59,
+		name:    "host traffic reset timezone and hour",
+		up: func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(&model.Server{}); err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Server{}).Where("host_traffic_timezone IS NULL OR host_traffic_timezone = ''").
+				Update("host_traffic_timezone", "UTC").Error; err != nil {
+				return err
+			}
+			return tx.Model(&model.Server{}).Where("host_traffic_reset_hour IS NULL OR host_traffic_reset_hour < 0 OR host_traffic_reset_hour > 23").
+				Update("host_traffic_reset_hour", 0).Error
+		},
+	},
 }
 
 // migrationReplaySafe records whether an interrupted attempt of each migration
@@ -662,6 +677,7 @@ var migrationReplaySafe = map[uint]bool{
 	56: true,  // idempotent backfill of private outbounds into decoupled user_nodes table
 	57: true,  // idempotent backfill of user/custom-node JSON grant arrays into relational grant tables
 	58: true,  // AutoMigrate creates ddns_providers and ddns_records tables
+	59: true,  // AutoMigrate adds host_traffic_timezone and host_traffic_reset_hour with defaults
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

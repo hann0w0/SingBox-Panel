@@ -151,3 +151,86 @@ func TestHostTrafficRangeIsHalfOpenAndValidatedBeforeSave(t *testing.T) {
 		}
 	}
 }
+
+func TestHostTrafficTimezoneValidationAndCycleBounds(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	srv := model.Server{
+		Name:                "tz-node",
+		AgentToken:          "tz-token",
+		HostTrafficResetDay: 15,
+	}
+	mustCreate(t, db, &srv)
+
+	app := &App{db: db}
+	router := gin.New()
+	router.PUT("/servers/:id/host-traffic/config", app.updateServerHostTrafficConfig)
+
+	// Invalid timezone must be rejected with 400.
+	bad := serveJSONRequest(t, router, http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config", srv.ID), `{"timezone":"Invalid/Zone"}`)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid timezone, got %d body=%s", bad.Code, bad.Body.String())
+	}
+
+	// Valid timezone persists and affects cycle boundaries.
+	ok := serveJSONRequest(t, router, http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config", srv.ID), `{"timezone":"Asia/Shanghai"}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid timezone, got %d body=%s", ok.Code, ok.Body.String())
+	}
+	var resp hostTrafficResponse
+	if err := json.Unmarshal(ok.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Timezone != "Asia/Shanghai" {
+		t.Fatalf("expected timezone Asia/Shanghai, got %q", resp.Timezone)
+	}
+
+	var stored model.Server
+	if err := db.First(&stored, srv.ID).Error; err != nil {
+		t.Fatalf("reload server: %v", err)
+	}
+	if stored.HostTrafficTimezone != "Asia/Shanghai" {
+		t.Fatalf("expected stored timezone Asia/Shanghai, got %q", stored.HostTrafficTimezone)
+	}
+
+	// At 2026-05-14 17:00 UTC it is already 2026-05-15 01:00 in Asia/Shanghai,
+	// so the May 15 reset has already started in Asia/Shanghai (2026-05-14 16:00 UTC).
+	probe := time.Date(2026, 5, 14, 17, 0, 0, 0, time.UTC)
+	tzResp, err := app.buildHostTrafficResponse(&stored, "24h", probe)
+	if err != nil {
+		t.Fatalf("buildHostTrafficResponse: %v", err)
+	}
+	wantStart := time.Date(2026, 5, 14, 16, 0, 0, 0, time.UTC)
+	wantNext := time.Date(2026, 6, 14, 16, 0, 0, 0, time.UTC)
+	if !tzResp.CycleStart.Equal(wantStart) || !tzResp.NextReset.Equal(wantNext) {
+		t.Fatalf("unexpected Shanghai cycle bounds: start=%v next=%v (want %v .. %v)", tzResp.CycleStart, tzResp.NextReset, wantStart, wantNext)
+	}
+
+	// Reset hour validation and cycle boundaries.
+	badHour := serveJSONRequest(t, router, http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config", srv.ID), `{"reset_hour":24}`)
+	if badHour.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid reset_hour, got %d body=%s", badHour.Code, badHour.Body.String())
+	}
+	okHour := serveJSONRequest(t, router, http.MethodPut, fmt.Sprintf("/servers/%d/host-traffic/config", srv.ID), `{"reset_hour":14}`)
+	if okHour.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid reset_hour, got %d body=%s", okHour.Code, okHour.Body.String())
+	}
+	if err := db.First(&stored, srv.ID).Error; err != nil {
+		t.Fatalf("reload server after reset_hour: %v", err)
+	}
+	if stored.HostTrafficResetHour != 14 {
+		t.Fatalf("expected stored reset_hour 14, got %d", stored.HostTrafficResetHour)
+	}
+	// At 2026-05-15 05:30 UTC it is 13:30 in Asia/Shanghai (before 14:00),
+	// so the active cycle still started April 15 14:00 +08:00 (06:00 UTC).
+	beforeHour := time.Date(2026, 5, 15, 5, 30, 0, 0, time.UTC)
+	hrResp, err := app.buildHostTrafficResponse(&stored, "24h", beforeHour)
+	if err != nil {
+		t.Fatalf("buildHostTrafficResponse with reset_hour: %v", err)
+	}
+	wantHrStart := time.Date(2026, 4, 15, 6, 0, 0, 0, time.UTC)
+	wantHrNext := time.Date(2026, 5, 15, 6, 0, 0, 0, time.UTC)
+	if hrResp.ResetHour != 14 || !hrResp.CycleStart.Equal(wantHrStart) || !hrResp.NextReset.Equal(wantHrNext) {
+		t.Fatalf("unexpected reset_hour cycle bounds: hour=%d start=%v next=%v", hrResp.ResetHour, hrResp.CycleStart, hrResp.NextReset)
+	}
+}

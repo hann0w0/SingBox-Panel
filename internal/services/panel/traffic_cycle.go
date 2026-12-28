@@ -4,18 +4,38 @@ import "time"
 
 func validTrafficResetDay(day int) bool { return day >= 1 && day <= 31 }
 
+func validTrafficResetHour(hour int) bool { return hour >= 0 && hour <= 23 }
+
 // trafficCycleBounds returns the current monthly [start, nextReset) cycle.
 // Each boundary is computed independently so a short month never shifts the
 // configured day in later months. All calendar arithmetic is in UTC.
 func trafficCycleBounds(now time.Time, resetDay int) (start, nextReset time.Time) {
+	return trafficCycleBoundsAtHour(now, resetDay, 0, time.UTC)
+}
+
+// trafficCycleBoundsInLocation returns the current monthly [start, nextReset)
+// cycle using calendar boundaries at 00:00 in loc (defaulting to UTC).
+func trafficCycleBoundsInLocation(now time.Time, resetDay int, loc *time.Location) (start, nextReset time.Time) {
+	return trafficCycleBoundsAtHour(now, resetDay, 0, loc)
+}
+
+// trafficCycleBoundsAtHour returns the current monthly [start, nextReset)
+// cycle using calendar boundaries at resetHour:00 in loc (defaulting to UTC).
+func trafficCycleBoundsAtHour(now time.Time, resetDay, resetHour int, loc *time.Location) (start, nextReset time.Time) {
 	if !validTrafficResetDay(resetDay) {
 		resetDay = 1
 	}
-	now = now.UTC()
-	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if !validTrafficResetHour(resetHour) {
+		resetHour = 0
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	now = now.In(loc)
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
 	boundary := func(month time.Time) time.Time {
 		lastDay := month.AddDate(0, 1, -1).Day()
-		return time.Date(month.Year(), month.Month(), min(resetDay, lastDay), 0, 0, 0, 0, time.UTC)
+		return time.Date(month.Year(), month.Month(), min(resetDay, lastDay), resetHour, 0, 0, 0, loc)
 	}
 	start = boundary(month)
 	if now.Before(start) {

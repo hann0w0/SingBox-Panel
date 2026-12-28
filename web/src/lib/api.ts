@@ -438,6 +438,8 @@ export const getServerHostTraffic = (id: number, range: TrafficRange = '24h', si
 export interface HostTrafficConfigBody {
   limit?: number
   reset_day?: number
+  reset_hour?: number
+  timezone?: string
   calc_mode?: HostTrafficCalcMode
   adjust_upload?: number
   adjust_download?: number

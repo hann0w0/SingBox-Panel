@@ -323,6 +323,8 @@ type Server struct {
 	HostTrafficInterfaces   string     `gorm:"size:255" json:"host_traffic_interfaces"`
 	HostTrafficLimit        uint64     `gorm:"not null;default:0" json:"host_traffic_limit"`
 	HostTrafficResetDay     int        `gorm:"not null;default:1" json:"host_traffic_reset_day"`
+	HostTrafficResetHour    int        `gorm:"not null;default:0" json:"host_traffic_reset_hour"`
+	HostTrafficTimezone     string     `gorm:"size:64;not null;default:UTC" json:"host_traffic_timezone"`
 	HostTrafficCalcMode     string     `gorm:"size:16;not null;default:both" json:"host_traffic_calc_mode"`
 	// HostTrafficAdjust* are signed byte compensations applied only while the
 	// active cycle start matches HostTrafficAdjustCycle (YYYY-MM-DD in UTC).

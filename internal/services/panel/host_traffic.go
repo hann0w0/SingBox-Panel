@@ -171,8 +171,23 @@ func applyHostTrafficAdjust(raw uint64, adjust int64) uint64 {
 	return raw - sub
 }
 
+func hostTrafficLocation(tz string) (*time.Location, string) {
+	trimmed := strings.TrimSpace(tz)
+	if trimmed == "" {
+		return time.UTC, "UTC"
+	}
+	loc, err := time.LoadLocation(trimmed)
+	if err != nil {
+		return time.UTC, "UTC"
+	}
+	return loc, trimmed
+}
+
 func hostTrafficCycleKey(cycleStart time.Time) string {
-	return cycleStart.UTC().Format("2006-01-02")
+	if cycleStart.Hour() != 0 {
+		return cycleStart.Format("2006-01-02T15")
+	}
+	return cycleStart.Format("2006-01-02")
 }
 
 func effectiveHostTrafficAdjustPair(server *model.Server, cycleStart time.Time) (upAdj, downAdj int64) {
@@ -219,6 +234,7 @@ type hostTrafficResponse struct {
 	CycleUsed        uint64         `json:"cycle_used"`
 	Limit            uint64         `json:"limit"`
 	ResetDay         int            `json:"reset_day"`
+	ResetHour        int            `json:"reset_hour"`
 	CalcMode         string         `json:"calc_mode"`
 	AdjustUpload     int64          `json:"adjust_upload"`
 	AdjustDownload   int64          `json:"adjust_download"`
@@ -301,8 +317,13 @@ func (a *App) buildHostTrafficResponse(server *model.Server, rangeName string, n
 	if !validTrafficResetDay(resetDay) {
 		resetDay = 1
 	}
+	resetHour := server.HostTrafficResetHour
+	if !validTrafficResetHour(resetHour) {
+		resetHour = 0
+	}
 	calcMode := normalizeHostTrafficCalcMode(server.HostTrafficCalcMode)
-	cycleStart, nextReset := trafficCycleBounds(now, resetDay)
+	loc, tzName := hostTrafficLocation(server.HostTrafficTimezone)
+	cycleStart, nextReset := trafficCycleBoundsAtHour(now, resetDay, resetHour, loc)
 	cycleUp, cycleDown, err := queryHostTrafficCycleTotals(a.db, server.ID, cycleStart, now)
 	if err != nil {
 		return nil, err
@@ -328,7 +349,7 @@ func (a *App) buildHostTrafficResponse(server *model.Server, rangeName string, n
 		Available:        server.HostTrafficAvailable,
 		Range:            rangeName,
 		StepSeconds:      int64(cfg.step / time.Second),
-		Timezone:         "UTC",
+		Timezone:         tzName,
 		UpdatedAt:        server.HostTrafficUpdatedAt,
 		Interfaces:       splitHostInterfaces(server.HostTrafficInterfaces),
 		UploadRate:       server.HostTrafficUploadRate,
@@ -344,6 +365,7 @@ func (a *App) buildHostTrafficResponse(server *model.Server, rangeName string, n
 		CycleUsed:        cycleUsed,
 		Limit:            server.HostTrafficLimit,
 		ResetDay:         resetDay,
+		ResetHour:        resetHour,
 		CalcMode:         calcMode,
 		AdjustUpload:     adjustUp,
 		AdjustDownload:   adjustDown,
@@ -379,6 +401,8 @@ func (a *App) serverHostTraffic(c *gin.Context) {
 type updateHostTrafficConfigReq struct {
 	Limit          *uint64 `json:"limit"`
 	ResetDay       *int    `json:"reset_day"`
+	ResetHour      *int    `json:"reset_hour"`
+	Timezone       *string `json:"timezone"`
 	CalcMode       *string `json:"calc_mode"`
 	AdjustUpload   *int64  `json:"adjust_upload"`
 	AdjustDownload *int64  `json:"adjust_download"`
@@ -419,6 +443,14 @@ func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
 		updates["host_traffic_reset_day"] = server.HostTrafficResetDay
 		updates["traffic_reset_day"] = server.TrafficResetDay
 	}
+	if req.ResetHour != nil {
+		if !validTrafficResetHour(*req.ResetHour) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "reset_hour must be between 0 and 23"})
+			return
+		}
+		server.HostTrafficResetHour = *req.ResetHour
+		updates["host_traffic_reset_hour"] = server.HostTrafficResetHour
+	}
 	if req.CalcMode != nil {
 		mode := strings.TrimSpace(*req.CalcMode)
 		if !validHostTrafficCalcMode(mode) {
@@ -428,13 +460,30 @@ func (a *App) updateServerHostTrafficConfig(c *gin.Context) {
 		server.HostTrafficCalcMode = mode
 		updates["host_traffic_calc_mode"] = server.HostTrafficCalcMode
 	}
+	if req.Timezone != nil {
+		tz := strings.TrimSpace(*req.Timezone)
+		if tz == "" {
+			tz = "UTC"
+		}
+		if _, err := time.LoadLocation(tz); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid timezone"})
+			return
+		}
+		server.HostTrafficTimezone = tz
+		updates["host_traffic_timezone"] = server.HostTrafficTimezone
+	}
 
 	now := time.Now()
 	resetDay := server.HostTrafficResetDay
 	if !validTrafficResetDay(resetDay) {
 		resetDay = 1
 	}
-	cycleStart, _ := trafficCycleBounds(now, resetDay)
+	resetHour := server.HostTrafficResetHour
+	if !validTrafficResetHour(resetHour) {
+		resetHour = 0
+	}
+	loc, _ := hostTrafficLocation(server.HostTrafficTimezone)
+	cycleStart, _ := trafficCycleBoundsAtHour(now, resetDay, resetHour, loc)
 	cycleKey := hostTrafficCycleKey(cycleStart)
 
 	if req.AdjustUpload != nil || req.AdjustDownload != nil {

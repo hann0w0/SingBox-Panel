@@ -33,6 +33,64 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(i === 0 ? 0 : 2)} ${units[i]}`
 }
 
+const TRAFFIC_LIMIT_RE = /^(\d+(?:\.\d+)?)\s*(b|k|kb|kib|m|mb|mib|g|gb|gib|t|tb|tib|p|pb|pib)?$/i
+const BINARY_UNIT_BYTES: Record<string, number> = {
+  b: 1,
+  k: 1024,
+  kb: 1024,
+  kib: 1024,
+  m: 1024 ** 2,
+  mb: 1024 ** 2,
+  mib: 1024 ** 2,
+  g: 1024 ** 3,
+  gb: 1024 ** 3,
+  gib: 1024 ** 3,
+  t: 1024 ** 4,
+  tb: 1024 ** 4,
+  tib: 1024 ** 4,
+  p: 1024 ** 5,
+  pb: 1024 ** 5,
+  pib: 1024 ** 5,
+}
+
+/**
+ * Parses a human-entered traffic limit such as "1000g", "1tb", "1425G", or "500"
+ * into binary (base-1024) bytes. Empty or 0 returns 0 (unlimited); bare numbers
+ * default to GB; invalid input returns null.
+ */
+export function parseTrafficLimitInput(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (trimmed === '') return 0
+  const match = TRAFFIC_LIMIT_RE.exec(trimmed)
+  if (!match) return null
+  const value = Number(match[1])
+  if (!Number.isFinite(value) || value < 0) return null
+  if (value === 0) return 0
+  const unitKey = (match[2] ?? 'gb').toLowerCase()
+  const scale = BINARY_UNIT_BYTES[unitKey]
+  if (!scale) return null
+  const bytes = Math.round(value * scale)
+  return Number.isSafeInteger(bytes) ? bytes : null
+}
+
+/** Formats stored byte limits back into a concise editable string like "1TB" or "1425GB". */
+export function formatTrafficLimitInput(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return ''
+  const KB = 1024
+  const MB = KB * 1024
+  const GB = MB * 1024
+  const TB = GB * 1024
+  if (bytes >= TB) {
+    if (Math.round(bytes * 100) % TB === 0) return `${Number((bytes / TB).toFixed(2))}TB`
+    if (bytes % GB === 0) return `${bytes / GB}GB`
+    return `${Number((bytes / TB).toFixed(2))}TB`
+  }
+  if (bytes >= GB) return `${Number((bytes / GB).toFixed(2))}GB`
+  if (bytes >= MB) return `${Number((bytes / MB).toFixed(2))}MB`
+  if (bytes >= KB) return `${Number((bytes / KB).toFixed(2))}KB`
+  return `${Math.round(bytes)}B`
+}
+
 // randomHex returns a cryptographically-random hex string of 2*bytes chars.
 export function randomHex(bytes: number): string {
   const a = new Uint8Array(bytes)

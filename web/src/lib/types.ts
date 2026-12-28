@@ -105,6 +105,8 @@ export interface Server {
   host_traffic_interfaces?: string
   host_traffic_limit?: number
   host_traffic_reset_day?: number
+  host_traffic_reset_hour?: number
+  host_traffic_timezone?: string
   host_traffic_calc_mode?: HostTrafficCalcMode
   host_traffic_adjust_upload?: number
   host_traffic_adjust_download?: number
@@ -181,6 +183,7 @@ export interface HostTrafficSeries {
   cycle_used: number
   limit: number
   reset_day: number
+  reset_hour?: number
   calc_mode: HostTrafficCalcMode
   adjust_upload: number
   adjust_download: number

@@ -47,7 +47,8 @@ import type {
   TrafficPortSeries,
   TrafficRange,
 } from '../../../lib/types'
-import { copyToClipboard, formatBytes } from '../../../lib/util'
+import { copyToClipboard, formatBytes, formatTrafficLimitInput, parseTrafficLimitInput } from '../../../lib/util'
+import { formatDateYMD } from '../../../lib/time'
 import { useForegroundQuery } from '../../../hooks/useForegroundQuery'
 import { ProtocolTag, TrafficTrend } from './ServerTraffic'
 import LatencyCard from './LatencyCard'
@@ -55,7 +56,6 @@ import '../../../styles/server-host.css'
 import '../../../styles/traffic-logs.css'
 
 const GB = 1024 * 1024 * 1024
-const TB = 1024 * GB
 
 const RANGE_OPTIONS: { value: TrafficRange; label: string }[] = [
   { value: '24h', label: '1天' },
@@ -79,8 +79,26 @@ const CALC_MODE_OPTIONS: { value: HostTrafficCalcMode; label: string }[] = [
 
 const RESET_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
   value: String(i + 1),
-  label: `每月 ${i + 1} 日`,
+  label: `${i + 1} 日`,
 }))
+
+const RESET_HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => ({
+  value: String(i),
+  label: `${String(i).padStart(2, '0')}:00`,
+}))
+
+const PROVIDER_TIMEZONE_OPTIONS: { value: string; label: string; short: string }[] = [
+  { value: 'UTC', label: 'UTC (UTC+0)', short: 'UTC' },
+  { value: 'Asia/Shanghai', label: '北京 / 上海 (UTC+8)', short: 'UTC+8' },
+  { value: 'Asia/Hong_Kong', label: '香港 (UTC+8)', short: 'UTC+8' },
+  { value: 'Asia/Singapore', label: '新加坡 (UTC+8)', short: 'UTC+8' },
+  { value: 'Asia/Tokyo', label: '东京 (UTC+9)', short: 'UTC+9' },
+  { value: 'America/Los_Angeles', label: '洛杉矶 (UTC-8)', short: 'PST/PDT' },
+  { value: 'America/New_York', label: '纽约 (UTC-5)', short: 'EST/EDT' },
+  { value: 'Europe/London', label: '伦敦 (UTC+0)', short: 'UTC+0' },
+  { value: 'Europe/Berlin', label: '法兰克福 (UTC+1)', short: 'UTC+1' },
+  { value: 'Europe/Amsterdam', label: '阿姆斯特丹 (UTC+1)', short: 'UTC+1' },
+]
 
 type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>
 
@@ -99,11 +117,12 @@ function formatRate(bytesPerSec: number): string {
   return `${formatBytes(bytesPerSec)}/s`
 }
 
-function formatDateUTC(iso?: string | null): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return `${d.toISOString().slice(0, 10)} UTC`
+function formatResetDateInTz(iso?: string | null, tz?: string): string {
+  const zone = tz?.trim() || 'UTC'
+  const ymd = formatDateYMD(iso, zone)
+  if (!ymd) return '—'
+  const preset = PROVIDER_TIMEZONE_OPTIONS.find((opt) => opt.value === zone)
+  return `${ymd} ${preset?.short ?? zone}`
 }
 
 function formatUptime(seconds: number): string {
@@ -199,8 +218,9 @@ export default function ServerHost({
   const [cfgOpen, setCfgOpen] = useState(false)
   const [cfgSaving, setCfgSaving] = useState(false)
   const [limitVal, setLimitVal] = useState('')
-  const [limitUnit, setLimitUnit] = useState<'GB' | 'TB'>('GB')
   const [resetDay, setResetDay] = useState<number>(1)
+  const [resetHour, setResetHour] = useState<number>(0)
+  const [resetTimezone, setResetTimezone] = useState<string>('UTC')
   const [calcMode, setCalcMode] = useState<HostTrafficCalcMode>('both')
   const [adjustUpGB, setAdjustUpGB] = useState('')
   const [adjustDownGB, setAdjustDownGB] = useState('')
@@ -239,17 +259,10 @@ export default function ServerHost({
 
   const openConfigModal = useCallback(() => {
     const curLimit = hostData?.limit ?? server.host_traffic_limit ?? 0
-    if (curLimit >= TB && curLimit % TB === 0) {
-      setLimitUnit('TB')
-      setLimitVal(String(curLimit / TB))
-    } else if (curLimit > 0) {
-      setLimitUnit('GB')
-      setLimitVal(Number((curLimit / GB).toFixed(2)).toString())
-    } else {
-      setLimitUnit('GB')
-      setLimitVal('')
-    }
+    setLimitVal(formatTrafficLimitInput(curLimit))
     setResetDay(hostData?.reset_day ?? server.host_traffic_reset_day ?? 1)
+    setResetHour(hostData?.reset_hour ?? server.host_traffic_reset_hour ?? 0)
+    setResetTimezone(hostData?.timezone || server.host_traffic_timezone || 'UTC')
     setCalcMode(hostData?.calc_mode ?? server.host_traffic_calc_mode ?? 'both')
     setAdjustUpGB(bytesToGBInput(hostData?.adjust_upload))
     setAdjustDownGB(bytesToGBInput(hostData?.adjust_download))
@@ -268,15 +281,10 @@ export default function ServerHost({
   }
 
   const onSaveConfig = async () => {
-    let limitBytes = 0
-    const trimmedLimit = limitVal.trim()
-    if (trimmedLimit !== '') {
-      const parsed = Number(trimmedLimit)
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        message.error('流量限额必须是大于等于 0 的数字')
-        return
-      }
-      limitBytes = Math.round(parsed * (limitUnit === 'TB' ? TB : GB))
+    const limitBytes = parseTrafficLimitInput(limitVal)
+    if (limitBytes === null) {
+      message.error('流量限额格式无效，例如 1000G 或 1TB')
+      return
     }
 
     const adjustUpBytes = parseGBField(adjustUpGB, '出站流量补偿')
@@ -291,6 +299,8 @@ export default function ServerHost({
         {
           limit: limitBytes,
           reset_day: resetDay,
+          reset_hour: resetHour,
+          timezone: resetTimezone,
           calc_mode: calcMode,
           adjust_upload: adjustUpBytes,
           adjust_download: adjustDownBytes,
@@ -302,6 +312,8 @@ export default function ServerHost({
         traffic_reset_day: updated.reset_day,
         host_traffic_limit: updated.limit,
         host_traffic_reset_day: updated.reset_day,
+        host_traffic_reset_hour: updated.reset_hour ?? 0,
+        host_traffic_timezone: updated.timezone,
         host_traffic_calc_mode: updated.calc_mode,
         host_traffic_adjust_upload: updated.adjust_upload,
         host_traffic_adjust_download: updated.adjust_download,
@@ -371,6 +383,19 @@ export default function ServerHost({
 
   const quotaPct = hostData && hostData.limit > 0 ? Math.min(100, hostData.usage_percent) : 0
   const hasAdjust = (hostData?.adjust_upload ?? 0) !== 0 || (hostData?.adjust_download ?? 0) !== 0
+  const activeResetDay = hostData?.reset_day ?? server.host_traffic_reset_day ?? 1
+  const activeResetHour = hostData?.reset_hour ?? server.host_traffic_reset_hour ?? 0
+  const activeResetSchedule = activeResetHour > 0
+    ? `每月 ${activeResetDay} 日 ${String(activeResetHour).padStart(2, '0')}:00`
+    : `每月 ${activeResetDay} 日`
+  const activeResetTz = hostData?.timezone || server.host_traffic_timezone || 'UTC'
+  const timezoneOptions = useMemo(() => {
+    const base = PROVIDER_TIMEZONE_OPTIONS.map(({ value, label }) => ({ value, label }))
+    if (resetTimezone && !base.some((opt) => opt.value === resetTimezone)) {
+      return [...base, { value: resetTimezone, label: resetTimezone }]
+    }
+    return base
+  }, [resetTimezone])
 
   return (
     <div className="sh-page">
@@ -540,8 +565,8 @@ export default function ServerHost({
                 <div className="sh-tile-top">
                   <span className="sh-tile-k"><Calendar size={13} />重置周期</span>
                 </div>
-                <div className="sh-tile-v" title={`每月 ${hostData?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · ${formatDateUTC(hostData?.next_reset)}`}>
-                  每月 {hostData?.reset_day ?? server.host_traffic_reset_day ?? 1} 日 · {formatDateUTC(hostData?.next_reset)}
+                <div className="sh-tile-v" title={`${activeResetSchedule} · ${formatResetDateInTz(hostData?.next_reset, activeResetTz)}`}>
+                  {activeResetSchedule} · {formatResetDateInTz(hostData?.next_reset, activeResetTz)}
                 </div>
               </div>
               <div className="sh-tile">
@@ -825,7 +850,7 @@ export default function ServerHost({
       </RequestState>
 
       <Dialog open={cfgOpen} onOpenChange={(next) => { if (!next && !cfgSaving) setCfgOpen(false) }}>
-        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[480px]">
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle className="text-[15px] font-semibold">流量设置</DialogTitle>
           </DialogHeader>
@@ -836,52 +861,62 @@ export default function ServerHost({
               void onSaveConfig()
             }}
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="sh-traffic-limit">流量限额</Label>
-              <div className="sh-form-row">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sh-traffic-limit">流量限额</Label>
                 <Input
                   id="sh-traffic-limit"
                   value={limitVal}
                   onChange={(e) => setLimitVal(e.target.value)}
-                  placeholder="留空或 0 为不限"
-                  inputMode="decimal"
+                  placeholder="如 1000G / 1TB，空为不限"
                 />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sh-calc-mode">统计方式</Label>
                 <SimpleSelect
-                  aria-label="流量限额单位"
-                  value={limitUnit}
-                  onValueChange={(v) => setLimitUnit(v as 'GB' | 'TB')}
-                  options={[
-                    { value: 'GB', label: 'GB' },
-                    { value: 'TB', label: 'TB' },
-                  ]}
+                  id="sh-calc-mode"
+                  aria-label="统计方式"
+                  value={calcMode}
+                  onValueChange={(v) => setCalcMode(v as HostTrafficCalcMode)}
+                  options={CALC_MODE_OPTIONS}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sh-reset-day">每月重置</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <SimpleSelect
+                    id="sh-reset-day"
+                    aria-label="每月重置日期"
+                    value={String(resetDay)}
+                    onValueChange={(v) => setResetDay(Number(v))}
+                    options={RESET_DAY_OPTIONS}
+                  />
+                  <SimpleSelect
+                    id="sh-reset-hour"
+                    aria-label="每月重置时刻"
+                    value={String(resetHour)}
+                    onValueChange={(v) => setResetHour(Number(v))}
+                    options={RESET_HOUR_OPTIONS}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sh-reset-timezone">商家时区</Label>
+                <SimpleSelect
+                  id="sh-reset-timezone"
+                  aria-label="商家时区"
+                  value={resetTimezone}
+                  onValueChange={setResetTimezone}
+                  options={timezoneOptions}
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="sh-reset-day">每月重置日期 (UTC)</Label>
-              <SimpleSelect
-                id="sh-reset-day"
-                aria-label="每月重置日期 (UTC)"
-                value={String(resetDay)}
-                onValueChange={(v) => setResetDay(Number(v))}
-                options={RESET_DAY_OPTIONS}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="sh-calc-mode">流量统计方式</Label>
-              <SimpleSelect
-                id="sh-calc-mode"
-                aria-label="流量统计方式"
-                value={calcMode}
-                onValueChange={(v) => setCalcMode(v as HostTrafficCalcMode)}
-                options={CALC_MODE_OPTIONS}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>本周期流量补偿</Label>
+              <Label>流量补偿</Label>
               <div className="sh-adjust-row">
                 <label className="sh-adjust-field">
                   <span>出站</span>

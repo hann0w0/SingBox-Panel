@@ -661,6 +661,7 @@ var migrationReplaySafe = map[uint]bool{
 	55: true,  // AutoMigrate adds user_forwards.bypass_server_routes column with default false
 	56: true,  // idempotent backfill of private outbounds into decoupled user_nodes table
 	57: true,  // idempotent backfill of user/custom-node JSON grant arrays into relational grant tables
+	58: true,  // AutoMigrate creates ddns_providers and ddns_records tables
 }
 
 // dropRetiredCustomNodeSwitches removes the per-node and per-subscription

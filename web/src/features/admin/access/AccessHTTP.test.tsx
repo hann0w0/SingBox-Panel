@@ -228,10 +228,10 @@ describe('subscription editor', () => {
     fireEvent.click(screen.getByRole('button', { name: '新增订阅' }))
     fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: '测试订阅' } })
     fireEvent.change(screen.getByLabelText(/^订阅链接/), { target: { value: 'https://provider.example.com/sub' } })
-    fireEvent.click(screen.getByRole('button', { name: '添加规则' }))
+    fireEvent.click(screen.getByRole('button', { name: '添加正则' }))
     fireEvent.change(screen.getByLabelText('匹配'), { target: { value: '旧名称' } })
     fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '新名称' } })
-    fireEvent.click(screen.getByLabelText('自动更新'))
+    await select('更新间隔', '禁用')
     fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
     await waitFor(() => expect(createCustomNodeSubscription).toHaveBeenCalledOnce())
     expect(vi.mocked(createCustomNodeSubscription).mock.calls[0][0]).toMatchObject({
@@ -249,17 +249,14 @@ describe('subscription editor', () => {
     fireEvent.click(screen.getByRole('button', { name: '新增订阅' }))
     fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: '定时订阅' } })
     fireEvent.change(screen.getByLabelText(/^订阅链接/), { target: { value: 'https://provider.example.com/sub' } })
-    const amountInput = screen.getByLabelText('更新间隔') as HTMLInputElement
-    expect(amountInput.value).toBe('1')
-    expect(screen.getByLabelText('更新间隔单位').textContent).toContain('小时')
-    fireEvent.change(amountInput, { target: { value: '2' } })
-    await select('更新间隔单位', '天')
+    expect(screen.getByLabelText('更新间隔').textContent).toContain('1 小时')
+    await select('更新间隔', '1 天')
     fireEvent.click(screen.getByRole('button', { name: '保存并同步' }))
     await waitFor(() => expect(createCustomNodeSubscription).toHaveBeenCalledOnce())
     expect(vi.mocked(createCustomNodeSubscription).mock.calls[0][0]).toMatchObject({
       name: '定时订阅',
       auto_update: true,
-      update_interval_minutes: 2880,
+      update_interval_minutes: 1440,
     })
   })
 })

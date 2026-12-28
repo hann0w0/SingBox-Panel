@@ -18,7 +18,6 @@ import {
 import { Pills, Status, StatusDetail } from '../../../components/PageShell'
 import { RegionFlag, regionCodeFromFlag, removeRegionFlag } from '../../../components/RegionFlag'
 import { RequestState } from '../../../components/RequestState'
-import { UpdateIntervalInput } from '../../../components/UpdateIntervalInput'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -71,12 +70,6 @@ import { buildCustomNodeParams } from '../../../lib/customNodeForm'
 import { formatHostPort } from '../../../lib/nodeAddress'
 import { EXTERNAL_NODE_PROTOCOL_TYPES, toProtocolOptions } from '../../../lib/protocols'
 import { formatDateTime, formatMonthDayHM } from '../../../lib/time'
-import {
-  intervalValueToMinutes,
-  minutesToIntervalValue,
-  validateUpdateInterval,
-  type UpdateIntervalValue,
-} from '../../../lib/updateInterval'
 import { cn, copyToClipboard, SHADOWSOCKS_METHODS } from '../../../lib/util'
 import { FormGroup } from '../servers/InboundForm'
 import '../../../styles/forms.css'
@@ -268,7 +261,7 @@ function GroupAutoComplete({
   return (
     <Popover open={open && filtered.length > 0} onOpenChange={setOpen}>
       <PopoverPrimitive.Anchor asChild>
-        <span className="ui-input-affix-wrapper h-[34px] w-full">
+        <div className="relative flex w-full items-center">
           <Input
             ref={inputRef}
             id={id}
@@ -280,7 +273,7 @@ function GroupAutoComplete({
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={open && activeOption >= 0 ? `${listId}-${activeOption}` : undefined}
-            className="ui-input h-auto border-0 bg-transparent shadow-none focus-visible:ring-0"
+            className={value ? 'h-[34px] pr-7' : 'h-[34px]'}
             value={value}
             onFocus={() => { if (openOnFocus) setOpen(true) }}
             onPointerDown={() => setOpen(true)}
@@ -314,13 +307,13 @@ function GroupAutoComplete({
             <button
               type="button"
               aria-label="清空"
-              className="ui-input-clear"
+              className="ui-input-clear absolute right-2"
               onClick={() => onChange('')}
             >
               <X size={14} />
             </button>
           ) : null}
-        </span>
+        </div>
       </PopoverPrimitive.Anchor>
       <PopoverContent
         className="ui-autocomplete-dropdown p-1"
@@ -382,12 +375,20 @@ function FormField({
 
 type NodeFormValues = Record<string, unknown>
 
+const SUBSCRIPTION_INTERVAL_OPTIONS = [
+  { value: 'disabled', label: '禁用' },
+  { value: '60', label: '1 小时' },
+  { value: '360', label: '6 小时' },
+  { value: '720', label: '12 小时' },
+  { value: '1440', label: '1 天' },
+  { value: '10080', label: '7 天' },
+]
+
 interface SubscriptionFormState {
   name: string
   url: string
   group: string
-  auto_update: boolean
-  update_interval: UpdateIntervalValue
+  update_interval: string
   name_rewrite_rules: NameRewriteRule[]
 }
 
@@ -395,12 +396,12 @@ const DEFAULT_SUBSCRIPTION_FORM: SubscriptionFormState = {
   name: '',
   url: '',
   group: '',
-  auto_update: true,
-  update_interval: { amount: 1, unit: 'h' },
+  update_interval: '60',
   name_rewrite_rules: [],
 }
 
 const DEFAULT_NODE_FORM: NodeFormValues = {
+  protocol: 'snell',
   name: '',
   link: '',
   tls_mode: 'tls',
@@ -555,8 +556,9 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
       name: subscription.name,
       url: subscription.url,
       group: subscription.group || '',
-      auto_update: subscription.auto_update,
-      update_interval: minutesToIntervalValue(subscription.update_interval_minutes, { amount: 1, unit: 'h' }),
+      update_interval: subscription.auto_update === false
+        ? 'disabled'
+        : String(subscription.update_interval_minutes || 60),
       name_rewrite_rules: (subscription.name_rewrite_rules || []).map((rule) => {
         const action = rule.action === 'replace_text' ? 'rename' : (rule.action || 'rename')
         return {
@@ -586,11 +588,6 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
       }
     })
 
-    if (subValues.auto_update !== false) {
-      const intervalErr = validateUpdateInterval(subValues.update_interval, { minMinutes: 15, maxMinutes: 10080 })
-      if (intervalErr) errors.update_interval = intervalErr
-    }
-
     if (Object.keys(errors).length > 0) {
       setSubErrors(errors)
       return
@@ -599,12 +596,15 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
     subscriptionSubmitLock.current = true
     setSubscriptionSaving(true)
     try {
+      const autoUpdate = subValues.update_interval !== 'disabled'
       const body = {
         name: subValues.name.trim(),
         url: subValues.url.trim(),
         group: subValues.group.trim(),
-        auto_update: subValues.auto_update !== false,
-        update_interval_minutes: intervalValueToMinutes(subValues.update_interval) ?? editingSubscription?.update_interval_minutes ?? 60,
+        auto_update: autoUpdate,
+        update_interval_minutes: autoUpdate
+          ? (Number(subValues.update_interval) || 60)
+          : (editingSubscription?.update_interval_minutes ?? 60),
         base_sort_order: editingSubscription?.base_sort_order ?? 0,
         name_rewrite_rules: subValues.name_rewrite_rules.map((rule) => {
           const action = rule.action === 'replace_text' ? 'rename' : (rule.action || 'rename')
@@ -1185,17 +1185,51 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
                                       <ChevronDown />
                                     </button>
                                   </PopoverTrigger>
-                                  <PopoverContent className="w-60 p-3" align="start">
-                                    <div className="um-quick-group">
-                                      <GroupAutoComplete
-                                        autoFocus
-                                        openOnFocus
-                                        value={quickGroupValue}
-                                        onChange={setQuickGroupValue}
-                                        options={groupOptions}
-                                        placeholder="分组名"
-                                      />
-                                      <div className="um-quick-group-actions">
+                                  <PopoverContent className="w-64 p-3" align="start">
+                                    <div className="flex flex-col gap-2.5">
+                                      <div className="relative flex w-full items-center">
+                                        <Input
+                                          autoFocus
+                                          className={quickGroupValue ? 'h-[34px] pr-7' : 'h-[34px]'}
+                                          value={quickGroupValue}
+                                          placeholder="分组名"
+                                          onChange={(e) => setQuickGroupValue(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault()
+                                              void saveQuickGroup()
+                                            }
+                                          }}
+                                        />
+                                        {quickGroupValue ? (
+                                          <button
+                                            type="button"
+                                            aria-label="清空"
+                                            className="ui-input-clear absolute right-2"
+                                            onClick={() => setQuickGroupValue('')}
+                                          >
+                                            <X size={14} />
+                                          </button>
+                                        ) : null}
+                                      </div>
+                                      {groupOptions.length > 0 && (
+                                        <div className="flex max-h-32 flex-col gap-0.5 overflow-y-auto">
+                                          {groupOptions
+                                            .filter((opt) => !quickGroupValue.trim() || opt.value.toLowerCase().includes(quickGroupValue.trim().toLowerCase()))
+                                            .slice(0, 12)
+                                            .map((opt) => (
+                                              <button
+                                                key={opt.value}
+                                                type="button"
+                                                className="ui-autocomplete-option"
+                                                onClick={() => setQuickGroupValue(opt.value)}
+                                              >
+                                                {opt.label}
+                                              </button>
+                                            ))}
+                                        </div>
+                                      )}
+                                      <div className="flex justify-end gap-2">
                                         <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={closeQuickGroup}>取消</Button>
                                         <Button size="sm" className="h-7 px-2.5 text-xs" loading={groupMoving} onClick={() => void saveQuickGroup()}>保存</Button>
                                       </div>
@@ -1324,116 +1358,50 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
                     />
                   </FormField>
                 </FieldGroup>
-                <FormField label="订阅链接" htmlFor="sub-url" error={subErrors.url}>
-                  <Textarea
-                    id="sub-url"
-                    rows={2}
-                    spellCheck={false}
-                    value={subValues.url}
-                    aria-invalid={Boolean(subErrors.url)}
-                    onChange={(e) => {
-                      setSubValues((prev) => ({ ...prev, url: e.target.value }))
-                      clearSubError('url')
-                    }}
-                  />
-                </FormField>
+                <div className="grid grid-cols-2 items-start gap-3 max-sm:grid-cols-1">
+                  <FormField label="订阅链接" htmlFor="sub-url" error={subErrors.url}>
+                    <Input
+                      id="sub-url"
+                      className="h-[34px]"
+                      spellCheck={false}
+                      value={subValues.url}
+                      aria-invalid={Boolean(subErrors.url)}
+                      onChange={(e) => {
+                        setSubValues((prev) => ({ ...prev, url: e.target.value }))
+                        clearSubError('url')
+                      }}
+                    />
+                  </FormField>
+                  <FormField label="更新间隔" htmlFor="sub-update-interval">
+                    <SimpleSelect
+                      id="sub-update-interval"
+                      aria-label="更新间隔"
+                      value={subValues.update_interval}
+                      onValueChange={(update_interval) => setSubValues((prev) => ({ ...prev, update_interval }))}
+                      options={
+                        SUBSCRIPTION_INTERVAL_OPTIONS.some((opt) => opt.value === subValues.update_interval)
+                          ? SUBSCRIPTION_INTERVAL_OPTIONS
+                          : [
+                              ...SUBSCRIPTION_INTERVAL_OPTIONS,
+                              {
+                                value: subValues.update_interval,
+                                label: `${subValues.update_interval} 分钟`,
+                              },
+                            ]
+                      }
+                    />
+                  </FormField>
+                </div>
               </FieldGroup>
 
-              <FieldSet className="um-source-section">
-                <FieldLegend>处理规则</FieldLegend>
-                <FieldGroup className="gap-3">
-                  {subValues.name_rewrite_rules.map((rule, index) => {
-                    const action = rule.action || 'rename'
-                    const patternError = subErrors[`rule_${index}_pattern`]
-                    return (
-                      <FieldSet className="um-source-rule" key={index}>
-                        <div className="um-source-rule-head">
-                          <span>规则 {index + 1}</span>
-                          <div className="ui-row-actions">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
-                              title="上移"
-                              aria-label="上移规则"
-                              disabled={index === 0}
-                              onClick={() => moveRule(index, index - 1)}
-                            >
-                              <ChevronUp className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
-                              title="下移"
-                              aria-label="下移规则"
-                              disabled={index === subValues.name_rewrite_rules.length - 1}
-                              onClick={() => moveRule(index, index + 1)}
-                            >
-                              <ChevronDown className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
-                              title="删除"
-                              aria-label="删除规则"
-                              onClick={() => removeRule(index)}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                        <FieldGroup className="um-source-rule-fields">
-                          <FormField label="操作" htmlFor={`sub-rule-action-${index}`}>
-                            <SimpleSelect
-                              id={`sub-rule-action-${index}`}
-                              value={action}
-                              onValueChange={(v) => updateRule(index, { action: v as NameRewriteRule['action'] })}
-                              options={[
-                                { value: 'rename', label: '节点重命名' },
-                                { value: 'exclude_protocol', label: '去除协议' },
-                                { value: 'include_node', label: '保留节点' },
-                                { value: 'exclude_node', label: '去除节点' },
-                              ]}
-                            />
-                          </FormField>
-                          <FormField label="匹配" htmlFor={`sub-rule-pattern-${index}`} error={patternError}>
-                            <Input
-                              id={`sub-rule-pattern-${index}`}
-                              className="h-[34px]"
-                              aria-label="匹配"
-                              aria-invalid={Boolean(patternError)}
-                              maxLength={256}
-                              spellCheck={false}
-                              value={rule.pattern ?? ''}
-                              onChange={(e) => updateRule(index, { pattern: e.target.value })}
-                            />
-                          </FormField>
-                          {action === 'rename' ? (
-                            <FormField label="替换为" htmlFor={`sub-rule-replacement-${index}`}>
-                              <Input
-                                id={`sub-rule-replacement-${index}`}
-                                className="h-[34px]"
-                                aria-label="替换为"
-                                maxLength={512}
-                                spellCheck={false}
-                                value={rule.replacement ?? ''}
-                                onChange={(e) => updateRule(index, { replacement: e.target.value })}
-                              />
-                            </FormField>
-                          ) : null}
-                        </FieldGroup>
-                      </FieldSet>
-                    )
-                  })}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[var(--console-muted)]">正则过滤</span>
                   <Button
                     type="button"
-                    variant="outline"
-                    className="h-[34px] gap-1.5 self-start px-3 text-[13px]"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                     disabled={subValues.name_rewrite_rules.length >= 50}
                     onClick={() => setSubValues((prev) => ({
                       ...prev,
@@ -1444,33 +1412,102 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
                     }))}
                   >
                     <Plus className="size-3.5" />
-                    {subValues.name_rewrite_rules.length >= 50 ? '已达 50 条上限' : '添加规则'}
+                    {subValues.name_rewrite_rules.length >= 50 ? '已达 50 条上限' : '添加正则'}
                   </Button>
-                </FieldGroup>
-              </FieldSet>
-
-              <Field className="um-source-section" orientation="horizontal">
-                <Switch
-                  id="sub-auto-update"
-                  checked={subValues.auto_update}
-                  onCheckedChange={(checked) => setSubValues((prev) => ({ ...prev, auto_update: checked }))}
-                />
-                <FieldLabel htmlFor="sub-auto-update">自动更新</FieldLabel>
-              </Field>
-
-              {subValues.auto_update !== false ? (
-                <FormField label="更新间隔" htmlFor="sub-update-interval" error={subErrors.update_interval}>
-                  <UpdateIntervalInput
-                    id="sub-update-interval"
-                    maxMinutes={10080}
-                    value={subValues.update_interval}
-                    onChange={(update_interval) => {
-                      setSubValues((prev) => ({ ...prev, update_interval }))
-                      clearSubError('update_interval')
-                    }}
-                  />
-                </FormField>
-              ) : null}
+                </div>
+                {subValues.name_rewrite_rules.length > 0 && (
+                  <FieldGroup className="gap-3">
+                    {subValues.name_rewrite_rules.map((rule, index) => {
+                      const action = rule.action || 'rename'
+                      const patternError = subErrors[`rule_${index}_pattern`]
+                      return (
+                        <FieldSet className="um-source-rule" key={index}>
+                          <div className="um-source-rule-head">
+                            <span>规则 {index + 1}</span>
+                            <div className="ui-row-actions">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                                title="上移"
+                                aria-label="上移规则"
+                                disabled={index === 0}
+                                onClick={() => moveRule(index, index - 1)}
+                              >
+                                <ChevronUp className="size-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                                title="下移"
+                                aria-label="下移规则"
+                                disabled={index === subValues.name_rewrite_rules.length - 1}
+                                onClick={() => moveRule(index, index + 1)}
+                              >
+                                <ChevronDown className="size-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
+                                title="删除"
+                                aria-label="删除规则"
+                                onClick={() => removeRule(index)}
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+                          <FieldGroup className="um-source-rule-fields">
+                            <FormField label="操作" htmlFor={`sub-rule-action-${index}`}>
+                              <SimpleSelect
+                                id={`sub-rule-action-${index}`}
+                                value={action}
+                                onValueChange={(v) => updateRule(index, { action: v as NameRewriteRule['action'] })}
+                                options={[
+                                  { value: 'rename', label: '节点重命名' },
+                                  { value: 'exclude_protocol', label: '去除协议' },
+                                  { value: 'include_node', label: '保留节点' },
+                                  { value: 'exclude_node', label: '去除节点' },
+                                ]}
+                              />
+                            </FormField>
+                            <FormField label="匹配" htmlFor={`sub-rule-pattern-${index}`} error={patternError}>
+                              <Input
+                                id={`sub-rule-pattern-${index}`}
+                                className="h-[34px]"
+                                aria-label="匹配"
+                                aria-invalid={Boolean(patternError)}
+                                maxLength={256}
+                                spellCheck={false}
+                                value={rule.pattern ?? ''}
+                                onChange={(e) => updateRule(index, { pattern: e.target.value })}
+                              />
+                            </FormField>
+                            {action === 'rename' ? (
+                              <FormField label="替换为" htmlFor={`sub-rule-replacement-${index}`}>
+                                <Input
+                                  id={`sub-rule-replacement-${index}`}
+                                  className="h-[34px]"
+                                  aria-label="替换为"
+                                  maxLength={512}
+                                  spellCheck={false}
+                                  value={rule.replacement ?? ''}
+                                  onChange={(e) => updateRule(index, { replacement: e.target.value })}
+                                />
+                              </FormField>
+                            ) : null}
+                          </FieldGroup>
+                        </FieldSet>
+                      )
+                    })}
+                  </FieldGroup>
+                )}
+              </div>
             </FieldGroup>
 
             <DialogFooter className="pt-2">
@@ -1577,12 +1614,19 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
               </TabsContent>
               <TabsContent value="manual" className="mt-5">
                 <FormGroup title="基本">
-                  <FormField label="名称" htmlFor="node-name" className="fm-full">
+                  <FormField label="分组" htmlFor="node-group">
+                    <GroupAutoComplete
+                      id="node-group"
+                      value={String(nodeValues.group ?? '')}
+                      onChange={(group) => setNodeField('group', group)}
+                      options={groupOptions}
+                    />
+                  </FormField>
+                  <FormField label="名称" htmlFor="node-name">
                     <Input
                       id="node-name"
                       className="h-[34px]"
                       aria-label="名称"
-                      placeholder="留空默认使用地址或协议名"
                       value={String(nodeValues.name ?? '')}
                       onChange={(e) => setNodeField('name', e.target.value)}
                     />
@@ -1594,14 +1638,6 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
                       value={nodeProtocol}
                       onValueChange={handleProtocolChange}
                       options={toProtocolOptions(EXTERNAL_NODE_PROTOCOL_TYPES)}
-                    />
-                  </FormField>
-                  <FormField label="分组" htmlFor="node-group">
-                    <GroupAutoComplete
-                      id="node-group"
-                      value={String(nodeValues.group ?? '')}
-                      onChange={(group) => setNodeField('group', group)}
-                      options={groupOptions}
                     />
                   </FormField>
                   <FormField label="地址" htmlFor="node-address" error={nodeErrors.address}>
@@ -1751,7 +1787,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
 
                   {nodeProtocol === 'snell' && (
                     <>
-                      <FormField label="PSK" htmlFor="node-psk" error={nodeErrors.psk}>
+                      <FormField label="密码" htmlFor="node-psk" error={nodeErrors.psk}>
                         <Input
                           id="node-psk"
                           className="h-[34px]"

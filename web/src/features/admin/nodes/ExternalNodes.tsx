@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { errMsg, listCustomNodes } from '../../../lib/api'
 import type { CustomNode } from '../../../lib/api'
 import { CustomNodesPanel } from '../access/CustomNodesPanel'
-import { PageHeader } from '../../../components/PageShell'
 import '../../../styles/users.css'
 
 // ExternalNodes manages third-party subscriptions and hand-added nodes that
@@ -44,8 +43,7 @@ export default function ExternalNodes() {
 
   return (
     <div className="um-page">
-      <PageHeader title="节点" />
-      <CustomNodesPanel nodes={nodes} loading={loading} error={error} onNodesChange={load} />
+      <CustomNodesPanel title="节点" nodes={nodes} loading={loading} error={error} onNodesChange={load} />
     </div>
   )
 }

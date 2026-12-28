@@ -48,6 +48,7 @@ describe('subscription sync feedback', () => {
     }
     vi.mocked(listCustomNodeSubscriptions).mockResolvedValue([source])
     render(<CustomNodesPanel nodes={[]} loading={false} onNodesChange={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /^订阅源/ }))
     const label = await screen.findByText('部分成功')
     expect(label.className).toContain('is-warn')
     expect(screen.queryByText('同步失败')).toBeNull()
@@ -73,6 +74,7 @@ describe('subscription sync feedback', () => {
     }
     vi.mocked(listCustomNodeSubscriptions).mockResolvedValue([source])
     render(<CustomNodesPanel nodes={[]} loading={false} onNodesChange={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /^订阅源/ }))
     expect((await screen.findByText(label)).className).toContain(tone)
   })
 
@@ -92,6 +94,7 @@ describe('subscription sync feedback', () => {
     const warning = vi.spyOn(message, 'warning')
     const success = vi.spyOn(message, 'success')
     render(<CustomNodesPanel nodes={[]} loading={false} onNodesChange={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /^订阅源/ }))
     fireEvent.click(await screen.findByRole('button', { name: '同步 Source' }))
     await waitFor(() => expect(syncCustomNodeSubscription).toHaveBeenCalledWith(1))
     if (skipped) {
@@ -114,7 +117,6 @@ afterEach(() => {
 async function showNodes(nodes: CustomNode[] = []) {
   render(<CustomNodesPanel nodes={nodes} loading={false} onNodesChange={vi.fn()} />)
   await waitFor(() => expect(listCustomNodeSubscriptions).toHaveBeenCalledOnce())
-  fireEvent.click(screen.getByRole('tab', { name: /^节点/ }))
 }
 
 async function select(label: string | RegExp, option: string) {
@@ -225,6 +227,7 @@ describe('subscription editor', () => {
   it('saves ordered processing rules and the automatic update setting', async () => {
     vi.mocked(createCustomNodeSubscription).mockResolvedValue({ subscription: {} as CustomNodeSubscription, sync: { created: 0, updated: 0, deleted: 0, total: 0, skipped: 0, filtered: 0 } })
     render(<CustomNodesPanel nodes={[]} loading={false} onNodesChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^订阅源/ }))
     fireEvent.click(screen.getByRole('button', { name: '新增订阅' }))
     fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: '测试订阅' } })
     fireEvent.change(screen.getByLabelText(/^订阅链接/), { target: { value: 'https://provider.example.com/sub' } })
@@ -246,6 +249,7 @@ describe('subscription editor', () => {
       sync: { created: 0, updated: 0, deleted: 0, total: 0, skipped: 0, filtered: 0 },
     })
     render(<CustomNodesPanel nodes={[]} loading={false} onNodesChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^订阅源/ }))
     fireEvent.click(screen.getByRole('button', { name: '新增订阅' }))
     fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: '定时订阅' } })
     fireEvent.change(screen.getByLabelText(/^订阅链接/), { target: { value: 'https://provider.example.com/sub' } })

@@ -371,12 +371,13 @@
 .um-quota-cycle { flex: 1 1 auto; min-width: 0; }
 .um-quota-day { flex: 0 0 116px; }
 .um-quota-exceeded, .um-quota-exceeded small { color: var(--console-error); }
-.um-node-m-list { overflow: hidden; }
-.um-node-m-row { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; cursor: pointer; }
+.um-node-m-list { --um-node-m-row-h: 64px; overflow: hidden; }
+.um-node-m-scroll { max-height: min(calc(var(--um-node-m-row-h) * 8), calc(100dvh - 190px)); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.um-node-m-row { display: flex; flex-direction: column; justify-content: center; gap: 4px; height: var(--um-node-m-row-h); padding: 0 14px; cursor: pointer; box-sizing: border-box; }
 .um-node-m-row + .um-node-m-row { border-top: 1px solid var(--console-border); }
 .um-node-m-row:hover { background: var(--console-surface); }
-.um-node-m-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.um-node-m-head { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 20px; }
 .um-node-m-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .um-node-m-actions { margin-left: auto; flex: none; }
-.um-node-m-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--console-muted); min-width: 0; }
+.um-node-m-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; line-height: 18px; color: var(--console-muted); min-width: 0; }
 .um-node-m-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--console-faint); }

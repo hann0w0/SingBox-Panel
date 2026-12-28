@@ -8,14 +8,14 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Link2,
   Pencil,
   Plus,
   RotateCw,
-  Search,
   Trash2,
   X,
 } from 'lucide-react'
-import { Pills, Status, StatusDetail } from '../../../components/PageShell'
+import { PageHeader, Status, StatusDetail } from '../../../components/PageShell'
 import { RegionFlag, regionCodeFromFlag, removeRegionFlag } from '../../../components/RegionFlag'
 import { RequestState } from '../../../components/RequestState'
 import {
@@ -413,7 +413,8 @@ const DEFAULT_NODE_FORM: NodeFormValues = {
   group: '',
 }
 
-export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
+export function CustomNodesPanel({ title = '节点', nodes, loading, error, onNodesChange }: {
+  title?: string
   nodes: CustomNode[]
   loading: boolean
   error?: string | null
@@ -427,8 +428,8 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
   const [nodeValues, setNodeValues] = useState<NodeFormValues>(DEFAULT_NODE_FORM)
   const [nodeErrors, setNodeErrors] = useState<Record<string, string>>({})
   const [selectedGroup, setSelectedGroup] = useState<string>()
-  const [nodeSearch, setNodeSearch] = useState('')
-  const [section, setSection] = useState<'subscriptions' | 'nodes'>('subscriptions')
+  const [groupFilterOpen, setGroupFilterOpen] = useState(false)
+  const [subsListOpen, setSubsListOpen] = useState(false)
   const [detailNode, setDetailNode] = useState<CustomNode | null>(null)
   const [revealDetailSecrets, setRevealDetailSecrets] = useState(false)
   const openDetailNode = (node: CustomNode) => {
@@ -861,27 +862,25 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
     }
   }
 
-  // Keep group filtering accessible above the table.
+  // Integrated group filter options shown inside the card's 分组 header popover.
   const groupFilterOptions = useMemo(() => {
-    const opts = [
+    const opts: { label: string; value: string }[] = [
       { label: '全部分组', value: ALL_GROUPS_SENTINEL },
-      ...groupOptions.map((g) => ({ label: g.label, value: g.value })),
+      ...groupOptions.map((g) => ({ label: g.value, value: g.value })),
     ]
-    const ungrouped = nodes.filter((n) => !(n.group || '').trim()).length
-    if (ungrouped > 0) opts.push({ label: `未分组 · ${ungrouped}`, value: '__none__' })
+    if (nodes.some((n) => !(n.group || '').trim())) {
+      opts.push({ label: '未分组', value: '__none__' })
+    }
     return opts
   }, [groupOptions, nodes])
 
   const filteredNodes = useMemo(() => {
-    const query = nodeSearch.trim().toLocaleLowerCase()
+    if (!selectedGroup) return nodes
     return nodes.filter((node) => {
       const group = (node.group || '').trim()
-      const groupMatches = !selectedGroup || (group ? group === selectedGroup : selectedGroup === '__none__')
-      if (!groupMatches || !query) return groupMatches
-      return [node.name, removeRegionFlag(node.name), node.address, node.detail?.address, node.protocol]
-        .some((value) => typeof value === 'string' && value.toLocaleLowerCase().includes(query))
+      return group ? group === selectedGroup : selectedGroup === '__none__'
     })
-  }, [nodeSearch, nodes, selectedGroup])
+  }, [nodes, selectedGroup])
 
   const detailParams = useMemo(() => {
     if (!detailNode) return []
@@ -956,50 +955,49 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
       : <Status tone="off">待同步</Status>
   }
 
-  const nodeFilters = (
-    <>
-      {selectedGroup || nodeSearch.trim() ? <span className="um-filter-count mono">{filteredNodes.length} / {nodes.length}</span> : null}
-      <SimpleSelect
-        value={selectedGroup ?? ALL_GROUPS_SENTINEL}
-        onValueChange={(v) => setSelectedGroup(v === ALL_GROUPS_SENTINEL ? undefined : v)}
-        options={groupFilterOptions}
-        placeholder="全部分组"
-        aria-label="按分组筛选"
-        className="um-filter-group"
-      />
-      <span className="ui-input-affix-wrapper um-filter-search h-[34px]">
-        <span className="ui-input-prefix"><Search className="size-3.5" /></span>
-        <Input
-          className="ui-input h-auto border-0 bg-transparent shadow-none focus-visible:ring-0"
-          value={nodeSearch}
-          onChange={(event) => setNodeSearch(event.target.value)}
-          placeholder="搜索节点"
-          aria-label="搜索节点"
-        />
-        {nodeSearch ? (
-          <button
-            type="button"
-            aria-label="清空"
-            className="ui-input-clear"
-            onClick={() => setNodeSearch('')}
-          >
-            <X size={14} />
-          </button>
-        ) : null}
-      </span>
-    </>
-  )
-
-  const addButton = section === 'subscriptions' ? (
-    <Button className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={openSubscriptionCreate}>
-      <Plus className="size-3.5" />
-      新增订阅
-    </Button>
-  ) : (
-    <Button className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={openNodeCreate}>
-      <Plus className="size-3.5" />
-      新增节点
-    </Button>
+  const activeGroupLabel = selectedGroup === '__none__' ? '未分组' : selectedGroup
+  const groupHeaderFilter = (
+    <Popover open={groupFilterOpen} onOpenChange={setGroupFilterOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="按分组筛选"
+          className={cn(
+            'inline-flex max-w-full items-center gap-1 rounded px-1.5 py-0.5 -ml-1.5 text-xs font-medium transition-colors cursor-pointer hover:bg-[var(--console-border)]/45 hover:text-[var(--console-ink)]',
+            activeGroupLabel ? 'text-[var(--console-ink)]' : 'text-[var(--console-muted)]',
+          )}
+        >
+          <span className="truncate">{activeGroupLabel ? `分组 · ${activeGroupLabel}` : '分组'}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-40 p-1">
+        <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto" role="listbox" aria-label="分组筛选">
+          {groupFilterOptions.map((opt) => {
+            const isSelected = opt.value === ALL_GROUPS_SENTINEL ? !selectedGroup : selectedGroup === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                className={cn(
+                  'flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer hover:bg-[var(--console-surface)]',
+                  isSelected ? 'bg-[var(--console-surface)] font-medium text-[var(--console-ink)]' : 'text-[var(--console-muted)]',
+                )}
+                onClick={() => {
+                  setSelectedGroup(opt.value === ALL_GROUPS_SENTINEL ? undefined : opt.value)
+                  setGroupFilterOpen(false)
+                }}
+              >
+                <Check className={cn('size-3.5 shrink-0', isSelected ? 'opacity-100' : 'opacity-0')} />
+                <span className="truncate">{opt.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 
   const handleProtocolChange = (protocol: string) => {
@@ -1055,83 +1053,41 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
 
   return (
     <>
-      <Pills
-        label="节点视图"
-        active={section}
-        onChange={(key) => setSection(key as 'subscriptions' | 'nodes')}
-        items={[
-          { key: 'subscriptions', label: '订阅源', count: subscriptions.length },
-          { key: 'nodes', label: '节点', count: nodes.length },
-        ]}
-        actions={section === 'nodes' && nodes.length > 0 ? <>{nodeFilters}{addButton}</> : addButton}
-      />
-      {section === 'subscriptions' ? (
-        <RequestState loading={subscriptionsLoading} error={subscriptionsError} hasData={subscriptions.length > 0} empty={!subscriptionsLoading && !subscriptionsError && subscriptions.length === 0} emptyDescription="暂无订阅源" onRetry={loadSubscriptions}>
-          <div
-            className="overflow-auto rounded-[var(--app-radius)] border border-[var(--console-border)] bg-[var(--console-container)]"
-            style={subscriptions.length > MAX_VISIBLE_SUBSCRIPTIONS ? { maxHeight: SUBSCRIPTION_TABLE_SCROLL_HEIGHT } : undefined}
-          >
-            <Table className="um-table min-w-[720px]">
-              <TableHeader>
-                <TableRow className="border-b border-[var(--console-border)] bg-[var(--console-surface)] hover:bg-[var(--console-surface)]">
-                  <TableHead className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">名称</TableHead>
-                  <TableHead className="h-10 w-[140px] px-4 text-xs font-medium text-[var(--console-muted)]">分组</TableHead>
-                  <TableHead className="h-10 w-[80px] px-4 text-xs font-medium text-[var(--console-muted)]">节点</TableHead>
-                  <TableHead className="h-10 w-[110px] px-4 text-xs font-medium text-[var(--console-muted)]">状态</TableHead>
-                  <TableHead className="h-10 w-[130px] px-4 text-xs font-medium text-[var(--console-muted)]">最近同步</TableHead>
-                  <TableHead className="h-10 w-[112px] px-4 text-right text-xs font-medium text-[var(--console-muted)]">
-                    <span className="sr-only">操作</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {subscriptions.length === 0 ? (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={6} className="h-24 text-center text-[13px] text-[var(--console-faint)]">
-                      暂无订阅源
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  subscriptions.map((subscription) => (
-                    <TableRow key={subscription.id} className="border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70">
-                      <TableCell className="max-w-[260px] truncate px-4 py-3">
-                        <span className="um-strong" title={subscription.url}>{subscription.name}</span>
-                      </TableCell>
-                      <TableCell className="max-w-[140px] truncate px-4 py-3">
-                        {subscription.group?.trim() ? <span className="muted">{subscription.group}</span> : <span className="faint">—</span>}
-                      </TableCell>
-                      <TableCell className="px-4 py-3">
-                        <span className="mono">{subscription.node_count}</span>
-                      </TableCell>
-                      <TableCell className="px-4 py-3">{subscriptionStatus(subscription)}</TableCell>
-                      <TableCell className="px-4 py-3">
-                        <span className="mono muted" title={subscription.last_sync_at ? formatDateTime(subscription.last_sync_at) : undefined}>
-                          {syncLabel(subscription)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 text-right">{subscriptionActions(subscription)}</TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </RequestState>
-      ) : (
-        <RequestState loading={loading} error={error} hasData={nodes.length > 0} empty={!loading && !error && nodes.length === 0} emptyDescription="暂无节点" onRetry={onNodesChange}>
-          {isMd ? (
-            <div
-              className="overflow-auto rounded-[var(--app-radius)] border border-[var(--console-border)] bg-[var(--console-container)]"
-              style={filteredNodes.length > 20 ? { maxHeight: 560 } : undefined}
+      <PageHeader
+        title={title}
+        actions={
+          <>
+            <Button
+              variant="outline"
+              className="h-[34px] gap-1.5 px-3 text-[13px]"
+              onClick={() => setSubsListOpen(true)}
             >
-              <Table className="um-table min-w-[900px] table-fixed">
-                <TableHeader>
-                  <TableRow className="border-b border-[var(--console-border)] bg-[var(--console-surface)] hover:bg-[var(--console-surface)]">
-                    <TableHead className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">名称</TableHead>
-                    <TableHead className="h-10 w-[160px] px-4 text-xs font-medium text-[var(--console-muted)]">分组</TableHead>
-                    <TableHead className="h-10 w-[110px] px-4 text-xs font-medium text-[var(--console-muted)]">类型</TableHead>
-                    <TableHead className="h-10 w-[220px] px-4 text-xs font-medium text-[var(--console-muted)]">地址</TableHead>
-                    <TableHead className="h-10 w-[112px] px-4 text-right text-xs font-medium text-[var(--console-muted)]">
+              <Link2 className="size-3.5" />
+              订阅源
+            </Button>
+            <Button className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={openNodeCreate}>
+              <Plus className="size-3.5" />
+              新增节点
+            </Button>
+          </>
+        }
+      />
+
+      <RequestState loading={loading} error={error} hasData={nodes.length > 0} empty={!loading && !error && nodes.length === 0} emptyDescription="暂无节点" onRetry={onNodesChange}>
+          {isMd ? (
+            <div className="overflow-hidden rounded-[var(--app-radius)] border border-[var(--console-border)] bg-[var(--console-container)]">
+              <Table
+                className="um-table min-w-[820px] table-fixed"
+                containerClassName={filteredNodes.length > 10 ? 'overflow-auto' : undefined}
+                containerStyle={filteredNodes.length > 10 ? { maxHeight: 'min(560px, calc(100vh - 200px))' } : undefined}
+              >
+                <TableHeader className="sticky top-0 z-10 bg-[var(--console-surface)] shadow-[inset_0_-1px_0_var(--console-border)]">
+                  <TableRow className="border-b-0 bg-[var(--console-surface)] hover:bg-[var(--console-surface)]">
+                    <TableHead className="h-10 w-[28%] bg-[var(--console-surface)] px-4 text-xs font-medium text-[var(--console-muted)]">名称</TableHead>
+                    <TableHead className="h-10 w-[16%] bg-[var(--console-surface)] px-4 text-xs font-medium text-[var(--console-muted)]">{groupHeaderFilter}</TableHead>
+                    <TableHead className="h-10 w-[14%] bg-[var(--console-surface)] px-4 text-xs font-medium text-[var(--console-muted)]">类型</TableHead>
+                    <TableHead className="h-10 w-[30%] bg-[var(--console-surface)] px-4 text-xs font-medium text-[var(--console-muted)]">地址</TableHead>
+                    <TableHead className="h-10 w-[12%] bg-[var(--console-surface)] px-4 text-right text-xs font-medium text-[var(--console-muted)]">
                       <span className="sr-only">操作</span>
                     </TableHead>
                   </TableRow>
@@ -1140,7 +1096,7 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
                   {filteredNodes.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
                       <TableCell colSpan={5} className="h-24 text-center text-[13px] text-[var(--console-faint)]">
-                        {nodeSearch.trim() || selectedGroup ? '没有匹配的节点' : '暂无节点'}
+                        {selectedGroup ? '没有匹配的节点' : '暂无节点'}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -1289,43 +1245,133 @@ export function CustomNodesPanel({ nodes, loading, error, onNodesChange }: {
             </div>
           ) : (
             <div className="ui-card um-node-m-list">
-              {filteredNodes.length === 0 ? (
-                <div className="ui-empty">{nodeSearch.trim() || selectedGroup ? '没有匹配的节点' : '暂无节点'}</div>
-              ) : filteredNodes.map((n) => {
-                const key = n.link && n.link.trim() ? protocolOf(n.link) : n.protocol
-                const address = nodeAddress(n)
-                return (
-                  <div key={n.id} className="um-node-m-row" onClick={(event) => {
-                    const target = event.target as HTMLElement
-                    if (target.closest('.custom-node-row-action, button, input')) return
-                    openDetailNode(n)
-                  }}>
-                    <div className="um-node-m-head">
-                      <span className="um-strong um-node-m-name">{n.name || '未命名节点'}</span>
-                      <span className="ui-tag">{nodeTypeLabel[key] || key || '-'}</span>
-                      <span className="ui-row-actions custom-node-row-action um-node-m-actions">
-                        <Button size="icon-sm" variant="ghost" className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]" title="详情" aria-label={`查看 ${n.name || '节点'}`} onClick={() => openDetailNode(n)}>
-                          <Eye className="size-3.5" />
-                        </Button>
-                        <Button size="icon-sm" variant="ghost" className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]" disabled={!!n.subscription_id} title={n.subscription_id ? '由外部订阅托管，无法直接编辑' : '编辑'} aria-label={`编辑 ${n.name || '节点'}`} onClick={() => openNodeEdit(n)}>
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button size="icon-sm" variant="ghost" className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]" title="删除" aria-label={`删除 ${n.name || '节点'}`} onClick={() => setDeletingNode(n)}>
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </span>
+              <div className="flex items-center border-b border-[var(--console-border)] bg-[var(--console-surface)] px-3.5 py-2">
+                {groupHeaderFilter}
+              </div>
+              <div className="um-node-m-scroll">
+                {filteredNodes.length === 0 ? (
+                  <div className="ui-empty">{selectedGroup ? '没有匹配的节点' : '暂无节点'}</div>
+                ) : filteredNodes.map((n) => {
+                  const key = n.link && n.link.trim() ? protocolOf(n.link) : n.protocol
+                  const address = nodeAddress(n)
+                  return (
+                    <div key={n.id} className="um-node-m-row" onClick={(event) => {
+                      const target = event.target as HTMLElement
+                      if (target.closest('.custom-node-row-action, button, input')) return
+                      openDetailNode(n)
+                    }}>
+                      <div className="um-node-m-head">
+                        <span className="um-strong um-node-m-name">{n.name || '未命名节点'}</span>
+                        <span className="ui-tag">{nodeTypeLabel[key] || key || '-'}</span>
+                        <span className="ui-row-actions custom-node-row-action um-node-m-actions">
+                          <Button size="icon-sm" variant="ghost" className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]" title="详情" aria-label={`查看 ${n.name || '节点'}`} onClick={() => openDetailNode(n)}>
+                            <Eye className="size-3.5" />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]" disabled={!!n.subscription_id} title={n.subscription_id ? '由外部订阅托管，无法直接编辑' : '编辑'} aria-label={`编辑 ${n.name || '节点'}`} onClick={() => openNodeEdit(n)}>
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]" title="删除" aria-label={`删除 ${n.name || '节点'}`} onClick={() => setDeletingNode(n)}>
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </span>
+                      </div>
+                      <div className="um-node-m-meta">
+                        <span>{n.group?.trim() || '未分组'}</span>
+                        {address ? <span className="mono um-node-m-addr">{address}</span> : null}
+                      </div>
                     </div>
-                    <div className="um-node-m-meta">
-                      <span>{n.group?.trim() || '未分组'}</span>
-                      {address ? <span className="mono um-node-m-addr">{address}</span> : null}
-                    </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
             </div>
           )}
-        </RequestState>
-      )}
+      </RequestState>
+
+      {/* Subscriptions Manager Dialog (aligned with DomainsPage DNS 账号 Dialog) */}
+      <Dialog open={subsListOpen} onOpenChange={setSubsListOpen}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[680px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">订阅源</DialogTitle>
+          </DialogHeader>
+          <RequestState
+            loading={subscriptionsLoading}
+            error={subscriptionsError}
+            hasData={subscriptions.length > 0}
+            empty={false}
+            onRetry={loadSubscriptions}
+          >
+            <div className="overflow-hidden rounded-[var(--app-radius-pop)] border border-[var(--console-border)]">
+              <Table
+                className="um-table min-w-[560px]"
+                containerClassName={subscriptions.length > MAX_VISIBLE_SUBSCRIPTIONS ? 'overflow-auto' : undefined}
+                containerStyle={subscriptions.length > MAX_VISIBLE_SUBSCRIPTIONS ? { maxHeight: SUBSCRIPTION_TABLE_SCROLL_HEIGHT } : undefined}
+              >
+                <TableHeader className="sticky top-0 z-10 bg-[var(--console-surface)] shadow-[inset_0_-1px_0_var(--console-border)]">
+                  <TableRow className="border-b-0 bg-[var(--console-surface)] hover:bg-[var(--console-surface)]">
+                    <TableHead className="h-9 bg-[var(--console-surface)] px-3 text-xs font-medium text-[var(--console-muted)]">名称</TableHead>
+                    <TableHead className="h-9 w-[100px] bg-[var(--console-surface)] px-3 text-xs font-medium text-[var(--console-muted)]">分组</TableHead>
+                    <TableHead className="h-9 w-[64px] bg-[var(--console-surface)] px-3 text-xs font-medium text-[var(--console-muted)]">节点</TableHead>
+                    <TableHead className="h-9 w-[96px] bg-[var(--console-surface)] px-3 text-xs font-medium text-[var(--console-muted)]">状态</TableHead>
+                    <TableHead className="h-9 w-[116px] bg-[var(--console-surface)] px-3 text-xs font-medium text-[var(--console-muted)]">最近同步</TableHead>
+                    <TableHead className="h-9 w-[104px] bg-[var(--console-surface)] px-3 text-right text-xs font-medium text-[var(--console-muted)]">
+                      <span className="sr-only">操作</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {subscriptions.length === 0 ? (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={6} className="h-20 text-center text-[13px] text-[var(--console-faint)]">
+                        暂无订阅源
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    subscriptions.map((subscription) => (
+                      <TableRow key={subscription.id} className="border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70">
+                        <TableCell className="max-w-[200px] truncate px-3 py-2.5">
+                          <button
+                            type="button"
+                            className="um-strong cursor-pointer text-left hover:underline"
+                            title={subscription.url}
+                            onClick={() => {
+                              setSelectedGroup(subscription.group?.trim() || '__none__')
+                              setSubsListOpen(false)
+                            }}
+                          >
+                            {subscription.name}
+                          </button>
+                        </TableCell>
+                        <TableCell className="max-w-[100px] truncate px-3 py-2.5">
+                          {subscription.group?.trim() ? <span className="muted">{subscription.group}</span> : <span className="faint">—</span>}
+                        </TableCell>
+                        <TableCell className="px-3 py-2.5">
+                          <span className="mono">{subscription.node_count}</span>
+                        </TableCell>
+                        <TableCell className="px-3 py-2.5">{subscriptionStatus(subscription)}</TableCell>
+                        <TableCell className="px-3 py-2.5">
+                          <span className="mono muted text-xs" title={subscription.last_sync_at ? formatDateTime(subscription.last_sync_at) : undefined}>
+                            {syncLabel(subscription)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="px-3 py-2.5 text-right">{subscriptionActions(subscription)}</TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </RequestState>
+          <DialogFooter className="sm:justify-between">
+            <Button className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={openSubscriptionCreate}>
+              <Plus className="size-3.5" />
+              新增订阅
+            </Button>
+            <Button variant="outline" onClick={() => setSubsListOpen(false)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 订阅弹窗 */}
       <Dialog open={subscriptionOpen} onOpenChange={setSubscriptionOpen}>

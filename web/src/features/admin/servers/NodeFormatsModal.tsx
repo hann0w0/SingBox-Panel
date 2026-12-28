@@ -27,7 +27,7 @@ import '../../../styles/forms.css'
 export function NodeFormatsExportModal({ serverId, open, onCancel }: { serverId: number; open: boolean; onCancel: () => void }) {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel() }}>
-      <DialogContent className="fm-modal gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[800px]">
+      <DialogContent className="fm-modal gap-4 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-4 sm:max-w-[800px] sm:gap-5 sm:p-6">
         <DialogHeader>
           <DialogTitle className="text-[15px] font-semibold">导出节点</DialogTitle>
         </DialogHeader>
@@ -221,7 +221,7 @@ export function NodeFormatsModalContent({ data }: { data: NodeFormats }) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 gap-1 px-2 text-xs"
+                    className="fm-node-detail-btn h-7 gap-1 px-2 text-xs text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                     aria-label={`查看 ${displayTag} 详情`}
                     onClick={() => setDetailItem(item)}
                   >
@@ -243,8 +243,8 @@ export function NodeFormatsModalContent({ data }: { data: NodeFormats }) {
                   ) : (
                     <Tooltip key={button.key}>
                       <TooltipTrigger asChild>
-                        <span className="inline-flex">
-                          <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs" disabled>
+                        <span className="fm-node-copy-disabled inline-flex">
+                          <Button variant="outline" size="sm" className="h-7 w-full gap-1 px-2.5 text-xs" disabled>
                             <Copy className="size-3.5" />
                             {button.label}
                           </Button>
@@ -293,7 +293,7 @@ export function NodeFormatsModalContent({ data }: { data: NodeFormats }) {
               </dl>
             </div>
           )}
-          <DialogFooter className="w-full sm:justify-between">
+          <DialogFooter className="w-full justify-between">
             <Button
               variant="outline"
               size="sm"

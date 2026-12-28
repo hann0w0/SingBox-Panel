@@ -1361,7 +1361,7 @@ export function CustomNodesPanel({ title = '节点', nodes, loading, error, onNo
               </Table>
             </div>
           </RequestState>
-          <DialogFooter className="sm:justify-between">
+          <DialogFooter className="justify-between">
             <Button className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={openSubscriptionCreate}>
               <Plus className="size-3.5" />
               新增订阅

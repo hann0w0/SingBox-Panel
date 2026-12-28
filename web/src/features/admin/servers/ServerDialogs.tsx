@@ -248,7 +248,7 @@ export function ConfigEditorModal({
             onChange={onText}
           />
         )}
-        <DialogFooter className={resetBtn ? 'w-full sm:justify-between' : undefined}>
+        <DialogFooter className={resetBtn ? 'w-full justify-between' : undefined}>
           {resetBtn ? <div>{resetBtn}</div> : null}
           <div className="flex justify-end gap-2">
             {preview ? (

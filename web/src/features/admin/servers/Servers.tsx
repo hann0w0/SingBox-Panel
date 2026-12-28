@@ -275,7 +275,7 @@ export default function Servers() {
     setEditing(s)
     // Reset first so fields the previous target had do not leak in.
     form.resetFields()
-    form.setFieldsValue({ name: s.name, address: s.address, remark: s.remark, traffic_reset_day: s.traffic_reset_day ?? 1 })
+    form.setFieldsValue({ name: s.name, remark: s.remark })
     setOpen(true)
   }
 
@@ -631,18 +631,12 @@ export default function Servers() {
         onCancel={() => setOpen(false)}
         confirmLoading={saving}
       >
-        <Form form={form} layout="vertical" initialValues={{ traffic_reset_day: 1 }} onFinish={onSubmit}>
+        <Form form={form} layout="vertical" onFinish={onSubmit}>
           <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="address" label="域名">
             <Input />
           </Form.Item>
           <Form.Item name="remark" label="备注">
             <Input />
-          </Form.Item>
-          <Form.Item name="traffic_reset_day" label="流量重置日" rules={[{ required: true }]}>
-            <Select options={Array.from({ length: 31 }, (_, index) => ({ value: index + 1, label: `每月 ${index + 1} 日` }))} />
           </Form.Item>
         </Form>
       </Modal>

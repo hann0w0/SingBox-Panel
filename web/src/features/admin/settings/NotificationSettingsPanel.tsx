@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Send } from 'lucide-react'
-import { Alert, Button, Input, Switch, message } from '../../../components/kit'
+import { Alert } from '../../../components/ui/alert'
+import { Button } from '../../../components/ui/button'
+import { Input } from '../../../components/ui/input'
+import { Switch } from '../../../components/ui/switch'
+import { Textarea } from '../../../components/ui/textarea'
+import { message } from '../../../components/ui/toast'
 import {
   errMsg,
   getNotificationSettings,
@@ -210,11 +215,16 @@ export default function NotificationSettingsPanel() {
         <div className="settings-row">
           <Alert
             className="settings-notify-alert"
-            type="error"
+            variant="destructive"
             showIcon
-            message={loadError}
-            action={<Button size="small" type="text" onClick={() => void load()}>重试</Button>}
-          />
+            action={
+              <Button type="button" size="sm" variant="ghost" onClick={() => void load()}>
+                重试
+              </Button>
+            }
+          >
+            {loadError}
+          </Alert>
         </div>
       )}
 
@@ -227,10 +237,10 @@ export default function NotificationSettingsPanel() {
               </div>
               <div className="settings-actions">
                 <Switch
-                  size="small"
+                  size="sm"
                   checked={telegramEnabled}
                   aria-label="Telegram 通知开关"
-                  onChange={setTelegramEnabled}
+                  onCheckedChange={setTelegramEnabled}
                 />
               </div>
             </div>
@@ -239,6 +249,7 @@ export default function NotificationSettingsPanel() {
                 <label className="settings-notify-field">
                   <span>Bot Token</span>
                   <Input
+                    className="h-[34px]"
                     type="password"
                     autoComplete="off"
                     value={telegramBotToken}
@@ -249,6 +260,7 @@ export default function NotificationSettingsPanel() {
                 <label className="settings-notify-field">
                   <span>Chat ID</span>
                   <Input
+                    className="h-[34px]"
                     value={telegramChatID}
                     onChange={(e) => setTelegramChatID(e.target.value)}
                     placeholder="-1001234567890"
@@ -257,6 +269,7 @@ export default function NotificationSettingsPanel() {
                 <label className="settings-notify-field settings-notify-field-wide">
                   <span>API 地址（可选）</span>
                   <Input
+                    className="h-[34px]"
                     value={telegramAPIBase}
                     onChange={(e) => setTelegramAPIBase(e.target.value)}
                     placeholder="https://api.telegram.org"
@@ -273,10 +286,10 @@ export default function NotificationSettingsPanel() {
               </div>
               <div className="settings-actions">
                 <Switch
-                  size="small"
+                  size="sm"
                   checked={webhookEnabled}
                   aria-label="Webhook 通知开关"
-                  onChange={setWebhookEnabled}
+                  onCheckedChange={setWebhookEnabled}
                 />
               </div>
             </div>
@@ -285,6 +298,7 @@ export default function NotificationSettingsPanel() {
                 <label className="settings-notify-field settings-notify-field-wide">
                   <span>Webhook URL</span>
                   <Input
+                    className="h-[34px]"
                     value={webhookURL}
                     onChange={(e) => setWebhookURL(e.target.value)}
                     placeholder="https://example.com/webhook"
@@ -293,6 +307,7 @@ export default function NotificationSettingsPanel() {
                 <label className="settings-notify-field settings-notify-field-wide">
                   <span>签名密钥（可选）</span>
                   <Input
+                    className="h-[34px]"
                     type="password"
                     autoComplete="off"
                     value={webhookSecret}
@@ -312,7 +327,7 @@ export default function NotificationSettingsPanel() {
               <div className="settings-notify-inline-num">
                 <Input
                   aria-label="离线告警宽限期（分钟）"
-                  className="settings-notify-num"
+                  className="settings-notify-num h-[34px]"
                   inputMode="numeric"
                   value={offlineGraceMinutes}
                   onChange={(e) => setOfflineGraceMinutes(e.target.value)}
@@ -330,7 +345,7 @@ export default function NotificationSettingsPanel() {
               <div className="settings-notify-inline-num">
                 <Input
                   aria-label="线路告警宽限期（分钟）"
-                  className="settings-notify-num"
+                  className="settings-notify-num h-[34px]"
                   inputMode="numeric"
                   value={latencyGraceMinutes}
                   onChange={(e) => setLatencyGraceMinutes(e.target.value)}
@@ -348,7 +363,7 @@ export default function NotificationSettingsPanel() {
               <div className="settings-notify-inline-num">
                 <Input
                   aria-label="流量告警阈值"
-                  className="settings-notify-num"
+                  className="settings-notify-num h-[34px]"
                   inputMode="numeric"
                   value={trafficThreshold}
                   onChange={(e) => setTrafficThreshold(e.target.value)}
@@ -374,7 +389,7 @@ export default function NotificationSettingsPanel() {
                 ))}
               </div>
             </div>
-            <Input.TextArea
+            <Textarea
               aria-label="信息模板"
               rows={5}
               className="mono"
@@ -387,15 +402,19 @@ export default function NotificationSettingsPanel() {
           <div className="settings-card-foot">
             <div className="settings-actions">
               <Button
-                icon={<Send size={14} />}
+                type="button"
+                variant="outline"
+                className="h-[34px] gap-1.5 px-3.5 text-[13px]"
                 loading={testing}
                 disabled={saving || (!telegramEnabled && !webhookEnabled)}
                 onClick={() => void onTest()}
               >
+                <Send className="size-3.5" />
                 测试发送
               </Button>
               <Button
-                type="primary"
+                type="button"
+                className="h-[34px] px-3.5 text-[13px]"
                 loading={saving}
                 disabled={testing}
                 onClick={() => void onSave()}

@@ -1,18 +1,46 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Alert, Button, Modal, Popconfirm, Select, Tooltip, Typography, message } from '../../../components/kit'
-import { Button as UiButton } from '../../../components/ui/button'
-import { Trash2, Download, Link, UploadCloud, FileArchive, X, Tag, ArrowUpCircle, Database, Clock, RefreshCw } from 'lucide-react'
-import { cn } from '../../../lib/util'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import {
-  listPanelReleases,
+  ArrowUpCircle,
+  Check,
+  Clock,
+  Copy,
+  Database,
+  Download,
+  FileArchive,
+  Link,
+  RefreshCw,
+  Tag,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react'
+import { PageHeader, Pills, Status } from '../../../components/PageShell'
+import { RequestState } from '../../../components/RequestState'
+import { Alert } from '../../../components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../../components/ui/alert-dialog'
+import { Button } from '../../../components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../components/ui/select'
+import { message } from '../../../components/ui/toast'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../../components/ui/tooltip'
+import {
   deleteOneDriveBackup,
   downloadBackup,
   downloadOneDriveBackup,
   errMsg,
   getMaintenanceInfo,
   getOneDriveStatus,
-  pollOneDriveAuth,
   isCanceledRequest,
+  listPanelReleases,
+  pollOneDriveAuth,
   restoreBackup,
   restoreOneDriveBackup,
   selfUpdate,
@@ -21,14 +49,12 @@ import {
   type MaintenanceInfo,
   type OneDriveAuthStart,
   type OneDriveStatus,
+  type PanelRelease,
 } from '../../../lib/api'
-import { formatDuration } from '../../../lib/util'
-import { formatDateCN, formatDateTime } from '../../../lib/time'
-import { useAuth } from '../../../lib/store'
 import { updateFailureMessage, updateRestartCompleted } from '../../../lib/maintenanceUpdate'
-import { PageHeader, Pills, Status } from '../../../components/kit/Page'
-import { RequestState } from '../../../components/RequestState'
-import type { PanelRelease } from '../../../lib/api'
+import { useAuth } from '../../../lib/store'
+import { formatDateCN, formatDateTime } from '../../../lib/time'
+import { cn, copyToClipboard, formatDuration } from '../../../lib/util'
 import MonitorSettingsPanel from './MonitorSettingsPanel'
 import NotificationSettingsPanel from './NotificationSettingsPanel'
 import PanelLogsPanel from './PanelLogsPanel'
@@ -73,6 +99,14 @@ const VIEWS = [
   { key: 'logs', label: '日志' },
 ]
 
+interface ConfirmState {
+  title: string
+  description: ReactNode
+  okText: string
+  danger?: boolean
+  onConfirm: () => Promise<void>
+}
+
 export default function Settings() {
   const [view, setView] = useState<SettingsView>('general')
   const [info, setInfo] = useState<MaintenanceInfo | null>(null)
@@ -95,6 +129,9 @@ export default function Settings() {
   const [cloudSyncing, setCloudSyncing] = useState(false)
   const [cloudRestoringId, setCloudRestoringId] = useState<string | null>(null)
   const [authPending, setAuthPending] = useState<OneDriveAuthStart | null>(null)
+  const [copiedAuthCode, setCopiedAuthCode] = useState(false)
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
   const authTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const authAbort = useRef<AbortController | null>(null)
   const authGeneration = useRef(0)
@@ -102,6 +139,7 @@ export default function Settings() {
   const restartAbort = useRef<AbortController | null>(null)
   const restartGeneration = useRef(0)
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const infoLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
   const cloudLoadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
   const restoreOperationRef = useRef(false)
@@ -168,12 +206,24 @@ export default function Settings() {
       if (restartTimer.current) clearTimeout(restartTimer.current)
       restartAbort.current?.abort()
       if (redirectTimer.current) clearTimeout(redirectTimer.current)
+      if (copyTimer.current) clearTimeout(copyTimer.current)
       infoLoadRef.current.generation += 1
       infoLoadRef.current.controller?.abort()
       cloudLoadRef.current.generation += 1
       cloudLoadRef.current.controller?.abort()
     }
   }, [])
+
+  const runConfirm = async () => {
+    if (!confirmState) return
+    setConfirmBusy(true)
+    try {
+      await confirmState.onConfirm()
+      setConfirmState(null)
+    } finally {
+      setConfirmBusy(false)
+    }
+  }
 
   const doBackup = () => {
     setBacking(true)
@@ -237,15 +287,27 @@ export default function Settings() {
     }
   }
 
+  const doCopyAuthCode = async (code: string) => {
+    try {
+      await copyToClipboard(code)
+      setCopiedAuthCode(true)
+      message.success('已复制验证码')
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+      copyTimer.current = setTimeout(() => setCopiedAuthCode(false), 1800)
+    } catch (e) {
+      message.error(errMsg(e))
+    }
+  }
+
   const doCloudSync = async () => {
     setCloudSyncing(true)
     try {
       const result = await syncOneDriveBackup()
       message.success(result.message)
-      loadCloud()
+      void loadCloud()
     } catch (e) {
       message.error(errMsg(e))
-      loadCloud()
+      void loadCloud()
     } finally {
       setCloudSyncing(false)
     }
@@ -259,28 +321,31 @@ export default function Settings() {
     }
   }
 
-  const doCloudDelete = async (id: string) => {
-    try {
-      await deleteOneDriveBackup(id)
-      message.success('云端备份已删除')
-      loadCloud()
-    } catch (e) {
-      message.error(errMsg(e))
-    }
+  const requestCloudDelete = (id: string) => {
+    setConfirmState({
+      title: '删除这份云端备份？',
+      description: '删除后该云端备份文件将被移除。',
+      okText: '删除',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await deleteOneDriveBackup(id)
+          message.success('云端备份已删除')
+          void loadCloud()
+        } catch (e) {
+          message.error(errMsg(e))
+        }
+      },
+    })
   }
 
   const doCloudRestore = (id: string, name: string) => {
-    Modal.confirm({
+    setConfirmState({
       title: '从 OneDrive 恢复备份',
-      content: (
-        <>
-          <p>将用 <b>{name}</b> 覆盖全部数据，完成后面板重启。</p>
-        </>
-      ),
+      description: <>将用 <b>{name}</b> 覆盖全部数据，完成后面板重启。</>,
       okText: '确认恢复',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: async () => {
+      danger: true,
+      onConfirm: async () => {
         if (restoreOperationRef.current) return
         restoreOperationRef.current = true
         setCloudRestoringId(id)
@@ -327,13 +392,12 @@ export default function Settings() {
       message.warning('请先选择备份文件')
       return
     }
-    Modal.confirm({
+    setConfirmState({
       title: '恢复备份',
-      content: <>将用 <b>{file.name}</b> 覆盖全部数据，完成后需重新登录。</>,
+      description: <>将用 <b>{file.name}</b> 覆盖全部数据，完成后需重新登录。</>,
       okText: '确认恢复',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: async () => {
+      danger: true,
+      onConfirm: async () => {
         if (restoreOperationRef.current) return
         restoreOperationRef.current = true
         setRestoring(true)
@@ -405,15 +469,14 @@ export default function Settings() {
     const rollback = !same && order <= 0
     const force = same || rollback
     const title = same ? '重新安装当前版本' : rollback ? `回退到 ${target}` : `更新到 ${target}`
-    Modal.confirm({
+    setConfirmState({
       title,
       okText: same ? '重新安装' : rollback ? '回退' : '开始更新',
-      okButtonProps: rollback ? { danger: true } : undefined,
-      cancelText: '取消',
-      content: rollback
+      danger: rollback,
+      description: rollback
         ? <><span className="mono">{current}</span> → <b className="mono">{target}</b>。会先自动备份当前数据。</>
         : <><span className="mono">{current}</span> → <b className="mono">{target}</b>，期间面板中断数秒。</>,
-      onOk: async () => {
+      onConfirm: async () => {
         setUpdating(true)
         try {
           const before = await getMaintenanceInfo()
@@ -504,27 +567,35 @@ export default function Settings() {
           {info && !info.has_update && info.source_has_update && <Status tone="warn">有新提交</Status>}
           {info && !info.has_update && !info.source_has_update && info.latest_version && <Status tone="ok">已是最新</Status>}
           <Button
-            type="text"
-            size="small"
-            icon={<RefreshCw size={14} />}
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
             aria-label="检查更新"
-            loading={loading}
+            disabled={loading}
             onClick={() => {
               load(true)
               if (!dockerDeployment) loadReleases(true)
             }}
-          />
+          >
+            <RefreshCw className={`size-3.5${loading ? ' animate-spin' : ''}`} />
+          </Button>
         </div>
       </div>
 
       {infoError && !info ? (
         <Alert
-          type="error"
+          variant="destructive"
           showIcon
-          message="加载失败"
-          description={infoError}
-          action={<Button size="small" type="text" onClick={() => load()}>重试</Button>}
-        />
+          action={
+            <Button type="button" size="sm" variant="ghost" onClick={() => load()}>
+              重试
+            </Button>
+          }
+        >
+          <div className="font-medium">加载失败</div>
+          <div className="text-[var(--console-muted)]">{infoError}</div>
+        </Alert>
       ) : (
         <>
           <div className="settings-ver-tiles">
@@ -555,38 +626,57 @@ export default function Settings() {
 
           {dockerDeployment ? (
             <div className="settings-ver-foot">
-              <Alert type="info" showIcon message="通过 Docker 更新面板" description={info?.update_reason || '更新镜像并重建容器即可升级。请保留数据卷，并在升级前下载备份。'} />
+              <Alert variant="info" showIcon>
+                <div className="font-medium">通过 Docker 更新面板</div>
+                <div className="text-[var(--console-muted)]">
+                  {info?.update_reason || '更新镜像并重建容器即可升级。请保留数据卷，并在升级前下载备份。'}
+                </div>
+              </Alert>
             </div>
           ) : (
             <div className="settings-ver-foot settings-release-picker">
               <span className="settings-release-label">安装指定版本</span>
               <div className="settings-actions">
                 <Select
-                  className="settings-release-select"
-                  aria-label="选择版本"
-                  placeholder={releasesError ? '获取失败' : '选择版本'}
-                  loading={releasesLoading}
-                  disabled={!info}
-                  value={pickedVersion}
-                  onChange={setPickedVersion}
-                  onDropdownVisibleChange={(open) => { if (open && releasesError) loadReleases(true) }}
-                  popupMatchSelectWidth={false}
-                  options={(releases ?? []).map((r) => ({
-                    value: r.version,
-                    label: <span className="settings-release-option">
-                      <span className="mono">{r.version}</span>
-                      {r.current && <span className="ui-tag">当前</span>}
-                      {r.prerelease && <span className="ui-tag">预发布</span>}
-                      {r.published_at && <span className="faint">{formatDateCN(r.published_at)}</span>}
-                    </span>,
-                  }))}
-                />
-                <Button disabled={!info || !pickedVersion || !info.update_supported} title={!info || info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')} loading={updating} onClick={() => pickedVersion && installVersion(pickedVersion)}>
+                  value={pickedVersion || undefined}
+                  onValueChange={setPickedVersion}
+                  disabled={!info || releasesLoading}
+                  onOpenChange={(open) => { if (open && releasesError) loadReleases(true) }}
+                >
+                  <SelectTrigger
+                    aria-label="选择版本"
+                    className="h-[34px] min-w-[220px] max-md:min-w-0 max-md:flex-1"
+                  >
+                    <SelectValue placeholder={releasesLoading ? '加载中…' : releasesError ? '获取失败' : '选择版本'} />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    {(releases ?? []).map((r) => (
+                      <SelectItem key={r.version} value={r.version}>
+                        <span className="settings-release-option">
+                          <span className="mono">{r.version}</span>
+                          {r.current && <span className="ui-tag">当前</span>}
+                          {r.prerelease && <span className="ui-tag">预发布</span>}
+                          {r.published_at && <span className="faint">{formatDateCN(r.published_at)}</span>}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-[34px] px-3.5 text-[13px]"
+                  disabled={!info || !pickedVersion || !info.update_supported}
+                  title={!info || info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
+                  loading={updating}
+                  onClick={() => pickedVersion && installVersion(pickedVersion)}
+                >
                   {pickedVersion && info?.current_version && pickedVersion.replace(/^v/, '') !== info.current_version.replace(/^v/, '') && compareVersions(pickedVersion, info.current_version) <= 0 ? '回退' : '安装'}
                 </Button>
                 {info?.has_update ? (
                   <Button
-                    type="primary"
+                    type="button"
+                    className="h-[34px] px-3.5 text-[13px]"
                     loading={updating}
                     disabled={!info.update_supported}
                     title={info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
@@ -596,6 +686,9 @@ export default function Settings() {
                   </Button>
                 ) : (
                   <Button
+                    type="button"
+                    variant="outline"
+                    className="h-[34px] px-3.5 text-[13px]"
                     loading={updating}
                     disabled={!info || !info.update_supported || !info.reinstall_supported}
                     title={!info || info.update_supported ? undefined : (info.update_reason || '当前环境不支持在线更新')}
@@ -608,20 +701,22 @@ export default function Settings() {
               {releasesError && (
                 <Alert
                   className="settings-release-error"
-                  type="error"
+                  variant="destructive"
                   showIcon
-                  message={releasesError}
                   action={
                     <Button
-                      size="small"
-                      type="text"
+                      type="button"
+                      size="sm"
+                      variant="ghost"
                       loading={releasesLoading}
                       onClick={() => loadReleases(true)}
                     >
                       重试
                     </Button>
                   }
-                />
+                >
+                  {releasesError}
+                </Alert>
               )}
             </div>
           )}
@@ -645,11 +740,24 @@ export default function Settings() {
               )}
             </div>
             <div className="settings-actions">
-              <Button type={cloud?.connected ? 'default' : 'primary'} onClick={doConnectCloud} loading={cloudLoading}>
+              <Button
+                type="button"
+                variant={cloud?.connected ? 'outline' : 'default'}
+                className="h-[34px] px-3.5 text-[13px]"
+                onClick={() => void doConnectCloud()}
+                loading={cloudLoading}
+              >
                 {cloud?.connected ? '重新连接' : '连接'}
               </Button>
               {cloud?.connected && (
-                <Button type="primary" loading={cloudSyncing} onClick={doCloudSync}>立即同步</Button>
+                <Button
+                  type="button"
+                  className="h-[34px] px-3.5 text-[13px]"
+                  loading={cloudSyncing}
+                  onClick={() => void doCloudSync()}
+                >
+                  立即同步
+                </Button>
               )}
             </div>
           </div>
@@ -657,45 +765,91 @@ export default function Settings() {
             <div className="settings-row settings-auth">
               <div className="settings-row-main">
                 <b>验证码</b>
-                <Typography.Text className="settings-auth-code mono" copyable={{ text: authPending.user_code }}>{authPending.user_code}</Typography.Text>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="settings-auth-code mono">{authPending.user_code}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                    aria-label="复制验证码"
+                    onClick={() => void doCopyAuthCode(authPending.user_code)}
+                  >
+                    {copiedAuthCode ? <Check className="size-3.5 text-[var(--console-success)]" /> : <Copy className="size-3.5" />}
+                  </Button>
+                </span>
               </div>
               <div className="settings-actions">
-                <Button icon={<Link />} href={authLink} target="_blank" rel="noreferrer">打开授权页面</Button>
+                <Button type="button" variant="outline" className="h-[34px] gap-1.5 px-3 text-[13px]" asChild>
+                  <a href={authLink} target="_blank" rel="noreferrer">
+                    <Link className="size-3.5" />
+                    打开授权页面
+                  </a>
+                </Button>
               </div>
             </div>
           )}
           {cloud?.connected && (
-            <div className="settings-files">
-              {(cloud.files ?? []).length === 0 ? (
-                <div className="ui-empty">暂无云端备份</div>
-              ) : (cloud.files ?? []).map((file) => (
-                <div className="settings-file" key={file.id}>
-                  <div className="settings-file-main">
-                    <span className="settings-file-name mono">{file.name}</span>
-                    <span className="settings-row-meta">{formatBackupSize(file.size)} · {formatDateTime(file.lastModifiedDateTime)}</span>
+            <TooltipProvider>
+              <div className="settings-files">
+                {(cloud.files ?? []).length === 0 ? (
+                  <div className="ui-empty">暂无云端备份</div>
+                ) : (cloud.files ?? []).map((file) => (
+                  <div className="settings-file" key={file.id}>
+                    <div className="settings-file-main">
+                      <span className="settings-file-name mono">{file.name}</span>
+                      <span className="settings-row-meta">{formatBackupSize(file.size)} · {formatDateTime(file.lastModifiedDateTime)}</span>
+                    </div>
+                    <div className="ui-row-actions">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                        loading={cloudRestoringId === file.id}
+                        disabled={restoring || (cloudRestoringId !== null && cloudRestoringId !== file.id)}
+                        onClick={() => doCloudRestore(file.id, file.name)}
+                      >
+                        恢复
+                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                            aria-label={`下载 ${file.name}`}
+                            onClick={() => void doCloudDownload(file.id, file.name)}
+                          >
+                            <Download className="size-3.5" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>下载</TooltipContent>
+                      </Tooltip>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
+                        aria-label={`删除 ${file.name}`}
+                        onClick={() => requestCloudDelete(file.id)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
                   </div>
-                  <div className="ui-row-actions">
-                    <Button type="text" size="small" loading={cloudRestoringId === file.id} disabled={restoring || (cloudRestoringId !== null && cloudRestoringId !== file.id)} onClick={() => doCloudRestore(file.id, file.name)}>恢复</Button>
-                    <Tooltip title="下载">
-                      <Button type="text" size="small" icon={<Download />} aria-label={`下载 ${file.name}`} onClick={() => doCloudDownload(file.id, file.name)} />
-                    </Tooltip>
-                    <Popconfirm
-                      title="删除这份云端备份？"
-                      okText="删除"
-                      cancelText="取消"
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => doCloudDelete(file.id)}
-                    >
-                      <Button type="text" size="small" icon={<Trash2 />} aria-label={`删除 ${file.name}`} />
-                    </Popconfirm>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </TooltipProvider>
           )}
         </div>
 
-        {cloudError && <Alert className="settings-alert" type="error" showIcon message={cloudError} />}
+        {cloudError && (
+          <Alert className="settings-alert" variant="destructive" showIcon>
+            {cloudError}
+          </Alert>
+        )}
       </RequestState>
     </div>
   )
@@ -709,7 +863,16 @@ export default function Settings() {
           <b>本地备份</b>
         </div>
         <div className="settings-actions">
-          <Button icon={<Download />} loading={backing} onClick={doBackup}>下载</Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-[34px] gap-1.5 px-3 text-[13px]"
+            loading={backing}
+            onClick={doBackup}
+          >
+            <Download className="size-3.5" />
+            下载
+          </Button>
         </div>
       </div>
       <div className="p-5 pb-4 max-md:p-4 max-md:pb-3 space-y-3">
@@ -767,7 +930,7 @@ export default function Settings() {
               <span className="mono truncate text-[var(--console-ink)]">{restoreFile.name}</span>
               <span className="shrink-0 text-xs text-[var(--console-faint)]">{formatBackupSize(restoreFile.size)}</span>
             </div>
-            <UiButton
+            <Button
               type="button"
               variant="ghost"
               size="icon-xs"
@@ -776,14 +939,14 @@ export default function Settings() {
               onClick={() => setRestoreFile(null)}
             >
               <X className="size-3.5" />
-            </UiButton>
+            </Button>
           </div>
         )}
       </div>
       <div className="settings-card-foot">
         <span className="settings-note">将覆盖全部数据并重启面板</span>
         <div className="settings-actions">
-          <UiButton
+          <Button
             type="button"
             variant="destructive"
             size="sm"
@@ -791,7 +954,7 @@ export default function Settings() {
             onClick={doRestore}
           >
             {restoring ? '正在恢复…' : '恢复并重启'}
-          </UiButton>
+          </Button>
         </div>
       </div>
     </div>
@@ -815,6 +978,35 @@ export default function Settings() {
           </div>
         ) : <PanelLogsPanel />}
       </div>
+
+      <AlertDialog open={!!confirmState} onOpenChange={(open) => { if (!open && !confirmBusy) setConfirmState(null) }}>
+        <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] sm:max-w-[420px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[15px] font-semibold">
+              {confirmState?.title}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmState?.description}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-[34px] px-3.5 text-[13px]" disabled={confirmBusy}>
+              取消
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant={confirmState?.danger ? 'destructive' : 'default'}
+              className="h-[34px] px-3.5 text-[13px]"
+              disabled={confirmBusy}
+              onClick={(e) => {
+                e.preventDefault()
+                void runConfirm()
+              }}
+            >
+              {confirmState?.okText}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

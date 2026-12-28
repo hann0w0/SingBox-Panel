@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Form } from '../../../components/kit'
 import { ConfigEditorModal, InstallSingboxModal } from './ServerDialogs'
 
 vi.mock('../../../lib/api', () => ({
@@ -38,11 +37,7 @@ it('shows the reset-overlay button only when hasOverlay is true and invokes onRe
 })
 
 it('shows only stable/beta tracks and a version selector without install method options', async () => {
-  function Harness() {
-    const [form] = Form.useForm()
-    return <InstallSingboxModal open form={form} onCancel={vi.fn()} onConfirm={vi.fn()} />
-  }
-  render(<Harness />)
+  render(<InstallSingboxModal open onCancel={vi.fn()} onConfirm={vi.fn()} />)
   expect(screen.getByText('版本渠道')).toBeTruthy()
   expect(screen.getByText('正式版')).toBeTruthy()
   expect(screen.getByText('测试版')).toBeTruthy()

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCustomNode, createCustomNodeSubscription, listCustomNodeSubscriptions, syncCustomNodeSubscription, updateCustomNode } from '../../../lib/api'
 import type { CustomNode, CustomNodeSubscription } from '../../../lib/api'
 import { copyToClipboard } from '../../../lib/util'
-import { message } from '../../../components/kit'
+import { message } from '../../../components/ui/toast'
 import { CustomNodesPanel } from './CustomNodesPanel'
 
 vi.mock('../../../lib/util', async (importOriginal) => ({

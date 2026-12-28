@@ -113,8 +113,8 @@ a { color: inherit; }
 .ui-kv dt { color: var(--console-muted); }
 .ui-kv dd { min-width: 0; overflow-wrap: anywhere; }
 .ui-row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
-.ui-row-actions .ui-btn { color: var(--console-faint); }
-.ui-row-actions .ui-btn:not(:disabled):hover { color: var(--console-ink); background: var(--console-hover); }
+.ui-row-actions :is(.ui-btn, [data-slot='button']) { color: var(--console-faint); }
+.ui-row-actions :is(.ui-btn, [data-slot='button']):not(:disabled):hover { color: var(--console-ink); background: var(--console-hover); }
 .ui-empty { padding: 48px 16px; text-align: center; color: var(--console-faint); }
 
 /* ---------- Responsive ---------- */

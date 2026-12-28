@@ -1,29 +1,92 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Switch, Typography, message } from '../../components/kit'
 import { ArrowLeftRight, Check, Copy, Eye, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import { Section } from '../../components/PageShell'
+import { RequestState } from '../../components/RequestState'
+import { Alert } from '../../components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../components/ui/alert-dialog'
+import { Button } from '../../components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog'
+import { Input } from '../../components/ui/input'
+import { Label } from '../../components/ui/label'
+import { Segmented } from '../../components/ui/segmented'
+import { SimpleSelect } from '../../components/ui/simple-select'
+import { Switch } from '../../components/ui/switch'
+import { Textarea } from '../../components/ui/textarea'
+import { message } from '../../components/ui/toast'
 import {
   createUserForward, createUserOutbound, deleteUserForward, deleteUserOutbound, errMsg, getMe,
   getUserForwards, getUserInbounds, getUserNodes, getUserOutbounds, importUserOutbound, isCanceledRequest,
   previewUserOutbound, renameUserNode, resetSub,
 } from '../../lib/api'
 import type { OutboundBody, SubscriptionSyncResult, UserForward, UserInboundOption, UserNode, UserPrivateOutbound } from '../../lib/api'
-import type { OutboundType } from '../../lib/types'
+import { showConfigApplyResult } from '../../lib/configApply'
+import { formatHostPort } from '../../lib/nodeAddress'
 import { buildOutboundBody } from '../../lib/outboundForm'
 import { OUTBOUND_PROTOCOL_TYPES } from '../../lib/protocols'
-import { formatHostPort } from '../../lib/nodeAddress'
+import { useAuth } from '../../lib/store'
+import type { OutboundType } from '../../lib/types'
 import { copyToClipboard, SHADOWSOCKS_METHODS } from '../../lib/util'
 import { SubscriptionLinks } from './SubscriptionLinks'
 import { SubscriptionSyncStatus } from './SubscriptionSyncStatus'
-import { useAuth } from '../../lib/store'
-import { RequestState } from '../../components/RequestState'
-import { Section } from '../../components/kit/Page'
 import '../../styles/forms.css'
 import '../../styles/settings-user.css'
-import { MODAL_MD, MODAL_SM } from '../../components/kit/modal'
-import { showConfigApplyResult } from '../../lib/configApply'
 
 const userNodeKey = (node: UserNode) => node.id || `${node.type}:${node.name}:${node.server}:${node.port}`
+
+interface ManualOutboundForm {
+  tag: string
+  type: OutboundType
+  server: string
+  server_port: string
+  uuid: string
+  method: string
+  ss_psk: string
+  username: string
+  password: string
+  snell_version: number
+  snell_obfs_mode: string
+  tls_mode: 'none' | 'tls' | 'reality'
+  sni: string
+  reality_server_name: string
+  reality_public_key: string
+  tls: boolean
+  insecure: boolean
+}
+
+const DEFAULT_MANUAL_FORM: ManualOutboundForm = {
+  tag: '',
+  type: 'snell',
+  server: '',
+  server_port: '',
+  uuid: '',
+  method: SHADOWSOCKS_METHODS[0],
+  ss_psk: '',
+  username: '',
+  password: '',
+  snell_version: 4,
+  snell_obfs_mode: 'none',
+  tls_mode: 'none',
+  sni: '',
+  reality_server_name: '',
+  reality_public_key: '',
+  tls: false,
+  insecure: false,
+}
 
 function isSubscriptionURL(raw: string): boolean {
   const trimmed = raw.trim()
@@ -34,6 +97,36 @@ function isSubscriptionURL(raw: string): boolean {
   } catch {
     return false
   }
+}
+
+function CopyIconButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
+
+  const handleCopy = async () => {
+    try {
+      await copyToClipboard(text)
+      setCopied(true)
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => setCopied(false), 1500)
+    } catch {
+      message.error('复制失败')
+    }
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      className="size-6 shrink-0 text-[var(--console-faint)] hover:text-[var(--console-ink)]"
+      aria-label={label}
+      onClick={() => void handleCopy()}
+    >
+      {copied ? <Check className="size-3.5 text-[var(--console-success)]" /> : <Copy className="size-3.5" />}
+    </Button>
+  )
 }
 
 function useDashboardRequest<T>(request: (signal: AbortSignal) => Promise<T>, initialData: T, enabled = true) {
@@ -90,33 +183,58 @@ export default function Dashboard() {
   const inbounds = inboundRequest.data
   const forwards = forwardRequest.data
   const [selectedNode, setSelectedNode] = useState<UserNode | null>(null)
+
+  // Reset subscription confirmation state
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetError, setResetError] = useState('')
+
+  // Import node dialog state
   const [importOpen, setImportOpen] = useState(false)
   const [importMode, setImportMode] = useState<'link' | 'manual'>('link')
-  const [importForm] = Form.useForm<Record<string, any>>()
+  const [importValue, setImportValue] = useState('')
+  const [importTag, setImportTag] = useState('')
+  const [manualForm, setManualForm] = useState<ManualOutboundForm>(DEFAULT_MANUAL_FORM)
+  const [importErrors, setImportErrors] = useState<Record<string, string>>({})
   const [importing, setImporting] = useState(false)
   const [parsingUri, setParsingUri] = useState(false)
   const [uriPreview, setUriPreview] = useState<OutboundBody | null>(null)
   const [uriParseError, setUriParseError] = useState('')
   const [manualDirty, setManualDirty] = useState(false)
+
+  // Forward dialog state
   const [forwardOpen, setForwardOpen] = useState(false)
   const [forwardTarget, setForwardTarget] = useState<{ server_id: number; inbound_id?: number; inbound_tag: string; label: string } | null>(null)
-  const [forwardForm] = Form.useForm<{ inbound?: number; outbound: number }>()
+  const [forwardInboundId, setForwardInboundId] = useState('')
+  const [forwardOutboundId, setForwardOutboundId] = useState('')
+  const [forwardErrors, setForwardErrors] = useState<{ inbound?: string; outbound?: string }>({})
   const [forwarding, setForwarding] = useState(false)
+
+  // Delete confirmation states
+  const [deletingForward, setDeletingForward] = useState<UserForward | null>(null)
+  const [deleteForwardError, setDeleteForwardError] = useState('')
   const [actionID, setActionID] = useState<number | null>(null)
+
+  const [deletingOutbound, setDeletingOutbound] = useState<UserPrivateOutbound | null>(null)
+  const [deleteOutboundError, setDeleteOutboundError] = useState('')
   const [outboundActionID, setOutboundActionID] = useState<number | null>(null)
+
+  // Inline rename state
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; isLanding?: boolean } | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [renaming, setRenaming] = useState(false)
+
   const mounted = useRef(false)
   const importLock = useRef(false)
   const forwardLock = useRef(false)
   const uriPreviewAbortRef = useRef<AbortController | null>(null)
-  const watchedImportUri = Form.useWatch('value', importForm)
-  const watchedIsSubscription = isSubscriptionURL(String(watchedImportUri || ''))
-  const watchedManualType = (Form.useWatch('type', importForm) || 'snell') as OutboundType
-  const watchedManualTlsMode = Form.useWatch('tls_mode', importForm) || 'none'
-  const watchedManualTls = Form.useWatch('tls', importForm)
-  const watchedSnellVer = Form.useWatch('snell_version', importForm) ?? 4
+
+  const watchedIsSubscription = isSubscriptionURL(importValue)
+  const watchedManualType = manualForm.type
+  const watchedManualTlsMode = manualForm.tls_mode
+  const watchedManualTls = manualForm.tls
+  const watchedSnellVer = manualForm.snell_version
+
   useEffect(() => () => { uriPreviewAbortRef.current?.abort() }, [])
 
   const load = () => {
@@ -141,26 +259,50 @@ export default function Dashboard() {
 
   if (!user) return <RequestState loading={me.loading} error={me.error} hasData={false} onRetry={me.reload}><span /></RequestState>
 
-  const doReset = () => Modal.confirm({
-    title: '重置订阅链接？',
-    content: '旧链接将立即失效，并更换你在多用户节点上的连接凭证。旧节点配置在同步后失效；离线节点将在重连后同步，请更新客户端订阅。',
-    okText: '重置', okButtonProps: { danger: true }, cancelText: '取消',
-    onOk: async () => {
+  const updateManualField = <K extends keyof ManualOutboundForm>(key: K, value: ManualOutboundForm[K]) => {
+    setManualForm((prev) => ({ ...prev, [key]: value }))
+    setManualDirty(true)
+    if (importErrors[key]) {
+      setImportErrors((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  const openResetDialog = () => {
+    setResetError('')
+    setResetOpen(true)
+  }
+
+  const confirmReset = async () => {
+    if (resetting) return
+    setResetting(true)
+    setResetError('')
+    try {
       const result = await resetSub()
       if (!mounted.current) return
+      setResetOpen(false)
       setSubUrl(result.subscription_url)
       setResetSync(result.sync)
       setSelectedNode(null)
       nodeRequest.setData([])
       load()
       message.success('订阅链接已重置，请更新客户端订阅')
-    },
-  })
+    } catch (cause) {
+      if (mounted.current) setResetError(errMsg(cause))
+    } finally {
+      if (mounted.current) setResetting(false)
+    }
+  }
 
   const openImportModal = () => {
     uriPreviewAbortRef.current?.abort()
-    importForm.resetFields()
-    importForm.setFieldsValue({ type: 'snell', tls_mode: 'none', snell_version: 4, snell_obfs_mode: 'none', method: SHADOWSOCKS_METHODS[0] })
+    setImportValue('')
+    setImportTag('')
+    setManualForm(DEFAULT_MANUAL_FORM)
+    setImportErrors({})
     setImportMode('link')
     setUriPreview(null)
     setUriParseError('')
@@ -176,7 +318,7 @@ export default function Dashboard() {
   }
 
   const parseUriPreview = async () => {
-    const uri = String(importForm.getFieldValue('value') || '').trim()
+    const uri = importValue.trim()
     if (!uri || parsingUri || importing) return
     uriPreviewAbortRef.current?.abort()
     const controller = new AbortController()
@@ -188,7 +330,7 @@ export default function Dashboard() {
       const preview = await previewUserOutbound(uri, controller.signal)
       if (controller.signal.aborted || !mounted.current) return
       setUriPreview(preview)
-      importForm.setFieldValue('tag', preview.tag)
+      setImportTag(preview.tag || '')
     } catch (cause) {
       if (!controller.signal.aborted && mounted.current) setUriParseError(errMsg(cause))
     } finally {
@@ -196,26 +338,67 @@ export default function Dashboard() {
     }
   }
 
+  const validateImport = (): Record<string, string> => {
+    const errors: Record<string, string> = {}
+    if (importMode === 'manual') {
+      if (!manualForm.tag.trim()) errors.tag = '请输入出站标签'
+      if (!manualForm.type) errors.type = '请选择协议'
+      if (!manualForm.server.trim()) errors.server = '请输入服务器地址'
+      const portNum = Number(manualForm.server_port)
+      if (!manualForm.server_port.trim() || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        errors.server_port = '请输入端口'
+      }
+      if ((watchedManualType === 'vless' || watchedManualType === 'vmess' || watchedManualType === 'tuic') && !manualForm.uuid.trim()) {
+        errors.uuid = '请输入 UUID'
+      }
+      if (watchedManualType === 'shadowsocks') {
+        if (!manualForm.method) errors.method = '请选择加密方式'
+        if (!manualForm.ss_psk.trim()) errors.ss_psk = '请输入密码'
+      }
+      if (
+        (watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualType === 'snell')
+        && !manualForm.password.trim()
+      ) {
+        errors.password = '请输入密码或 PSK'
+      }
+      if (watchedManualType === 'vless' && watchedManualTlsMode === 'reality') {
+        if (!manualForm.reality_server_name.trim()) errors.reality_server_name = '请输入 REALITY SNI'
+        if (!manualForm.reality_public_key.trim()) errors.reality_public_key = '请输入 REALITY 公钥'
+      }
+    } else {
+      if (!importValue.trim()) errors.value = '请输入节点链接或订阅地址'
+      if (!watchedIsSubscription && uriPreview && !importTag.trim()) errors.tag = '请输入出站标签'
+    }
+    return errors
+  }
+
   const submitImport = async () => {
     if (importLock.current) return
+    const errors = validateImport()
+    if (Object.keys(errors).length > 0) {
+      setImportErrors(errors)
+      return
+    }
+    setImportErrors({})
     importLock.current = true
     setImporting(true)
     try {
-      const values = await importForm.validateFields()
-      if (!mounted.current) return
       if (importMode === 'manual') {
-        const built = buildOutboundBody(null, values as Record<string, any> & { type: OutboundType })
+        const built = buildOutboundBody(null, {
+          ...manualForm,
+          server_port: Number(manualForm.server_port),
+        })
         await createUserOutbound({
-          tag: String(values.tag || '').trim(),
+          tag: manualForm.tag.trim(),
           type: built.type,
           settings: built.settings,
         })
       } else {
-        const raw = String(values.value || '').trim()
+        const raw = importValue.trim()
         if (isSubscriptionURL(raw)) {
           await importUserOutbound({ url: raw })
         } else {
-          const tag = String(values.tag || '').trim()
+          const tag = importTag.trim()
           await importUserOutbound(uriPreview && tag ? { uri: raw, tag } : { uri: raw })
         }
       }
@@ -224,11 +407,13 @@ export default function Dashboard() {
       setUriPreview(null)
       setUriParseError('')
       setManualDirty(false)
-      importForm.resetFields()
+      setImportValue('')
+      setImportTag('')
+      setManualForm(DEFAULT_MANUAL_FORM)
       outboundRequest.reload()
       message.success('已添加落地节点')
-    } catch (cause: any) {
-      if (mounted.current && !cause?.errorFields) message.error(errMsg(cause))
+    } catch (cause) {
+      if (mounted.current) message.error(errMsg(cause))
     } finally {
       importLock.current = false
       if (mounted.current) setImporting(false)
@@ -236,69 +421,90 @@ export default function Dashboard() {
   }
 
   const openForwardModal = (entry?: { server_id: number; inbound_id?: number; inbound_tag: string; label: string }) => {
-    forwardForm.resetFields()
+    setForwardErrors({})
+    setForwardOutboundId('')
     if (entry) {
       setForwardTarget(entry)
-      if (entry.inbound_id) forwardForm.setFieldValue('inbound', entry.inbound_id)
+      setForwardInboundId(entry.inbound_id ? String(entry.inbound_id) : '')
     } else {
       setForwardTarget(null)
+      setForwardInboundId('')
     }
     setForwardOpen(true)
   }
 
   const submitForward = async () => {
     if (forwardLock.current) return
+    const errors: { inbound?: string; outbound?: string } = {}
+    if (!forwardTarget && !forwardInboundId) errors.inbound = '请选择入口节点'
+    if (!forwardOutboundId) errors.outbound = '请选择落地节点'
+    if (errors.inbound || errors.outbound) {
+      setForwardErrors(errors)
+      return
+    }
+    setForwardErrors({})
     forwardLock.current = true
     setForwarding(true)
     try {
-      const values = await forwardForm.validateFields()
-      const targetServerID = forwardTarget?.server_id ?? inbounds.find((item) => item.id === values.inbound && item.multi_user)?.server_id
-      const targetInboundTag = forwardTarget?.inbound_tag ?? inbounds.find((item) => item.id === values.inbound && item.multi_user)?.tag
-      if (!targetServerID || !targetInboundTag || !outbounds.some((item) => item.id === values.outbound)) throw new Error('请选择有效的入口节点和落地节点')
+      const inboundNum = Number(forwardInboundId)
+      const outboundNum = Number(forwardOutboundId)
+      const targetServerID = forwardTarget?.server_id ?? inbounds.find((item) => item.id === inboundNum && item.multi_user)?.server_id
+      const targetInboundTag = forwardTarget?.inbound_tag ?? inbounds.find((item) => item.id === inboundNum && item.multi_user)?.tag
+      if (!targetServerID || !targetInboundTag || !outbounds.some((item) => item.id === outboundNum)) {
+        throw new Error('请选择有效的入口节点和落地节点')
+      }
       if (!mounted.current) return
       const result = await createUserForward({
         inbound_server_id: targetServerID,
         inbound_tag: targetInboundTag,
-        outbound_id: values.outbound,
+        outbound_id: outboundNum,
       })
       if (!mounted.current) return
       setForwardOpen(false)
       setForwardTarget(null)
       load()
       showConfigApplyResult(result)
-    } catch (cause: any) {
-      if (mounted.current && !cause?.errorFields) message.error(errMsg(cause))
+    } catch (cause) {
+      if (mounted.current) message.error(errMsg(cause))
     } finally {
       forwardLock.current = false
       if (mounted.current) setForwarding(false)
     }
   }
 
-  const removeForward = (row: UserForward) => Modal.confirm({
-    title: '删除转发', content: `确认删除「${row.inbound_tag} → ${row.outbound_tag}」？`, okText: '删除', okButtonProps: { danger: true },
-    onOk: async () => {
-      setActionID(row.id)
-      try {
-        const result = await deleteUserForward(row.id)
-        if (!mounted.current) return
-        load()
-        showConfigApplyResult(result)
-      } finally { if (mounted.current) setActionID(null) }
-    },
-  })
+  const confirmDeleteForward = async () => {
+    if (!deletingForward || actionID !== null) return
+    setActionID(deletingForward.id)
+    setDeleteForwardError('')
+    try {
+      const result = await deleteUserForward(deletingForward.id)
+      if (!mounted.current) return
+      setDeletingForward(null)
+      load()
+      showConfigApplyResult(result)
+    } catch (cause) {
+      if (mounted.current) setDeleteForwardError(errMsg(cause))
+    } finally {
+      if (mounted.current) setActionID(null)
+    }
+  }
 
-  const removeOutbound = (row: UserPrivateOutbound) => Modal.confirm({
-    title: '删除落地节点', content: `确认删除「${row.tag}」？`, okText: '删除', okButtonProps: { danger: true },
-    onOk: async () => {
-      setOutboundActionID(row.id)
-      try {
-        await deleteUserOutbound(row.id)
-        if (!mounted.current) return
-        outboundRequest.reload()
-        message.success('已删除落地节点')
-      } finally { if (mounted.current) setOutboundActionID(null) }
-    },
-  })
+  const confirmDeleteOutbound = async () => {
+    if (!deletingOutbound || outboundActionID !== null) return
+    setOutboundActionID(deletingOutbound.id)
+    setDeleteOutboundError('')
+    try {
+      await deleteUserOutbound(deletingOutbound.id)
+      if (!mounted.current) return
+      setDeletingOutbound(null)
+      outboundRequest.reload()
+      message.success('已删除落地节点')
+    } catch (cause) {
+      if (mounted.current) setDeleteOutboundError(errMsg(cause))
+    } finally {
+      if (mounted.current) setOutboundActionID(null)
+    }
+  }
 
   const forwardByID = new Map(forwards.map((f) => [f.id, f]))
   const forwardInboundOptions = inbounds.filter((item) => item.multi_user)
@@ -351,7 +557,7 @@ export default function Dashboard() {
         forwardRequest.reload()
       }
       message.success('已更新节点名称')
-    } catch (cause: any) {
+    } catch (cause) {
       if (mounted.current) message.error(errMsg(cause))
     } finally {
       if (mounted.current) setRenaming(false)
@@ -371,14 +577,31 @@ export default function Dashboard() {
   const hasAnyRows = nodes.length > 0 || landingRows.length > 0
   const listLoading = nodeRequest.loading || (forwardingEnabled && outboundRequest.loading && !hasAnyRows)
   const listError = nodeRequest.error || (forwardingEnabled ? outboundRequest.error : null)
+  const importProtected = importing || !!uriPreview || (importMode === 'manual' && manualDirty)
 
   return (
     <RequestState loading={me.loading} error={me.error} hasData onRetry={me.reload}>
       <div className="sub-page">
-        <Section title="订阅链接" actions={<Button size="small" onClick={doReset}>重置链接</Button>}><SubscriptionLinks url={subUrl} /><SubscriptionSyncStatus key={subUrl} initial={resetSync} /></Section>
+        <Section
+          title="订阅链接"
+          actions={
+            <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openResetDialog}>
+              重置链接
+            </Button>
+          }
+        >
+          <SubscriptionLinks url={subUrl} />
+          <SubscriptionSyncStatus key={subUrl} initial={resetSync} />
+        </Section>
         <Section
           title="节点列表"
-          actions={forwardingEnabled ? <Button size="small" onClick={openImportModal}>导入节点</Button> : undefined}
+          actions={
+            forwardingEnabled ? (
+              <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openImportModal}>
+                导入节点
+              </Button>
+            ) : undefined
+          }
         >
           <RequestState
             loading={listLoading}
@@ -428,6 +651,7 @@ export default function Dashboard() {
                                   <span className="sub-table-rename">
                                     <Input
                                       autoFocus
+                                      className="h-7 px-2 py-0.5 text-[13px]"
                                       aria-label={`编辑节点名称 ${n.name}`}
                                       value={renameValue}
                                       disabled={renaming}
@@ -448,28 +672,50 @@ export default function Dashboard() {
                               <span className="sub-table-name-actions">
                                 {n.id && renameTarget?.id === n.id ? (
                                   <>
-                                    <Button size="small" type="text" icon={<Check className="size-3" />} loading={renaming} aria-label="保存节点名称" onClick={() => void submitRename()} />
-                                    <Button size="small" type="text" icon={<X className="size-3" />} disabled={renaming} aria-label="取消重命名" onClick={cancelInlineRename} />
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                                      loading={renaming}
+                                      aria-label="保存节点名称"
+                                      onClick={() => void submitRename()}
+                                    >
+                                      {!renaming && <Check className="size-3" />}
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                                      disabled={renaming}
+                                      aria-label="取消重命名"
+                                      onClick={cancelInlineRename}
+                                    >
+                                      <X className="size-3" />
+                                    </Button>
                                   </>
                                 ) : (
                                   <>
                                     {n.id && (
                                       <Button
-                                        size="small"
-                                        type="text"
-                                        icon={<Pencil className="size-3" />}
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                         aria-label={`重命名 ${n.name}`}
                                         onClick={() => startInlineRename({ id: n.id!, name: n.name })}
-                                      />
+                                      >
+                                        <Pencil className="size-3" />
+                                      </Button>
                                     )}
                                     {entry && (
                                       <Button
-                                        size="small"
-                                        type="text"
-                                        icon={<ArrowLeftRight className="size-3" />}
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                         aria-label={`转发 ${n.name}`}
                                         onClick={() => openForwardModal(entry)}
-                                      />
+                                      >
+                                        <ArrowLeftRight className="size-3" />
+                                      </Button>
                                     )}
                                   </>
                                 )}
@@ -482,43 +728,52 @@ export default function Dashboard() {
                           <td className="is-center">
                             <span className="sub-table-ops">
                               <Button
-                                size="small"
-                                type="text"
-                                icon={<Eye className="size-3.5" />}
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                 aria-label={`查看配置 ${n.name}`}
                                 onClick={() => setSelectedNode(n)}
-                              />
+                              >
+                                <Eye className="size-3.5" />
+                              </Button>
                               <Button
-                                size="small"
-                                type="text"
-                                icon={<Copy className="size-3.5" />}
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                 disabled={!n.link}
                                 aria-label={`复制链接 ${n.name}`}
                                 onClick={() => { if (n.link) void copyNodeLink(n.link) }}
-                              />
+                              >
+                                <Copy className="size-3.5" />
+                              </Button>
                             </span>
                           </td>
                           <td className="is-center">
                             <span className="sub-table-ops">
                               {n.kind === 'forward' && n.forward_id && (
                                 <Button
-                                  size="small"
-                                  type="text"
-                                  icon={<Trash2 className="size-3.5" />}
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
                                   loading={actionID === n.forward_id}
                                   aria-label={`删除转发 ${n.name}`}
-                                  onClick={() => removeForward(linkedForward ?? {
-                                    id: n.forward_id!,
-                                    server_id: n.server_id || 0,
-                                    server_name: '',
-                                    inbound_tag: n.inbound_tag || n.name,
-                                    outbound_id: 0,
-                                    outbound_tag: n.outbound_tag || '',
-                                    node_name: n.name,
-                                    remark: '',
-                                    enabled: true,
-                                  })}
-                                />
+                                  onClick={() => {
+                                    setDeleteForwardError('')
+                                    setDeletingForward(linkedForward ?? {
+                                      id: n.forward_id!,
+                                      server_id: n.server_id || 0,
+                                      server_name: '',
+                                      inbound_tag: n.inbound_tag || n.name,
+                                      outbound_id: 0,
+                                      outbound_tag: n.outbound_tag || '',
+                                      node_name: n.name,
+                                      remark: '',
+                                      enabled: true,
+                                    })
+                                  }}
+                                >
+                                  {actionID !== n.forward_id && <Trash2 className="size-3.5" />}
+                                </Button>
                               )}
                             </span>
                           </td>
@@ -553,6 +808,7 @@ export default function Dashboard() {
                                   <span className="sub-table-rename">
                                     <Input
                                       autoFocus
+                                      className="h-7 px-2 py-0.5 text-[13px]"
                                       aria-label={`编辑节点名称 ${outbound.tag}`}
                                       value={renameValue}
                                       disabled={renaming}
@@ -576,17 +832,37 @@ export default function Dashboard() {
                               <span className="sub-table-name-actions">
                                 {renameTarget?.id === `landing:${outbound.id}` ? (
                                   <>
-                                    <Button size="small" type="text" icon={<Check className="size-3" />} loading={renaming} aria-label="保存节点名称" onClick={() => void submitRename()} />
-                                    <Button size="small" type="text" icon={<X className="size-3" />} disabled={renaming} aria-label="取消重命名" onClick={cancelInlineRename} />
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                                      loading={renaming}
+                                      aria-label="保存节点名称"
+                                      onClick={() => void submitRename()}
+                                    >
+                                      {!renaming && <Check className="size-3" />}
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                                      disabled={renaming}
+                                      aria-label="取消重命名"
+                                      onClick={cancelInlineRename}
+                                    >
+                                      <X className="size-3" />
+                                    </Button>
                                   </>
                                 ) : (
                                   <Button
-                                    size="small"
-                                    type="text"
-                                    icon={<Pencil className="size-3" />}
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    className="size-[22px] text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                     aria-label={`重命名 ${outbound.tag}`}
                                     onClick={() => startInlineRename({ id: `landing:${outbound.id}`, name: outbound.tag, isLanding: true })}
-                                  />
+                                  >
+                                    <Pencil className="size-3" />
+                                  </Button>
                                 )}
                               </span>
                             </div>
@@ -599,32 +875,41 @@ export default function Dashboard() {
                           <td className="is-center">
                             <span className="sub-table-ops">
                               <Button
-                                size="small"
-                                type="text"
-                                icon={<Eye className="size-3.5" />}
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                 aria-label={`查看配置 ${outbound.tag}`}
                                 onClick={() => setSelectedNode(detailNode)}
-                              />
+                              >
+                                <Eye className="size-3.5" />
+                              </Button>
                               <Button
-                                size="small"
-                                type="text"
-                                icon={<Copy className="size-3.5" />}
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                                 disabled={!outbound.link}
                                 aria-label={`复制链接 ${outbound.tag}`}
                                 onClick={() => { if (outbound.link) void copyNodeLink(outbound.link) }}
-                              />
+                              >
+                                <Copy className="size-3.5" />
+                              </Button>
                             </span>
                           </td>
                           <td className="is-center">
                             <span className="sub-table-ops">
                               <Button
-                                size="small"
-                                type="text"
-                                icon={<Trash2 className="size-3.5" />}
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
                                 loading={outboundActionID === outbound.id}
                                 aria-label={`删除落地 ${outbound.tag}`}
-                                onClick={() => removeOutbound(outbound)}
-                              />
+                                onClick={() => {
+                                  setDeleteOutboundError('')
+                                  setDeletingOutbound(outbound)
+                                }}
+                              >
+                                {outboundActionID !== outbound.id && <Trash2 className="size-3.5" />}
+                              </Button>
                             </span>
                           </td>
                         </tr>
@@ -636,237 +921,631 @@ export default function Dashboard() {
             </div>
           </RequestState>
         </Section>
-        <Modal
-          title="导入节点"
-          width={MODAL_MD}
-          open={importOpen}
-          onCancel={closeImportModal}
-          onOk={submitImport}
-          confirmLoading={importing}
-          maskClosable={!importing && !(uriPreview || (importMode === 'manual' && manualDirty))}
-          okText={importMode === 'manual' ? '保存' : '导入'}
-        >
-          <Form form={importForm} className="sub-form" onFinish={submitImport} onChange={() => { if (importMode === 'manual') setManualDirty(true) }} onInput={() => { if (importMode === 'manual') setManualDirty(true) }}>
-            <Segmented<'link' | 'manual'>
-              options={[
-                { value: 'link', label: '链接导入' },
-                { value: 'manual', label: '手动配置' },
-              ]}
-              value={importMode}
-              onChange={(mode) => {
-                uriPreviewAbortRef.current?.abort()
-                setParsingUri(false)
-                setUriPreview(null)
-                setUriParseError('')
-                setImportMode(mode)
+
+        {/* Import Node Dialog */}
+        <Dialog open={importOpen} onOpenChange={(open) => { if (!open) closeImportModal() }}>
+          <DialogContent
+            className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[600px]"
+            onInteractOutside={(e) => { if (importProtected) e.preventDefault() }}
+            onEscapeKeyDown={(e) => { if (importing) e.preventDefault() }}
+          >
+            <DialogHeader>
+              <DialogTitle className="text-[15px] font-semibold">导入节点</DialogTitle>
+            </DialogHeader>
+            <form
+              className="sub-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submitImport()
               }}
-            />
-            {importMode === 'manual' ? (
-              <div className="fm-grid" style={{ paddingTop: 12 }}>
-                <Form.Item name="tag" label="出站标签" rules={[{ required: true, whitespace: true, message: '请输入出站标签' }]}>
-                  <Input aria-label="出站标签" disabled={importing} />
-                </Form.Item>
-                <Form.Item name="type" label="协议" rules={[{ required: true, message: '请选择协议' }]}>
-                  <Select aria-label="协议" disabled={importing} options={OUTBOUND_PROTOCOL_TYPES.map((t) => ({ value: t, label: t }))} />
-                </Form.Item>
-                <Form.Item name="server" label="服务器地址" rules={[{ required: true, whitespace: true, message: '请输入服务器地址' }]}>
-                  <Input aria-label="服务器地址" className="mono" disabled={importing} />
-                </Form.Item>
-                <Form.Item name="server_port" label="端口" rules={[{ required: true, message: '请输入端口' }]}>
-                  <InputNumber aria-label="端口" min={1} max={65535} precision={0} disabled={importing} className="w-full mono" />
-                </Form.Item>
-                {(watchedManualType === 'vless' || watchedManualType === 'vmess' || watchedManualType === 'tuic') && (
-                  <Form.Item name="uuid" label="UUID" className="fm-full" rules={[{ required: true, whitespace: true, message: '请输入 UUID' }]}>
-                    <Input aria-label="UUID" className="mono" disabled={importing} />
-                  </Form.Item>
-                )}
-                {watchedManualType === 'shadowsocks' && (
-                  <>
-                    <Form.Item name="method" label="加密方式" rules={[{ required: true, message: '请选择加密方式' }]}>
-                      <Select aria-label="加密方式" disabled={importing} options={SHADOWSOCKS_METHODS.map((m) => ({ value: m, label: m }))} />
-                    </Form.Item>
-                    <Form.Item name="ss_psk" label="密码" rules={[{ required: true, whitespace: true, message: '请输入密码' }]}>
-                      <Input aria-label="密码" className="mono" disabled={importing} />
-                    </Form.Item>
-                  </>
-                )}
-                {(watchedManualType === 'socks' || watchedManualType === 'http') && (
-                  <>
-                    <Form.Item name="username" label="用户名">
-                      <Input aria-label="用户名" disabled={importing} />
-                    </Form.Item>
-                    <Form.Item name="password" label="密码">
-                      <Input aria-label="密码" disabled={importing} />
-                    </Form.Item>
-                  </>
-                )}
-                {(watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualType === 'snell') && (
-                  <Form.Item name="password" label={watchedManualType === 'snell' ? 'PSK' : '密码'} className="fm-full" rules={[{ required: true, whitespace: true, message: '请输入密码或 PSK' }]}>
-                    <Input aria-label={watchedManualType === 'snell' ? 'PSK' : '密码'} className="mono" disabled={importing} />
-                  </Form.Item>
-                )}
-                {watchedManualType === 'snell' && (
-                  <>
-                    <Form.Item name="snell_version" label="版本">
-                      <Select aria-label="版本" disabled={importing} options={[{ value: 4, label: 'v4' }, { value: 6, label: 'v6' }]} />
-                    </Form.Item>
-                    {watchedSnellVer === 4 && (
-                      <Form.Item name="snell_obfs_mode" label="混淆">
-                        <Select aria-label="混淆" disabled={importing} options={[{ value: 'none', label: '无' }, { value: 'http', label: 'http' }, { value: 'tls', label: 'tls' }]} />
-                      </Form.Item>
-                    )}
-                  </>
-                )}
-                {watchedManualType === 'vless' && (
-                  <>
-                    <Form.Item name="tls_mode" label="TLS 模式">
-                      <Select
-                        aria-label="TLS 模式"
+            >
+              <Segmented<'link' | 'manual'>
+                options={[
+                  { value: 'link', label: '链接导入' },
+                  { value: 'manual', label: '手动配置' },
+                ]}
+                value={importMode}
+                onChange={(mode) => {
+                  uriPreviewAbortRef.current?.abort()
+                  setParsingUri(false)
+                  setUriPreview(null)
+                  setUriParseError('')
+                  setImportErrors({})
+                  setImportMode(mode)
+                }}
+              />
+              {importMode === 'manual' ? (
+                <div className="fm-grid gap-y-4 pt-1">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="manual-tag" className="text-[13px] font-normal text-[var(--console-muted)]">出站标签</Label>
+                    <Input
+                      id="manual-tag"
+                      aria-label="出站标签"
+                      className="h-[34px]"
+                      disabled={importing}
+                      value={manualForm.tag}
+                      onChange={(e) => updateManualField('tag', e.target.value)}
+                    />
+                    {importErrors.tag && <p className="text-xs text-[var(--console-error)]">{importErrors.tag}</p>}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="manual-type" className="text-[13px] font-normal text-[var(--console-muted)]">协议</Label>
+                    <SimpleSelect
+                      id="manual-type"
+                      aria-label="协议"
+                      disabled={importing}
+                      value={manualForm.type}
+                      onValueChange={(v) => updateManualField('type', v as OutboundType)}
+                      options={OUTBOUND_PROTOCOL_TYPES.map((t) => ({ value: t, label: t }))}
+                    />
+                    {importErrors.type && <p className="text-xs text-[var(--console-error)]">{importErrors.type}</p>}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="manual-server" className="text-[13px] font-normal text-[var(--console-muted)]">服务器地址</Label>
+                    <Input
+                      id="manual-server"
+                      aria-label="服务器地址"
+                      className="mono h-[34px]"
+                      disabled={importing}
+                      value={manualForm.server}
+                      onChange={(e) => updateManualField('server', e.target.value)}
+                    />
+                    {importErrors.server && <p className="text-xs text-[var(--console-error)]">{importErrors.server}</p>}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="manual-port" className="text-[13px] font-normal text-[var(--console-muted)]">端口</Label>
+                    <Input
+                      id="manual-port"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      step={1}
+                      aria-label="端口"
+                      className="mono h-[34px] w-full"
+                      disabled={importing}
+                      value={manualForm.server_port}
+                      onChange={(e) => updateManualField('server_port', e.target.value)}
+                    />
+                    {importErrors.server_port && <p className="text-xs text-[var(--console-error)]">{importErrors.server_port}</p>}
+                  </div>
+
+                  {(watchedManualType === 'vless' || watchedManualType === 'vmess' || watchedManualType === 'tuic') && (
+                    <div className="fm-full flex flex-col gap-1.5">
+                      <Label htmlFor="manual-uuid" className="text-[13px] font-normal text-[var(--console-muted)]">UUID</Label>
+                      <Input
+                        id="manual-uuid"
+                        aria-label="UUID"
+                        className="mono h-[34px]"
                         disabled={importing}
-                        options={[
-                          { value: 'none', label: '不使用 TLS' },
-                          { value: 'tls', label: 'TLS' },
-                          { value: 'reality', label: 'REALITY' },
-                        ]}
+                        value={manualForm.uuid}
+                        onChange={(e) => updateManualField('uuid', e.target.value)}
                       />
-                    </Form.Item>
-                    {watchedManualTlsMode === 'tls' && (
-                      <Form.Item name="sni" label="SNI">
-                        <Input aria-label="SNI" className="mono" disabled={importing} />
-                      </Form.Item>
-                    )}
-                    {watchedManualTlsMode === 'reality' && (
-                      <>
-                        <Form.Item name="reality_server_name" label="SNI" rules={[{ required: true, whitespace: true, message: '请输入 REALITY SNI' }]}>
-                          <Input aria-label="SNI" className="mono" disabled={importing} />
-                        </Form.Item>
-                        <Form.Item name="reality_public_key" label="公钥" className="fm-full" rules={[{ required: true, whitespace: true, message: '请输入 REALITY 公钥' }]}>
-                          <Input aria-label="公钥" className="mono" disabled={importing} />
-                        </Form.Item>
-                      </>
-                    )}
-                  </>
-                )}
-                {(watchedManualType === 'vmess' || watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualType === 'http') && (
-                  <>
-                    {watchedManualType !== 'trojan' && watchedManualType !== 'hysteria2' && watchedManualType !== 'tuic' && watchedManualType !== 'anytls' && (
-                      <Form.Item name="tls" label="启用 TLS" valuePropName="checked" className="fm-switch">
-                        <Switch disabled={importing} />
-                      </Form.Item>
-                    )}
-                    {(watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualTls) && (
-                      <>
-                        <Form.Item name="sni" label="SNI">
-                          <Input aria-label="SNI" className="mono" disabled={importing} />
-                        </Form.Item>
-                        <Form.Item name="insecure" label="跳过证书校验" valuePropName="checked" className="fm-switch">
-                          <Switch disabled={importing} />
-                        </Form.Item>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
-              <>
-                <Form.Item name="value" label="节点或订阅链接" rules={[{ required: true, whitespace: true, message: '请输入节点链接或订阅地址' }]}>
-                  <Input.TextArea
-                    autoSize={{ minRows: 3, maxRows: 6 }}
-                    className="mono"
-                    disabled={importing}
-                    onChange={() => {
-                      uriPreviewAbortRef.current?.abort()
-                      setParsingUri(false)
-                      if (uriPreview) {
-                        setUriPreview(null)
-                        importForm.setFieldValue('tag', '')
-                      }
-                      if (uriParseError) setUriParseError('')
-                    }}
-                  />
-                </Form.Item>
-                {!watchedIsSubscription && (
-                  <>
-                    <div className="mb-3 flex items-center gap-2">
-                      <Button size="small" loading={parsingUri} disabled={importing || !String(watchedImportUri || '').trim()} onClick={() => void parseUriPreview()}>解析链接</Button>
+                      {importErrors.uuid && <p className="text-xs text-[var(--console-error)]">{importErrors.uuid}</p>}
                     </div>
-                    {uriParseError && <Alert type="error" showIcon message={uriParseError} style={{ marginBottom: 12 }} />}
-                    {uriPreview && (
-                      <>
-                        <section className="fm-import-preview" style={{ marginBottom: 12 }}>
-                          <h3>
-                            连接详情 <span className="ui-tag">{uriPreview.type}</span>
-                          </h3>
-                          <dl className="ui-kv">
-                            <div><dt>服务器</dt><dd className="mono">{uriPreview.settings?.server}</dd></div>
-                            <div><dt>端口</dt><dd className="mono">{uriPreview.settings?.server_port}</dd></div>
-                            <div><dt>安全</dt><dd>{uriPreview.settings?.settings?.tls?.reality?.enabled ? 'REALITY' : uriPreview.settings?.settings?.tls?.enabled ? 'TLS' : '未启用 TLS'}</dd></div>
-                          </dl>
-                        </section>
-                        <Form.Item name="tag" label="出站标签" rules={[{ required: true, whitespace: true, message: '请输入出站标签' }]}>
-                          <Input aria-label="出站标签" disabled={importing} />
-                        </Form.Item>
-                      </>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          </Form>
-        </Modal>
-        <Modal title="链式代理" width={MODAL_SM} open={forwardOpen} onCancel={() => { setForwardOpen(false); setForwardTarget(null) }} onOk={submitForward} confirmLoading={forwarding} okText="保存">
-          {!forwardTarget && <RequestState loading={inboundRequest.loading} error={inboundRequest.error} hasData={inbounds.length > 0} onRetry={inboundRequest.reload}><span /></RequestState>}
-          <RequestState loading={outboundRequest.loading} error={outboundRequest.error} hasData={outbounds.length > 0} onRetry={outboundRequest.reload}><span /></RequestState>
-          <Form form={forwardForm} className="sub-form" onFinish={submitForward}>
-            {!forwardTarget && (
-              <Form.Item name="inbound" label="入口节点" rules={[{ required: true, message: '请选择入口节点' }]}>
-                <Select options={forwardInboundOptions.map((item) => ({ value: item.id, label: `${item.server_name} · ${item.tag}` }))} placeholder="选择入口节点" disabled={forwarding || (inboundRequest.loading && !inbounds.length)} />
-              </Form.Item>
-            )}
-            <Form.Item name="outbound" label="落地节点" rules={[{ required: true, message: '请选择落地节点' }]}>
-              <Select options={outbounds.map((item) => ({ value: item.id, label: item.tag }))} placeholder={outbounds.length ? '选择落地节点' : '请先导入落地节点'} disabled={forwarding || (outboundRequest.loading && !outbounds.length)} />
-            </Form.Item>
-            {outbounds.length === 0 && (
-              <div className="mb-3">
-                <Button size="small" icon={<Plus />} onClick={() => { setForwardOpen(false); openImportModal() }}>导入落地节点</Button>
-              </div>
-            )}
-          </Form>
-        </Modal>
-        <Modal
-          title={selectedNode?.name}
-          open={!!selectedNode}
-          onCancel={() => setSelectedNode(null)}
-          footer={<Button onClick={() => setSelectedNode(null)}>关闭</Button>}
-          width={MODAL_MD}
+                  )}
+
+                  {watchedManualType === 'shadowsocks' && (
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="manual-method" className="text-[13px] font-normal text-[var(--console-muted)]">加密方式</Label>
+                        <SimpleSelect
+                          id="manual-method"
+                          aria-label="加密方式"
+                          disabled={importing}
+                          value={manualForm.method}
+                          onValueChange={(v) => updateManualField('method', v)}
+                          options={SHADOWSOCKS_METHODS.map((m) => ({ value: m, label: m }))}
+                        />
+                        {importErrors.method && <p className="text-xs text-[var(--console-error)]">{importErrors.method}</p>}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="manual-ss-psk" className="text-[13px] font-normal text-[var(--console-muted)]">密码</Label>
+                        <Input
+                          id="manual-ss-psk"
+                          aria-label="密码"
+                          className="mono h-[34px]"
+                          disabled={importing}
+                          value={manualForm.ss_psk}
+                          onChange={(e) => updateManualField('ss_psk', e.target.value)}
+                        />
+                        {importErrors.ss_psk && <p className="text-xs text-[var(--console-error)]">{importErrors.ss_psk}</p>}
+                      </div>
+                    </>
+                  )}
+
+                  {(watchedManualType === 'socks' || watchedManualType === 'http') && (
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="manual-username" className="text-[13px] font-normal text-[var(--console-muted)]">用户名</Label>
+                        <Input
+                          id="manual-username"
+                          aria-label="用户名"
+                          className="h-[34px]"
+                          disabled={importing}
+                          value={manualForm.username}
+                          onChange={(e) => updateManualField('username', e.target.value)}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="manual-auth-password" className="text-[13px] font-normal text-[var(--console-muted)]">密码</Label>
+                        <Input
+                          id="manual-auth-password"
+                          aria-label="密码"
+                          className="h-[34px]"
+                          disabled={importing}
+                          value={manualForm.password}
+                          onChange={(e) => updateManualField('password', e.target.value)}
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {(watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualType === 'snell') && (
+                    <div className="fm-full flex flex-col gap-1.5">
+                      <Label htmlFor="manual-password" className="text-[13px] font-normal text-[var(--console-muted)]">
+                        {watchedManualType === 'snell' ? 'PSK' : '密码'}
+                      </Label>
+                      <Input
+                        id="manual-password"
+                        aria-label={watchedManualType === 'snell' ? 'PSK' : '密码'}
+                        className="mono h-[34px]"
+                        disabled={importing}
+                        value={manualForm.password}
+                        onChange={(e) => updateManualField('password', e.target.value)}
+                      />
+                      {importErrors.password && <p className="text-xs text-[var(--console-error)]">{importErrors.password}</p>}
+                    </div>
+                  )}
+
+                  {watchedManualType === 'snell' && (
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="manual-snell-ver" className="text-[13px] font-normal text-[var(--console-muted)]">版本</Label>
+                        <SimpleSelect
+                          id="manual-snell-ver"
+                          aria-label="版本"
+                          disabled={importing}
+                          value={String(manualForm.snell_version)}
+                          onValueChange={(v) => updateManualField('snell_version', Number(v))}
+                          options={[{ value: '4', label: 'v4' }, { value: '6', label: 'v6' }]}
+                        />
+                      </div>
+                      {watchedSnellVer === 4 && (
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="manual-snell-obfs" className="text-[13px] font-normal text-[var(--console-muted)]">混淆</Label>
+                          <SimpleSelect
+                            id="manual-snell-obfs"
+                            aria-label="混淆"
+                            disabled={importing}
+                            value={manualForm.snell_obfs_mode}
+                            onValueChange={(v) => updateManualField('snell_obfs_mode', v)}
+                            options={[{ value: 'none', label: '无' }, { value: 'http', label: 'http' }, { value: 'tls', label: 'tls' }]}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {watchedManualType === 'vless' && (
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="manual-tls-mode" className="text-[13px] font-normal text-[var(--console-muted)]">TLS 模式</Label>
+                        <SimpleSelect
+                          id="manual-tls-mode"
+                          aria-label="TLS 模式"
+                          disabled={importing}
+                          value={manualForm.tls_mode}
+                          onValueChange={(v) => updateManualField('tls_mode', v as 'none' | 'tls' | 'reality')}
+                          options={[
+                            { value: 'none', label: '不使用 TLS' },
+                            { value: 'tls', label: 'TLS' },
+                            { value: 'reality', label: 'REALITY' },
+                          ]}
+                        />
+                      </div>
+                      {watchedManualTlsMode === 'tls' && (
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="manual-vless-sni" className="text-[13px] font-normal text-[var(--console-muted)]">SNI</Label>
+                          <Input
+                            id="manual-vless-sni"
+                            aria-label="SNI"
+                            className="mono h-[34px]"
+                            disabled={importing}
+                            value={manualForm.sni}
+                            onChange={(e) => updateManualField('sni', e.target.value)}
+                          />
+                        </div>
+                      )}
+                      {watchedManualTlsMode === 'reality' && (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="manual-reality-sni" className="text-[13px] font-normal text-[var(--console-muted)]">SNI</Label>
+                            <Input
+                              id="manual-reality-sni"
+                              aria-label="SNI"
+                              className="mono h-[34px]"
+                              disabled={importing}
+                              value={manualForm.reality_server_name}
+                              onChange={(e) => updateManualField('reality_server_name', e.target.value)}
+                            />
+                            {importErrors.reality_server_name && <p className="text-xs text-[var(--console-error)]">{importErrors.reality_server_name}</p>}
+                          </div>
+                          <div className="fm-full flex flex-col gap-1.5">
+                            <Label htmlFor="manual-reality-pk" className="text-[13px] font-normal text-[var(--console-muted)]">公钥</Label>
+                            <Input
+                              id="manual-reality-pk"
+                              aria-label="公钥"
+                              className="mono h-[34px]"
+                              disabled={importing}
+                              value={manualForm.reality_public_key}
+                              onChange={(e) => updateManualField('reality_public_key', e.target.value)}
+                            />
+                            {importErrors.reality_public_key && <p className="text-xs text-[var(--console-error)]">{importErrors.reality_public_key}</p>}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  {(watchedManualType === 'vmess' || watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualType === 'http') && (
+                    <>
+                      {watchedManualType !== 'trojan' && watchedManualType !== 'hysteria2' && watchedManualType !== 'tuic' && watchedManualType !== 'anytls' && (
+                        <div className="fm-full flex items-center justify-between gap-4 py-1">
+                          <Label htmlFor="manual-tls" className="text-[13px] font-normal text-[var(--console-muted)]">启用 TLS</Label>
+                          <Switch
+                            id="manual-tls"
+                            disabled={importing}
+                            checked={manualForm.tls}
+                            onCheckedChange={(checked) => updateManualField('tls', checked)}
+                          />
+                        </div>
+                      )}
+                      {(watchedManualType === 'trojan' || watchedManualType === 'hysteria2' || watchedManualType === 'tuic' || watchedManualType === 'anytls' || watchedManualTls) && (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="manual-sni" className="text-[13px] font-normal text-[var(--console-muted)]">SNI</Label>
+                            <Input
+                              id="manual-sni"
+                              aria-label="SNI"
+                              className="mono h-[34px]"
+                              disabled={importing}
+                              value={manualForm.sni}
+                              onChange={(e) => updateManualField('sni', e.target.value)}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-4 self-end py-2">
+                            <Label htmlFor="manual-insecure" className="text-[13px] font-normal text-[var(--console-muted)]">跳过证书校验</Label>
+                            <Switch
+                              id="manual-insecure"
+                              disabled={importing}
+                              checked={manualForm.insecure}
+                              onCheckedChange={(checked) => updateManualField('insecure', checked)}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="import-value" className="text-[13px] font-normal text-[var(--console-muted)]">节点或订阅链接</Label>
+                    <Textarea
+                      id="import-value"
+                      rows={3}
+                      className="mono min-h-[78px] max-h-[160px] resize-y"
+                      disabled={importing}
+                      value={importValue}
+                      onChange={(e) => {
+                        setImportValue(e.target.value)
+                        uriPreviewAbortRef.current?.abort()
+                        setParsingUri(false)
+                        if (uriPreview) {
+                          setUriPreview(null)
+                          setImportTag('')
+                        }
+                        if (uriParseError) setUriParseError('')
+                        if (importErrors.value) {
+                          setImportErrors((prev) => {
+                            const next = { ...prev }
+                            delete next.value
+                            return next
+                          })
+                        }
+                      }}
+                    />
+                    {importErrors.value && <p className="text-xs text-[var(--console-error)]">{importErrors.value}</p>}
+                  </div>
+                  {!watchedIsSubscription && (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs"
+                          loading={parsingUri}
+                          disabled={importing || !importValue.trim()}
+                          onClick={() => void parseUriPreview()}
+                        >
+                          解析链接
+                        </Button>
+                      </div>
+                      {uriParseError && <Alert variant="destructive">{uriParseError}</Alert>}
+                      {uriPreview && (
+                        <>
+                          <section className="fm-import-preview mb-1">
+                            <h3>
+                              连接详情 <span className="ui-tag">{uriPreview.type}</span>
+                            </h3>
+                            <dl className="ui-kv">
+                              <div><dt>服务器</dt><dd className="mono">{uriPreview.settings?.server}</dd></div>
+                              <div><dt>端口</dt><dd className="mono">{uriPreview.settings?.server_port}</dd></div>
+                              <div><dt>安全</dt><dd>{uriPreview.settings?.settings?.tls?.reality?.enabled ? 'REALITY' : uriPreview.settings?.settings?.tls?.enabled ? 'TLS' : '未启用 TLS'}</dd></div>
+                            </dl>
+                          </section>
+                          <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="import-tag" className="text-[13px] font-normal text-[var(--console-muted)]">出站标签</Label>
+                            <Input
+                              id="import-tag"
+                              aria-label="出站标签"
+                              className="h-[34px]"
+                              disabled={importing}
+                              value={importTag}
+                              onChange={(e) => {
+                                setImportTag(e.target.value)
+                                if (importErrors.tag) {
+                                  setImportErrors((prev) => {
+                                    const next = { ...prev }
+                                    delete next.tag
+                                    return next
+                                  })
+                                }
+                              }}
+                            />
+                            {importErrors.tag && <p className="text-xs text-[var(--console-error)]">{importErrors.tag}</p>}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              <DialogFooter>
+                <Button type="button" variant="outline" className="h-[34px] px-3.5 text-[13px]" disabled={importing} onClick={closeImportModal}>
+                  取消
+                </Button>
+                <Button type="submit" className="h-[34px] px-3.5 text-[13px]" loading={importing}>
+                  {importMode === 'manual' ? '保存' : '导入'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Forward Dialog */}
+        <Dialog
+          open={forwardOpen}
+          onOpenChange={(open) => {
+            if (!open && !forwarding) {
+              setForwardOpen(false)
+              setForwardTarget(null)
+            }
+          }}
         >
-          {selectedNode && (
-            <div className="sub-detail">
-              {selectedNode.link && (
-                <div className="sub-qr">
-                  <div className="sub-qr-box"><QRCodeSVG value={selectedNode.link} size={184} /></div>
-                  <span className="ui-tag">{selectedNode.type}</span>
+          <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[440px]">
+            <DialogHeader>
+              <DialogTitle className="text-[15px] font-semibold">链式代理</DialogTitle>
+            </DialogHeader>
+            {!forwardTarget && (
+              <RequestState loading={inboundRequest.loading} error={inboundRequest.error} hasData={inbounds.length > 0} onRetry={inboundRequest.reload}>
+                <span />
+              </RequestState>
+            )}
+            <RequestState loading={outboundRequest.loading} error={outboundRequest.error} hasData={outbounds.length > 0} onRetry={outboundRequest.reload}>
+              <span />
+            </RequestState>
+            <form
+              className="sub-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submitForward()
+              }}
+            >
+              {!forwardTarget && (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="forward-inbound" className="text-[13px] font-normal text-[var(--console-muted)]">入口节点</Label>
+                  <SimpleSelect
+                    id="forward-inbound"
+                    aria-label="入口节点"
+                    value={forwardInboundId}
+                    onValueChange={(v) => {
+                      setForwardInboundId(v)
+                      if (forwardErrors.inbound) setForwardErrors((prev) => ({ ...prev, inbound: undefined }))
+                    }}
+                    options={forwardInboundOptions.map((item) => ({ value: String(item.id), label: `${item.server_name} · ${item.tag}` }))}
+                    placeholder="选择入口节点"
+                    disabled={forwarding || (inboundRequest.loading && !inbounds.length)}
+                  />
+                  {forwardErrors.inbound && <p className="text-xs text-[var(--console-error)]">{forwardErrors.inbound}</p>}
                 </div>
               )}
-              <div className="ui-card">
-                <dl className="ui-kv sub-params">
-                  {Object.entries(selectedNode.params).map(([key, value]) => (
-                    <div key={key}>
-                      <dt>{key}</dt>
-                      <dd><Typography.Text className="mono" copyable={{ text: value }}>{value || '—'}</Typography.Text></dd>
-                    </div>
-                  ))}
-                </dl>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="forward-outbound" className="text-[13px] font-normal text-[var(--console-muted)]">落地节点</Label>
+                <SimpleSelect
+                  id="forward-outbound"
+                  aria-label="落地节点"
+                  value={forwardOutboundId}
+                  onValueChange={(v) => {
+                    setForwardOutboundId(v)
+                    if (forwardErrors.outbound) setForwardErrors((prev) => ({ ...prev, outbound: undefined }))
+                  }}
+                  options={outbounds.map((item) => ({ value: String(item.id), label: item.tag }))}
+                  placeholder={outbounds.length ? '选择落地节点' : '请先导入落地节点'}
+                  disabled={forwarding || (outboundRequest.loading && !outbounds.length)}
+                />
+                {forwardErrors.outbound && <p className="text-xs text-[var(--console-error)]">{forwardErrors.outbound}</p>}
               </div>
-              {selectedNode.link && (
-                <div className="sub-link">
-                  <span className="sub-link-text mono">{selectedNode.link}</span>
-                  <Typography.Text copyable={{ text: selectedNode.link, tooltips: ['复制链接', '已复制'] }} />
+              {outbounds.length === 0 && (
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    onClick={() => { setForwardOpen(false); openImportModal() }}
+                  >
+                    <Plus className="size-3.5" />
+                    导入落地节点
+                  </Button>
                 </div>
               )}
-            </div>
-          )}
-        </Modal>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-[34px] px-3.5 text-[13px]"
+                  disabled={forwarding}
+                  onClick={() => { setForwardOpen(false); setForwardTarget(null) }}
+                >
+                  取消
+                </Button>
+                <Button type="submit" className="h-[34px] px-3.5 text-[13px]" loading={forwarding}>
+                  保存
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Node Detail Dialog */}
+        <Dialog open={!!selectedNode} onOpenChange={(open) => { if (!open) setSelectedNode(null) }}>
+          <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[600px]">
+            <DialogHeader>
+              <DialogTitle className="text-[15px] font-semibold">{selectedNode?.name}</DialogTitle>
+            </DialogHeader>
+            {selectedNode && (
+              <div className="sub-detail">
+                {selectedNode.link && (
+                  <div className="sub-qr">
+                    <div className="sub-qr-box"><QRCodeSVG value={selectedNode.link} size={184} /></div>
+                    <span className="ui-tag">{selectedNode.type}</span>
+                  </div>
+                )}
+                <div className="ui-card">
+                  <dl className="ui-kv sub-params">
+                    {Object.entries(selectedNode.params).map(([key, value]) => (
+                      <div key={key}>
+                        <dt>{key}</dt>
+                        <dd>
+                          <span className="mono inline-flex items-center gap-1.5 break-all text-[var(--console-ink)]">
+                            <span>{value || '—'}</span>
+                            {value && <CopyIconButton text={value} label={`复制 ${key}`} />}
+                          </span>
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+                {selectedNode.link && (
+                  <div className="sub-link">
+                    <span className="sub-link-text mono">{selectedNode.link}</span>
+                    <CopyIconButton text={selectedNode.link} label="复制链接" />
+                  </div>
+                )}
+              </div>
+            )}
+            <footer className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="outline" className="h-[34px] px-3.5 text-[13px]" onClick={() => setSelectedNode(null)}>
+                关闭
+              </Button>
+            </footer>
+          </DialogContent>
+        </Dialog>
+
+        {/* Reset Subscription Confirmation */}
+        <AlertDialog open={resetOpen} onOpenChange={(open) => { if (!open && !resetting) { setResetOpen(false); setResetError('') } }}>
+          <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)]">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-[15px] font-semibold">重置订阅链接？</AlertDialogTitle>
+              <AlertDialogDescription className="text-[13px] text-[var(--console-muted)]">
+                旧链接将立即失效，并更换你在多用户节点上的连接凭证。旧节点配置在同步后失效；离线节点将在重连后同步，请更新客户端订阅。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {resetError && <Alert variant="destructive">{resetError}</Alert>}
+            <AlertDialogFooter>
+              <AlertDialogCancel className="h-[34px] px-3.5 text-[13px]" disabled={resetting}>取消</AlertDialogCancel>
+              <Button variant="destructive" className="h-[34px] px-3.5 text-[13px]" loading={resetting} onClick={() => void confirmReset()}>
+                重置
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Delete Forward Confirmation */}
+        <AlertDialog
+          open={!!deletingForward}
+          onOpenChange={(open) => {
+            if (!open && actionID === null) {
+              setDeletingForward(null)
+              setDeleteForwardError('')
+            }
+          }}
+        >
+          <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)]">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-[15px] font-semibold">删除转发</AlertDialogTitle>
+              <AlertDialogDescription className="text-[13px] text-[var(--console-muted)]">
+                {deletingForward ? `确认删除「${deletingForward.inbound_tag} → ${deletingForward.outbound_tag}」？` : ''}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {deleteForwardError && <Alert variant="destructive">{deleteForwardError}</Alert>}
+            <AlertDialogFooter>
+              <AlertDialogCancel className="h-[34px] px-3.5 text-[13px]" disabled={actionID !== null}>取消</AlertDialogCancel>
+              <Button
+                variant="destructive"
+                className="h-[34px] px-3.5 text-[13px]"
+                loading={actionID === deletingForward?.id}
+                onClick={() => void confirmDeleteForward()}
+              >
+                删除
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Delete Outbound Confirmation */}
+        <AlertDialog
+          open={!!deletingOutbound}
+          onOpenChange={(open) => {
+            if (!open && outboundActionID === null) {
+              setDeletingOutbound(null)
+              setDeleteOutboundError('')
+            }
+          }}
+        >
+          <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)]">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-[15px] font-semibold">删除落地节点</AlertDialogTitle>
+              <AlertDialogDescription className="text-[13px] text-[var(--console-muted)]">
+                {deletingOutbound ? `确认删除「${deletingOutbound.tag}」？` : ''}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {deleteOutboundError && <Alert variant="destructive">{deleteOutboundError}</Alert>}
+            <AlertDialogFooter>
+              <AlertDialogCancel className="h-[34px] px-3.5 text-[13px]" disabled={outboundActionID !== null}>取消</AlertDialogCancel>
+              <Button
+                variant="destructive"
+                className="h-[34px] px-3.5 text-[13px]"
+                loading={outboundActionID === deletingOutbound?.id}
+                onClick={() => void confirmDeleteOutbound()}
+              >
+                删除
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </RequestState>
   )

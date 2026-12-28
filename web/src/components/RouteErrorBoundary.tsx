@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { Button } from './kit'
+import { Button } from './ui/button'
 import '../styles/settings-user.css'
 
 interface Props {
@@ -57,9 +57,9 @@ export class RouteErrorBoundary extends Component<Props, State> {
         <h1>页面加载失败</h1>
         <p className="mono">{this.state.error.message || '页面资源或运行状态异常'}</p>
         <div className="route-error-actions">
-          <Button onClick={() => { if (chunkErr) window.location.reload(); else this.setState({ error: null }) }}>重试</Button>
-          <Button onClick={() => window.location.reload()}>重新加载</Button>
-          <Button type="primary" onClick={() => window.location.assign('/')}>返回首页</Button>
+          <Button variant="outline" className="h-[34px] px-3.5 text-[13px]" onClick={() => { if (chunkErr) window.location.reload(); else this.setState({ error: null }) }}>重试</Button>
+          <Button variant="outline" className="h-[34px] px-3.5 text-[13px]" onClick={() => window.location.reload()}>重新加载</Button>
+          <Button className="h-[34px] px-3.5 text-[13px]" onClick={() => window.location.assign('/')}>返回首页</Button>
         </div>
       </div>
     )

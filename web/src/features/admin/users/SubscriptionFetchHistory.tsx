@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Collapsible } from 'radix-ui'
 import { ChevronDown, ChevronsUpDown, Clock3, History, MapPin } from 'lucide-react'
-import { Button } from '../../../components/kit'
+import { Button } from '../../../components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu'
 import { RegionFlag } from '../../../components/RegionFlag'
 import { RequestState } from '../../../components/RequestState'
@@ -64,7 +64,7 @@ function FetchDetails({ userID, ip, range, until }: { userID: number; ip: string
       <thead><tr><th>时间</th><th>客户端</th><th>格式</th><th>结果</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}><td><time>{formatDateTime(row.created_at)}</time></td><td title={row.user_agent}>{row.client}</td><td className="muted">{row.format}</td><td>{row.status >= 200 && row.status < 300 ? '成功' : <span className="sh-fetch-error">失败 · {row.status}</span>}</td></tr>)}</tbody>
     </table></div>
-    {cursor && <Button type="text" size="small" className="sh-more-records" loading={loading} onClick={() => void load(cursor)}>显示更多 <ChevronDown size={13} /></Button>}
+    {cursor && <Button variant="ghost" size="xs" className="sh-more-records" loading={loading} onClick={() => void load(cursor)}>显示更多 <ChevronDown size={13} /></Button>}
   </RequestState>
 }
 
@@ -82,7 +82,7 @@ function IPEntry({ group, geo, userID, range, until, onRetry }: { group: Subscri
     <Collapsible.Content className="sh-ip-details">
       <div className="sh-details-heading"><span><Clock3 size={13} /> 拉取明细 <span className="muted">· {group.fetches} 条</span></span></div>
       {open && <FetchDetails userID={userID} ip={group.ip} range={range} until={until} />}
-      {geo?.status === 'error' && <Button type="text" size="small" className="sh-more-records" onClick={onRetry}>重试查询</Button>}
+      {geo?.status === 'error' && <Button variant="ghost" size="xs" className="sh-more-records" onClick={onRetry}>重试查询</Button>}
     </Collapsible.Content>
   </Collapsible.Root>
 }
@@ -149,7 +149,7 @@ export function SubscriptionFetchHistory({ userID }: { userID: number }) {
         <h3>近 7 天订阅拉取</h3>
         {data && <span className="sh-section-meta" aria-live="polite">{data.total.toLocaleString('zh-CN')} 次拉取 · {data.ips.length} 个 IP</span>}
       </div>
-      <div className="sh-sort-control"><span>排序</span><DropdownMenu><DropdownMenuTrigger asChild><Button type="text" size="small" className="sh-sort-trigger" aria-label={`排序：${sortOptions.find(option => option.value === sort)?.label}`}>{sortOptions.find(option => option.value === sort)?.label}<ChevronsUpDown size={14} /></Button></DropdownMenuTrigger>
+      <div className="sh-sort-control"><span>排序</span><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="sh-sort-trigger h-8 px-1.5 text-xs text-[var(--console-ink)] max-md:h-9 max-md:px-1" aria-label={`排序：${sortOptions.find(option => option.value === sort)?.label}`}>{sortOptions.find(option => option.value === sort)?.label}<ChevronsUpDown size={14} /></Button></DropdownMenuTrigger>
         <DropdownMenuContent className="ui-dropdown ui-dropdown-menu sh-sort-menu" align="end" aria-label="排序方式"><DropdownMenuRadioGroup value={sort} onValueChange={value => { if (value === 'recent' || value === 'count') setSort(value) }}>{sortOptions.map(option => <DropdownMenuRadioItem key={option.value} value={option.value}>{option.label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent>
       </DropdownMenu></div>
     </div>
@@ -158,7 +158,7 @@ export function SubscriptionFetchHistory({ userID }: { userID: number }) {
         <div className="sh-ip-table-head" aria-hidden="true"><span>来源 IP</span><span>IP 位置 / 网络</span><span>最近客户端</span><span>最近拉取</span><span>拉取次数</span><span /></div>
         {groups.length ? groups.slice(0, visible).map(group => <IPEntry key={`${data.until}:${group.ip}`} group={group} geo={geos[group.ip] || (group.ip ? undefined : { ip: '', status: 'unknown' })} userID={userID} range={FETCH_RANGE} until={data.until} onRetry={() => void retry(group.ip)} />) : <div className="sh-empty-state"><History size={20} /><strong>暂无拉取记录</strong></div>}
       </div>}
-      {data && visible < groups.length && <Button type="text" className="sh-more-records" onClick={() => setVisible(value => value + 50)}>加载更多 IP</Button>}
+      {data && visible < groups.length && <Button variant="ghost" size="sm" className="sh-more-records" onClick={() => setVisible(value => value + 50)}>加载更多 IP</Button>}
     </RequestState>
   </section>
 }

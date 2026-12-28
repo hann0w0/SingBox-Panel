@@ -8,7 +8,7 @@ const message = vi.hoisted(() => ({
   loading: vi.fn(),
 }))
 
-vi.mock('../components/kit/feedback', () => ({ message }))
+vi.mock('../components/ui/toast', () => ({ message }))
 
 import { isConfigApplyResult, showConfigApplyResult } from './configApply'
 

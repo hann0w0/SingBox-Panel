@@ -1,15 +1,26 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { Grid, Segmented, Select, Table } from '../../../components/kit'
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { Section, Stats } from '../../../components/PageShell'
 import { RequestState } from '../../../components/RequestState'
+import { Segmented } from '../../../components/ui/segmented'
+import { SimpleSelect } from '../../../components/ui/simple-select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../../components/ui/table'
 import { errMsg, getServerTraffic, isCanceledRequest } from '../../../lib/api'
 import type { TrafficPoint, TrafficPortSeries, TrafficRange, TrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { formatDateTimeHM, formatDateWeekday, formatMonthDay, formatTimeHM, formatTimeHMS } from '../../../lib/time'
 import { useSSE } from '../../../hooks/useSSE'
 import type { SSEMessage } from '../../../hooks/useSSE'
-import { Section, Stats } from '../../../components/kit/Page'
 import { clientXToViewBoxX, useSvgChartSize } from './svgChart'
 import '../../../styles/traffic-logs.css'
 
@@ -423,6 +434,17 @@ const RANGE_OPTIONS: { label: string; value: TrafficRange }[] = [
 ]
 
 type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>
+type SortKey = 'port' | 'download' | 'upload' | 'total'
+
+function useIsCompact() {
+  const [compact, setCompact] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false))
+  useEffect(() => {
+    const update = () => setCompact(window.innerWidth < 768)
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+  return compact
+}
 
 const bytesSorter = <T extends { upload: number; download: number }>(key: 'upload' | 'download' | 'total') =>
   (a: T, b: T) => (key === 'total' ? a.upload + a.download - (b.upload + b.download) : a[key] - b[key])
@@ -431,15 +453,25 @@ const bytesSorter = <T extends { upload: number; download: number }>(key: 'uploa
 // rate, history and the per-inbound breakdown. titleExtra (the host selector)
 // sits in the page header next to the range control.
 export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverId: number; toolbar?: HTMLElement | null; onStatus?: StatusHandler }) {
-  const screens = Grid.useBreakpoint()
-  const compact = !screens.md
+  const compact = useIsCompact()
   const [data, setData] = useState<TrafficSeries | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [range, setRange] = useState<TrafficRange>('24h')
+  const [sortKey, setSortKey] = useState<SortKey>('total')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const loadAbortRef = useRef<AbortController | null>(null)
   const loadGenerationRef = useRef(0)
   const rateStore = useMemo(() => createLiveRateStore(), [])
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+    } else {
+      setSortKey(key)
+      setSortDir('desc')
+    }
+  }
 
   const load = useCallback(async (quiet = false) => {
     loadAbortRef.current?.abort()
@@ -483,21 +515,37 @@ export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverI
 
   const portRows: PortRow[] = useMemo(() => {
     if (!data) return []
-    return data.ports.map((p) => ({
+    const rows = data.ports.map((p) => ({
       inbound_id: p.inbound_id, tag: p.tag, port: p.port, type: p.type, upload: p.upload, download: p.download,
     }))
-  }, [data])
+    const cmp = sortKey === 'port'
+      ? (a: PortRow, b: PortRow) => a.port - b.port
+      : bytesSorter<PortRow>(sortKey)
+    rows.sort((a, b) => (sortDir === 'asc' ? cmp(a, b) : cmp(b, a)))
+    return rows
+  }, [data, sortKey, sortDir])
   const unattributedUpload = data?.unattributed_upload ?? 0
   const unattributedDownload = data?.unattributed_download ?? 0
   const available = !!data && (!!data.available || !!data.updated_at)
   const total = (value: number) => (available ? formatBytes(value) : '—')
+
+  const sortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown className="size-3 opacity-40" />
+    return sortDir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />
+  }
 
   return (
     <>
       {toolbar && createPortal(
         <div className="tr-actions">
           {compact ? (
-            <Select aria-label="历史统计范围" style={{ width: 138 }} options={RANGE_OPTIONS} value={range} onChange={setRange} />
+            <SimpleSelect
+              aria-label="历史统计范围"
+              className="w-[138px]"
+              options={RANGE_OPTIONS}
+              value={range}
+              onValueChange={(v) => setRange(v as TrafficRange)}
+            />
           ) : (
             <Segmented<TrafficRange> className="tr-range" aria-label="历史统计范围" options={RANGE_OPTIONS} value={range} onChange={setRange} />
           )}
@@ -546,38 +594,68 @@ export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverI
 
       {data && available ? (
         <Section title="入站">
-          <Table<PortRow>
-            className="tr-port-table"
-            rowKey="inbound_id"
-            size="middle"
-            tableLayout="fixed"
-            scroll={{ x: compact ? 600 : undefined }}
-            dataSource={portRows}
-            locale={{ emptyText: '暂无入站' }}
-            columns={[
-              { title: '标签', dataIndex: 'tag', width: compact ? 130 : undefined, ellipsis: true, render: (v: string) => <Link className="tr-tag-name entity-link" to={`/admin/servers/${serverId}/inbounds`}>{v}</Link> },
-              { title: '协议', dataIndex: 'type', width: compact ? 100 : 130, render: (value: string) => <ProtocolTag type={value} /> },
-              { title: '端口', dataIndex: 'port', width: compact ? 76 : 100, sorter: (a, b) => a.port - b.port, render: (v: number) => <span className="mono">{v}</span> },
-              { title: '下载', dataIndex: 'download', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('download'), render: (v: number) => <span className="mono">{formatBytes(v)}</span> },
-              { title: '上传', dataIndex: 'upload', align: 'right', width: compact ? 104 : 140, sorter: bytesSorter('upload'), render: (v: number) => <span className="mono muted">{formatBytes(v)}</span> },
-              {
-                title: '合计', align: 'right', width: compact ? 110 : 150, sorter: bytesSorter('total'), defaultSortOrder: 'descend',
-                render: (_: unknown, r) => <span className="mono tr-strong">{formatBytes(r.upload + r.download)}</span>,
-              },
-            ]}
-            summary={() => (unattributedUpload + unattributedDownload > 0 ? (
-              <Table.Summary fixed>
-                <Table.Summary.Row className="tr-summary-row">
-                  <Table.Summary.Cell index={0}><span className="muted">未归属</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={1}><span className="faint">—</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={2}><span className="faint">—</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={3} align="right"><span className="mono">{formatBytes(unattributedDownload)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={4} align="right"><span className="mono muted">{formatBytes(unattributedUpload)}</span></Table.Summary.Cell>
-                  <Table.Summary.Cell index={5} align="right"><span className="mono tr-strong">{formatBytes(unattributedUpload + unattributedDownload)}</span></Table.Summary.Cell>
-                </Table.Summary.Row>
-              </Table.Summary>
-            ) : null)}
-          />
+          <div className="overflow-hidden rounded-[var(--app-radius)] border border-[var(--console-border)] bg-[var(--console-container)]">
+            <Table className="tr-port-table" style={{ tableLayout: 'fixed', minWidth: compact ? 600 : undefined }}>
+              <TableHeader>
+                <TableRow className="border-b border-[var(--console-border)] bg-[var(--console-surface)] hover:bg-[var(--console-surface)]">
+                  <TableHead style={{ width: compact ? 130 : undefined }} className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">标签</TableHead>
+                  <TableHead style={{ width: compact ? 100 : 130 }} className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">协议</TableHead>
+                  <TableHead style={{ width: compact ? 76 : 100 }} className="h-10 px-4 text-xs font-medium text-[var(--console-muted)]">
+                    <button type="button" className="inline-flex items-center gap-1 hover:text-[var(--console-ink)]" onClick={() => toggleSort('port')}>
+                      端口{sortIcon('port')}
+                    </button>
+                  </TableHead>
+                  <TableHead style={{ width: compact ? 104 : 140 }} className="h-10 px-4 text-right text-xs font-medium text-[var(--console-muted)]">
+                    <button type="button" className="inline-flex items-center justify-end gap-1 hover:text-[var(--console-ink)]" onClick={() => toggleSort('download')}>
+                      下载{sortIcon('download')}
+                    </button>
+                  </TableHead>
+                  <TableHead style={{ width: compact ? 104 : 140 }} className="h-10 px-4 text-right text-xs font-medium text-[var(--console-muted)]">
+                    <button type="button" className="inline-flex items-center justify-end gap-1 hover:text-[var(--console-ink)]" onClick={() => toggleSort('upload')}>
+                      上传{sortIcon('upload')}
+                    </button>
+                  </TableHead>
+                  <TableHead style={{ width: compact ? 110 : 150 }} className="h-10 px-4 text-right text-xs font-medium text-[var(--console-muted)]">
+                    <button type="button" className="inline-flex items-center justify-end gap-1 hover:text-[var(--console-ink)]" onClick={() => toggleSort('total')}>
+                      合计{sortIcon('total')}
+                    </button>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {portRows.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={6} className="h-20 text-center text-[13px] text-[var(--console-faint)]">
+                      暂无入站
+                    </TableCell>
+                  </TableRow>
+                ) : portRows.map((row) => (
+                  <TableRow key={row.inbound_id} className="border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70">
+                    <TableCell className="truncate px-4 py-3">
+                      <Link className="tr-tag-name entity-link" to={`/admin/servers/${serverId}/inbounds`}>{row.tag}</Link>
+                    </TableCell>
+                    <TableCell className="px-4 py-3"><ProtocolTag type={row.type} /></TableCell>
+                    <TableCell className="px-4 py-3"><span className="mono">{row.port}</span></TableCell>
+                    <TableCell className="px-4 py-3 text-right"><span className="mono">{formatBytes(row.download)}</span></TableCell>
+                    <TableCell className="px-4 py-3 text-right"><span className="mono muted">{formatBytes(row.upload)}</span></TableCell>
+                    <TableCell className="px-4 py-3 text-right"><span className="mono tr-strong">{formatBytes(row.upload + row.download)}</span></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+              {unattributedUpload + unattributedDownload > 0 && (
+                <TableFooter className="border-t border-[var(--console-border)] bg-[var(--console-surface)]/50 font-normal">
+                  <TableRow className="tr-summary-row hover:bg-transparent">
+                    <TableCell className="px-4 py-3"><span className="muted">未归属</span></TableCell>
+                    <TableCell className="px-4 py-3"><span className="faint">—</span></TableCell>
+                    <TableCell className="px-4 py-3"><span className="faint">—</span></TableCell>
+                    <TableCell className="px-4 py-3 text-right"><span className="mono">{formatBytes(unattributedDownload)}</span></TableCell>
+                    <TableCell className="px-4 py-3 text-right"><span className="mono muted">{formatBytes(unattributedUpload)}</span></TableCell>
+                    <TableCell className="px-4 py-3 text-right"><span className="mono tr-strong">{formatBytes(unattributedUpload + unattributedDownload)}</span></TableCell>
+                  </TableRow>
+                </TableFooter>
+              )}
+            </Table>
+          </div>
         </Section>
       ) : data && !data.available ? (
         <div className="ui-card ui-empty tr-unavailable">

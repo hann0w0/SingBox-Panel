@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, UIEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, Input, message } from '../../../components/kit'
+import { Button } from '../../../components/ui/button'
+import { Input } from '../../../components/ui/input'
+import { message } from '../../../components/ui/toast'
 import {
   Check,
   ChevronDown,
@@ -9,6 +11,7 @@ import {
   Download,
   Search,
   ArrowUpToLine,
+  X,
 } from 'lucide-react'
 import { errMsg, isCanceledRequest, listServers, serverLogs, setServerLogLevel, streamLogs } from '../../../lib/api'
 import { showConfigApplyResult } from '../../../lib/configApply'
@@ -21,7 +24,7 @@ import type { SSEMessage } from '../../../hooks/useSSE'
 import { copyToClipboard } from '../../../lib/util'
 import { VirtualList } from '../../../components/VirtualList'
 import { RequestState } from '../../../components/RequestState'
-import { PageHeader } from '../../../components/kit/Page'
+import { PageHeader } from '../../../components/PageShell'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -692,15 +695,26 @@ export default function Logs({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-      <Input
-        className="lg-search"
-        prefix={<Search />}
-        placeholder="搜索"
-        aria-label="搜索日志"
-        value={keyword}
-        onChange={(event) => setKeyword(event.target.value)}
-        allowClear
-      />
+      <span className="ui-input-affix-wrapper lg-search">
+        <span className="ui-input-prefix"><Search className="size-3.5" /></span>
+        <Input
+          className="ui-input h-auto border-0 bg-transparent shadow-none focus-visible:ring-0"
+          placeholder="搜索"
+          aria-label="搜索日志"
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+        />
+        {keyword ? (
+          <button
+            type="button"
+            aria-label="清空"
+            className="ui-input-clear"
+            onClick={() => setKeyword('')}
+          >
+            <X size={14} />
+          </button>
+        ) : null}
+      </span>
     </div>
   )
 
@@ -722,16 +736,17 @@ export default function Logs({
               {filteredLines.length} / {logEntries.length} 行 · {formatUpdatedAt(lastUpdatedAt)}
             </span>
             {!live && isOnline ? (
-              <Button size="small" type="text" onClick={() => handleLiveChange(true)}>恢复实时</Button>
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => handleLiveChange(true)}>恢复实时</Button>
             ) : null}
             <Button
-              size="small"
-              type="text"
-              icon={<Download />}
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1.5 px-2 text-xs"
               disabled={!filteredLines.length}
               onClick={downloadLogs}
               aria-label="下载日志"
             >
+              <Download className="size-3.5" />
               下载
             </Button>
           </div>
@@ -855,12 +870,11 @@ export default function Logs({
 
               {!following ? (
                 <Button
-                  className="lg-jump-latest"
-                  type="primary"
-                  size="small"
-                  icon={<ArrowUpToLine />}
+                  className="lg-jump-latest h-7 gap-1.5 px-2.5 text-xs"
+                  size="sm"
                   onClick={() => scrollToLatest(true)}
                 >
+                  <ArrowUpToLine className="size-3.5" />
                   回到最新
                 </Button>
               ) : null}

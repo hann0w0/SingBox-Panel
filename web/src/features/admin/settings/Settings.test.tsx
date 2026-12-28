@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DialogHost, message } from '../../../components/kit'
+import { message } from '../../../components/ui/toast'
 import Settings, { compareVersions } from './Settings'
 import {
   downloadBackup,
@@ -97,7 +97,7 @@ afterEach(() => {
 
 describe('Settings', () => {
   it('selects, removes, and submits a local backup archive in the restore view', async () => {
-    render(<><Settings /><DialogHost /></>)
+    render(<Settings />)
 
     fireEvent.click(screen.getByRole('tab', { name: '备份' }))
     const restoreBtn = screen.getByRole('button', { name: '恢复并重启' }) as HTMLButtonElement

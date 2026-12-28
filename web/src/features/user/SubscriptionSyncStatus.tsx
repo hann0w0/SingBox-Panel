@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getAdminUserSubscriptionSync, getSubscriptionSync } from '../../lib/api'
 import type { SubscriptionSyncResult } from '../../lib/api'
-import { Alert, Button } from '../../components/kit'
+import { Alert } from '../../components/ui/alert'
+import { Button } from '../../components/ui/button'
 
 const BASE_POLL_MS = 5000
 const MAX_POLL_MS = 30000
@@ -97,17 +98,18 @@ export function SubscriptionSyncStatus({ initial, userId }: { initial?: Subscrip
     : failed
       ? `节点凭证同步失败（${status.failed_servers} 个失败，${status.pending_servers} 个待同步），后台将自动重试；旧凭证仍可能有效。`
       : `节点凭证同步中（${status?.pending_servers} 个节点），旧凭证在同步前仍可能有效。`
+
   return (
     <Alert
       className="mt-3"
-      type={failed || unavailable ? 'warning' : 'info'}
-      showIcon
-      message={text}
+      variant={failed || unavailable ? 'warning' : 'info'}
       action={exhausted ? (
-        <Button size="small" onClick={() => { setExhausted(false); setRetrySeq((n) => n + 1) }}>
+        <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => { setExhausted(false); setRetrySeq((n) => n + 1) }}>
           手动刷新
         </Button>
       ) : undefined}
-    />
+    >
+      {text}
+    </Alert>
   )
 }

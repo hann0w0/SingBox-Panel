@@ -1,4 +1,4 @@
-import { message } from '../components/kit/feedback'
+import { message } from '../components/ui/toast'
 import { errMsg, type ConfigApplyResult } from './api'
 
 export function isConfigApplyResult(value: unknown): value is ConfigApplyResult {

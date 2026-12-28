@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from './dialog'
 import { Popover, PopoverContent, PopoverTrigger } from './popover'
-import { Table } from '../kit/table'
 
 afterEach(cleanup)
 
@@ -55,39 +54,4 @@ it('dismisses a nested popover when clicking blank space inside a dialog', async
 
   await waitFor(() => expect(screen.queryByText('Option body')).toBeNull())
   expect(screen.getByRole('dialog')).toBeTruthy()
-})
-
-it('ignores clicks inside portaled popovers on clickable table rows', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
-  const onRowClick = vi.fn()
-  try {
-    render(
-      <Table
-        rowKey="id"
-        dataSource={[{ id: 1, name: 'Row 1' }]}
-        onRow={() => ({ onClick: onRowClick })}
-        columns={[
-          {
-            title: 'Name',
-            render: () => (
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button type="button">Edit group</button>
-                </PopoverTrigger>
-                <PopoverContent>
-                  <div>Inside portal</div>
-                </PopoverContent>
-              </Popover>
-            ),
-          },
-        ]}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Edit group' }))
-    onRowClick.mockClear()
-    fireEvent.click(await screen.findByText('Inside portal'))
-    expect(onRowClick).not.toHaveBeenCalled()
-  } finally {
-    vi.unstubAllGlobals()
-  }
 })

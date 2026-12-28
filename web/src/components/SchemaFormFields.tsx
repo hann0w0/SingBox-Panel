@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Input, InputNumber, Select, Switch } from './kit'
+import { Check, X } from 'lucide-react'
 import { Field, FieldLabel } from '@/components/ui/field'
+import { Input } from './ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { SimpleSelect } from './ui/simple-select'
+import { Switch } from './ui/switch'
+import { Textarea } from './ui/textarea'
 import type { JSONSchema } from '../lib/singboxSchema'
 import { JsonCodeEditor } from './JsonCodeEditor'
 
@@ -141,10 +146,10 @@ function SchemaLinesArrayField({
   return (
     <Field className={fullWidth ? 'fm-full' : undefined}>
       <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
-      <Input.TextArea
+      <Textarea
         id={fieldId}
-        autoSize={{ minRows: 1, maxRows: 4 }}
-        className="mono"
+        rows={Math.min(4, Math.max(1, draft.split('\n').length))}
+        className="mono min-h-[34px]"
         placeholder={placeholder}
         value={draft}
         onFocus={() => setFocused(true)}
@@ -178,6 +183,126 @@ function SchemaLinesArrayField({
     </Field>
   )
 }
+
+function SchemaTagsField({
+  fieldId,
+  label,
+  placeholder,
+  fullWidth,
+  isIntArray,
+  current,
+  enumOptions,
+  onUpdate,
+  onErrorChange,
+}: {
+  fieldId: string
+  label: string
+  placeholder?: string
+  fullWidth?: boolean
+  isIntArray: boolean
+  current: unknown
+  enumOptions: string[]
+  onUpdate: (nextVal: unknown) => void
+  onErrorChange?: (error: string | null) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const [open, setOpen] = useState(false)
+  const values = Array.isArray(current) ? current.map(String) : []
+
+  const commit = (nextVals: string[]) => {
+    if (isIntArray) {
+      const valid = nextVals.every((item) => /^-?\d+$/.test(item.trim()) && Number.isSafeInteger(Number(item)))
+      if (!valid) {
+        onErrorChange?.(`${label} 仅支持整数`)
+        return
+      }
+      onErrorChange?.(null)
+      onUpdate(nextVals.map(Number))
+    } else {
+      onErrorChange?.(null)
+      onUpdate(nextVals)
+    }
+  }
+
+  const toggleToken = (token: string) => {
+    const trimmed = token.trim()
+    if (!trimmed) return
+    if (values.includes(trimmed)) commit(values.filter((item) => item !== trimmed))
+    else commit([...values, trimmed])
+  }
+
+  const addToken = (token: string) => {
+    const trimmed = token.trim()
+    if (!trimmed) return
+    if (!values.includes(trimmed)) commit([...values, trimmed])
+    setDraft('')
+  }
+
+  return (
+    <Field className={fullWidth ? 'fm-full' : undefined}>
+      <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
+      <Popover open={open && enumOptions.length > 0} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <div className="flex min-h-[34px] flex-wrap items-center gap-1.5 rounded-md border border-input bg-transparent px-2.5 py-1 text-sm dark:bg-input/30">
+            {values.map((v) => (
+              <span key={v} className="ui-tag inline-flex items-center gap-1">
+                {v}
+                <button
+                  type="button"
+                  aria-label={`移除 ${v}`}
+                  onClick={(e) => { e.stopPropagation(); commit(values.filter((item) => item !== v)) }}
+                  className="opacity-70 hover:opacity-100"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+            <input
+              id={fieldId}
+              role="combobox"
+              aria-expanded={open && enumOptions.length > 0}
+              className="mono min-w-[80px] flex-1 border-0 bg-transparent text-sm outline-none"
+              placeholder={values.length === 0 ? placeholder : undefined}
+              value={draft}
+              onClick={() => { if (enumOptions.length > 0) setOpen(true) }}
+              onChange={(e) => { setDraft(e.target.value); if (enumOptions.length > 0) setOpen(true) }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ',') {
+                  e.preventDefault()
+                  addToken(draft)
+                } else if (e.key === 'Backspace' && !draft && values.length > 0) {
+                  commit(values.slice(0, -1))
+                }
+              }}
+              onBlur={() => addToken(draft)}
+            />
+          </div>
+        </PopoverTrigger>
+        {enumOptions.length > 0 && (
+          <PopoverContent align="start" className="w-56 p-1" onOpenAutoFocus={(e) => e.preventDefault()}>
+            {enumOptions.map((opt) => {
+              const selected = values.includes(opt)
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => toggleToken(opt)}
+                  className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                >
+                  <span className="mono">{opt}</span>
+                  {selected && <Check className="size-3.5 opacity-70" />}
+                </button>
+              )
+            })}
+          </PopoverContent>
+        )}
+      </Popover>
+    </Field>
+  )
+}
+
+const CLEAR_SENTINEL = '__schema_clear__'
 
 export function SchemaFieldList({
   properties,
@@ -254,35 +379,18 @@ export function SchemaFieldList({
           const isIntArray = schema.items?.type === 'integer' || schema.items?.type === 'number'
           if (ui?.widget === 'tags' || ui?.widget === 'multiselect') {
             return (
-              <Field key={key} className={ui?.full_width ? 'fm-full' : undefined}>
-                <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
-                <Select
-                  id={fieldId}
-                  mode="tags"
-                  allowClear
-                  placeholder={ui?.placeholder}
-                  value={Array.isArray(current) ? current.map(String) : []}
-                  onChange={(vals: string[]) => {
-                    if (isIntArray) {
-                      const valid = vals.every((item) => /^-?\d+$/.test(String(item).trim()) && Number.isSafeInteger(Number(item)))
-                      if (!valid) {
-                        onJsonErrorChange?.(`${idPrefix}.${key}`, `${label} 仅支持整数`)
-                        return
-                      }
-                      onJsonErrorChange?.(`${idPrefix}.${key}`, null)
-                      updateKey(key, vals.map(Number))
-                    } else {
-                      updateKey(key, vals)
-                    }
-                  }}
-                  options={(schema.items?.enum ?? [])
-                    .filter((opt) => opt !== '')
-                    .map((opt) => ({
-                      value: isIntArray ? Number(opt) : String(opt),
-                      label: String(opt),
-                    }))}
-                />
-              </Field>
+              <SchemaTagsField
+                key={key}
+                fieldId={fieldId}
+                label={label}
+                placeholder={ui?.placeholder}
+                fullWidth={ui?.full_width}
+                isIntArray={isIntArray}
+                current={current}
+                enumOptions={(schema.items?.enum ?? []).filter((opt) => opt !== '').map(String)}
+                onUpdate={(nextVal) => updateKey(key, nextVal)}
+                onErrorChange={onJsonErrorChange ? (err) => onJsonErrorChange(`${idPrefix}.${key}`, err) : undefined}
+              />
             )
           }
 
@@ -305,24 +413,26 @@ export function SchemaFieldList({
           const isNumEnum = schema.type === 'integer' || schema.type === 'number'
           const emptyLabel = schema.enum.includes('') ? ui?.placeholder : undefined
           const options = [
-            ...(emptyLabel ? [{ value: '', label: emptyLabel }] : []),
+            ...(emptyLabel ? [{ value: CLEAR_SENTINEL, label: emptyLabel }] : [{ value: CLEAR_SENTINEL, label: ui?.placeholder || '默认' }]),
             ...schema.enum
               .filter((opt) => opt !== '')
               .map((opt) => ({
-                value: isNumEnum ? Number(opt) : String(opt),
+                value: String(opt),
                 label: String(opt),
               })),
           ]
           return (
             <Field key={key} className={ui?.full_width ? 'fm-full' : undefined}>
               <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
-              <Select
+              <SimpleSelect
                 id={fieldId}
-                allowClear={!emptyLabel}
                 placeholder={ui?.placeholder}
-                value={current !== undefined && current !== '' ? (current as string | number) : (emptyLabel ? '' : undefined)}
-                onChange={(val) => updateKey(key, val === undefined || val === '' ? undefined : val)}
+                value={current !== undefined && current !== '' ? String(current) : CLEAR_SENTINEL}
                 options={options}
+                onValueChange={(val) => {
+                  if (val === CLEAR_SENTINEL || val === '') updateKey(key, undefined)
+                  else updateKey(key, isNumEnum ? Number(val) : val)
+                }}
               />
             </Field>
           )
@@ -332,14 +442,23 @@ export function SchemaFieldList({
           return (
             <Field key={key} className={ui?.full_width ? 'fm-full' : undefined}>
               <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
-              <InputNumber
+              <Input
                 id={fieldId}
-                className="mono"
+                type="number"
+                className="mono h-[34px]"
                 min={schema.minimum}
                 max={schema.maximum}
-                precision={schema.type === 'integer' ? 0 : undefined}
-                value={typeof current === 'number' ? current : undefined}
-                onChange={(val) => updateKey(key, val === null ? undefined : val)}
+                step={schema.type === 'integer' ? 1 : 'any'}
+                value={typeof current === 'number' ? current : ''}
+                onChange={(e) => {
+                  const raw = e.target.value.trim()
+                  if (!raw) {
+                    updateKey(key, undefined)
+                    return
+                  }
+                  const n = Number(raw)
+                  if (!Number.isNaN(n)) updateKey(key, n)
+                }}
               />
             </Field>
           )
@@ -349,9 +468,10 @@ export function SchemaFieldList({
           return (
             <Field key={key} className={ui?.full_width ? 'fm-full' : undefined}>
               <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
-              <Input.Password
+              <Input
                 id={fieldId}
-                className="mono"
+                type="password"
+                className="mono h-[34px]"
                 placeholder={ui?.placeholder}
                 value={typeof current === 'string' ? current : ''}
                 onChange={(e) => updateKey(key, e.target.value)}
@@ -365,7 +485,7 @@ export function SchemaFieldList({
             <FieldLabel htmlFor={fieldId}>{label}</FieldLabel>
             <Input
               id={fieldId}
-              className="mono"
+              className="mono h-[34px]"
               placeholder={ui?.placeholder}
               value={typeof current === 'string' ? current : ''}
               onChange={(e) => updateKey(key, e.target.value)}

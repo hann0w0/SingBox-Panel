@@ -1,26 +1,67 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Button, Dropdown, Form, Grid, Input, Modal, Select, Typography, message } from '../../../components/kit'
-import { ChevronDown, Pencil, ChevronsUpDown, Plus, Terminal, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronsUpDown, Copy, Pencil, Plus, Terminal, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { PageHeader, Pills, Stats, Status } from '../../../components/PageShell'
+import { RequestState } from '../../../components/RequestState'
+import { Alert } from '../../../components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../../components/ui/alert-dialog'
+import { Button } from '../../../components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../../../components/ui/dropdown-menu'
+import { Input } from '../../../components/ui/input'
+import { Label } from '../../../components/ui/label'
+import { message } from '../../../components/ui/toast'
 import { createServer, deleteServer, errMsg, getOverview, getServer, getServersMeta, isCanceledRequest, startAgentUpdateJob, startSingboxInstallJob, updateServer, updateServerOrder, waitForAgentUpdateJob, waitForSingboxInstallJob } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
-import { formatBytes } from '../../../lib/util'
-import { RequestState } from '../../../components/RequestState'
-import { PageHeader, Pills, Stats, Status } from '../../../components/kit/Page'
+import { copyToClipboard, formatBytes } from '../../../lib/util'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
 import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
 import { applyServerLiveStatuses, parseServerLiveStatuses } from './liveServerStatus'
 import '../../../styles/servers.css'
-import { MODAL_MD, MODAL_SM } from '../../../components/kit/modal'
 import { InstallSingboxModal } from './ServerDialogs'
 
 const rate = (n: number) => `${formatBytes(n)}/s`
 
+function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false))
+  useEffect(() => {
+    const update = () => setIsMobile(window.innerWidth < 768)
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+  return isMobile
+}
+
+type BatchFailureModalState = {
+  title: string
+  items: { server_id: number; server_name?: string; error?: string }[]
+  fallbackError: string
+  onRetry: () => void
+}
+
 export default function Servers() {
   const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const screens = Grid.useBreakpoint()
-  const isMobile = !screens.md
+  const isMobile = useIsMobile()
   const [servers, setServers] = useState<Server[]>([])
   const [latestAgentVer, setLatestAgentVer] = useState<string>('unknown')
   const [loading, setLoading] = useState(false)
@@ -34,6 +75,16 @@ export default function Servers() {
   const [singboxModalOpen, setSingboxModalOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Server | null>(null)
+  const [formName, setFormName] = useState('')
+  const [formRemark, setFormRemark] = useState('')
+  const [nameError, setNameError] = useState('')
+  const [installCmd, setInstallCmd] = useState<string | null>(null)
+  const [installCmdCopied, setInstallCmdCopied] = useState(false)
+  const [confirmAgentBatchOpen, setConfirmAgentBatchOpen] = useState(false)
+  const [batchFailureModal, setBatchFailureModal] = useState<BatchFailureModalState | null>(null)
+  const [deletingServer, setDeletingServer] = useState<Server | null>(null)
+  const [deletingBusy, setDeletingBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [sorting, setSorting] = useState(false)
   const [draggingID, setDraggingID] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: number; after: boolean } | null>(null)
@@ -44,9 +95,7 @@ export default function Servers() {
   const pointerDragRef = useRef<{ id: number; pointerId: number } | null>(null)
   const pointerDropRef = useRef<{ id: number; after: boolean } | null>(null)
   const loadRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
-  const [form] = Form.useForm()
   const submitLock = useRef(false)
-  const [singboxForm] = Form.useForm()
 
   // PWA shortcuts land here with ?view=traffic|logs. There is no single server
   // selected yet, so remember the view and forward it when the user opens one.
@@ -86,23 +135,11 @@ export default function Servers() {
         message.success(`Agent 同步完成（${finished.succeeded} 台成功）`)
       } else {
         const failedIDs = failures.map((item) => item.server_id)
-        Modal.confirm({
+        setBatchFailureModal({
           title: `Agent 同步完成：${finished.succeeded} 台成功，${failures.length} 台失败`,
-          width: MODAL_MD,
-          okText: `重试失败节点 (${failures.length})`,
-          cancelText: '关闭',
-          content: (
-            <div style={{ maxHeight: 320, overflowY: 'auto' }}>
-              {failures.map((result) => (
-                <Typography.Paragraph key={result.server_id} style={{ marginBottom: 8 }}>
-                  <Typography.Text strong>{result.server_name || `#${result.server_id}`}</Typography.Text>
-                  <br />
-                  <Typography.Text type="danger">{result.error || '同步失败'}</Typography.Text>
-                </Typography.Paragraph>
-              ))}
-            </div>
-          ),
-          onOk: () => { void runAgentBatch(failedIDs) },
+          items: failures,
+          fallbackError: '同步失败',
+          onRetry: () => { void runAgentBatch(failedIDs) },
         })
       }
       load()
@@ -119,12 +156,7 @@ export default function Servers() {
   }
 
   const handleUpdateAllAgents = () => {
-    Modal.confirm({
-      title: '批量同步 Agent',
-      content: '所有在线服务器将同步到当前 Agent 版本。',
-      okText: '确认同步',
-      onOk: () => { void runAgentBatch() },
-    })
+    setConfirmAgentBatchOpen(true)
   }
 
   const handleUpdateSingbox = () => {
@@ -160,19 +192,11 @@ export default function Servers() {
         message.success(`sing-box 更新完成（${finished.succeeded} 台成功）`)
       } else {
         const failedIDs = failures.map((item) => item.server_id)
-        Modal.confirm({
+        setBatchFailureModal({
           title: `sing-box 更新完成：${finished.succeeded} 台成功，${failures.length} 台失败`,
-          width: MODAL_MD,
-          okText: `重试失败节点 (${failures.length})`,
-          cancelText: '关闭',
-          content: (
-            <ul className="space-y-1 text-sm">
-              {failures.map((item) => (
-                <li key={item.server_id}><strong>{item.server_name || `#${item.server_id}`}</strong>：{item.error || 'sing-box 更新失败'}</li>
-              ))}
-            </ul>
-          ),
-          onOk: () => { void runSingboxBatch(failedIDs, options) },
+          items: failures,
+          fallbackError: 'sing-box 更新失败',
+          onRetry: () => { void runSingboxBatch(failedIDs, options) },
         })
       }
       load()
@@ -188,8 +212,7 @@ export default function Servers() {
     }
   }
 
-  const doUpdateSingbox = async () => {
-    const values = await singboxForm.validateFields()
+  const doUpdateSingbox = async (values: { channel: string; version: string }) => {
     const onlineServers = servers.filter((s) => s.online)
     setSingboxModalOpen(false)
     await runSingboxBatch(onlineServers.map((s) => s.id), {
@@ -267,30 +290,23 @@ export default function Servers() {
 
   const openCreate = () => {
     setEditing(null)
-    form.resetFields()
+    setFormName('')
+    setFormRemark('')
+    setNameError('')
     setOpen(true)
   }
 
   const openEdit = (s: Server) => {
     setEditing(s)
-    // Reset first so fields the previous target had do not leak in.
-    form.resetFields()
-    form.setFieldsValue({ name: s.name, remark: s.remark })
+    setFormName(s.name)
+    setFormRemark(s.remark || '')
+    setNameError('')
     setOpen(true)
   }
 
   const showInstallCommandModal = (installCommand: string) => {
-    Modal.success({
-      title: '在服务器上以 root 执行',
-      width: MODAL_MD,
-      content: (
-        <div>
-          <Typography.Paragraph copyable={{ text: installCommand }} code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-            {installCommand}
-          </Typography.Paragraph>
-        </div>
-      ),
-    })
+    setInstallCmdCopied(false)
+    setInstallCmd(installCommand)
   }
 
   const openInstallCommand = async (s: Server) => {
@@ -312,24 +328,30 @@ export default function Servers() {
 
   const onSubmit = async () => {
     if (submitLock.current) return
+    const trimmedName = formName.trim()
+    if (!trimmedName) {
+      setNameError('请输入名称')
+      return
+    }
+    setNameError('')
     submitLock.current = true
     setSaving(true)
     try {
-      const v = await form.validateFields()
+      const payload = { name: trimmedName, remark: formRemark }
       if (editing) {
-        await updateServer(editing.id, v)
+        await updateServer(editing.id, payload)
         message.success('已保存')
         setOpen(false)
         load()
         return
       }
-      const { install_command } = await createServer(v)
+      const { install_command } = await createServer(payload)
       setOpen(false)
-      form.resetFields()
+      setFormName('')
+      setFormRemark('')
       load()
       showInstallCommandModal(install_command)
     } catch (e) {
-      if (e && typeof e === 'object' && 'errorFields' in e) return
       message.error(errMsg(e))
     } finally {
       submitLock.current = false
@@ -338,17 +360,24 @@ export default function Servers() {
   }
 
   const onDelete = (s: Server) => {
-    Modal.confirm({
-      title: '删除服务器',
-      okText: '删除',
-      okType: 'danger',
-      content: `确认从面板移除「${s.name}」？服务器上的程序和配置不受影响。`,
-      onOk: async () => {
-        await deleteServer(s.id)
-        message.success('面板节点已删除')
-        load()
-      },
-    })
+    setDeleteError(null)
+    setDeletingServer(s)
+  }
+
+  const confirmDelete = async () => {
+    if (!deletingServer || deletingBusy) return
+    setDeletingBusy(true)
+    setDeleteError(null)
+    try {
+      await deleteServer(deletingServer.id)
+      message.success('面板节点已删除')
+      setDeletingServer(null)
+      load()
+    } catch (e) {
+      setDeleteError(errMsg(e))
+    } finally {
+      setDeletingBusy(false)
+    }
   }
 
   const startDrag = (e: DragEvent<HTMLSpanElement>, s: Server) => {
@@ -480,9 +509,7 @@ export default function Servers() {
 
   return (
     <div className="srv-page">
-      <PageHeader
-        title="服务器"
-      />
+      <PageHeader title="服务器" />
       <Stats items={[
         { label: '在线节点', value: <>{online.length}<span className="srv-stat-total"> / {servers.length}</span></> },
         {
@@ -507,20 +534,30 @@ export default function Servers() {
           { key: 'offline', label: '离线', count: servers.length - online.length },
         ]}
         actions={<>
-          <Dropdown placement="bottomRight" menu={{ items: [
-            { key: 'singbox', label: '更新 sing-box', disabled: updatingSingbox, onClick: handleUpdateSingbox },
-            { key: 'agent', label: '同步 Agent', disabled: updatingAll, onClick: handleUpdateAllAgents },
-          ] }}>
-            <Button loading={updatingSingbox || updatingAll}>
-              {updatingSingbox
-                ? (singboxBatchProgress ? `更新中 ${singboxBatchProgress.completed}/${singboxBatchProgress.requested}` : '更新中')
-                : updatingAll
-                  ? (agentBatchProgress ? `同步中 ${agentBatchProgress.completed}/${agentBatchProgress.requested}` : '同步中')
-                  : '批量维护'}{' '}
-              <ChevronDown style={{ fontSize: 10 }} />
-            </Button>
-          </Dropdown>
-          <Button type="primary" icon={<Plus />} onClick={openCreate}>新增服务器</Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="h-[34px] gap-1.5 px-3 text-[13px]" loading={updatingSingbox || updatingAll}>
+                {updatingSingbox
+                  ? (singboxBatchProgress ? `更新中 ${singboxBatchProgress.completed}/${singboxBatchProgress.requested}` : '更新中')
+                  : updatingAll
+                    ? (agentBatchProgress ? `同步中 ${agentBatchProgress.completed}/${agentBatchProgress.requested}` : '同步中')
+                    : '批量维护'}
+                <ChevronDown className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={updatingSingbox} onSelect={handleUpdateSingbox}>
+                更新 sing-box
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={updatingAll} onSelect={handleUpdateAllAgents}>
+                同步 Agent
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button className="h-[34px] gap-1.5 px-3 text-[13px]" onClick={openCreate}>
+            <Plus className="size-3.5" />
+            新增服务器
+          </Button>
         </>}
       />
       <RequestState loading={loading} error={loadError} hasData={servers.length > 0} empty={shown.length === 0} emptyDescription={emptyDescription} onRetry={() => load()}>
@@ -603,17 +640,35 @@ export default function Servers() {
               <div className="ui-row-actions">
                 {!s.online && (
                   <Button
-                    size="small"
-                    type="text"
-                    icon={<Terminal />}
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                     title="安装命令"
                     aria-label={`安装命令 ${s.name}`}
                     loading={installLoadingID === s.id}
                     onClick={() => void openInstallCommand(s)}
-                  />
+                  >
+                    {installLoadingID !== s.id && <Terminal className="size-3.5" />}
+                  </Button>
                 )}
-                <Button size="small" type="text" icon={<Pencil />} aria-label={`编辑 ${s.name}`} onClick={() => openEdit(s)} />
-                <Button size="small" type="text" icon={<Trash2 />} aria-label={`删除 ${s.name}`} onClick={() => onDelete(s)} />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
+                  aria-label={`编辑 ${s.name}`}
+                  onClick={() => openEdit(s)}
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
+                  aria-label={`删除 ${s.name}`}
+                  onClick={() => onDelete(s)}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
               </div>
             </div>
           )
@@ -623,31 +678,161 @@ export default function Servers() {
       <span id="server-sort-help" className="sr-only">使用方向键调整服务器顺序</span>
       <div className="sr-only" aria-live="polite" aria-atomic="true">{sortAnnouncement}</div>
 
-      <Modal
-        title={editing ? `编辑 ${editing.name}` : '新增服务器'}
-        width={MODAL_SM}
-        open={open}
-        onOk={onSubmit}
-        onCancel={() => setOpen(false)}
-        confirmLoading={saving}
-      >
-        <Form form={form} layout="vertical" onFinish={onSubmit}>
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <Dialog open={open} onOpenChange={(next) => { if (!next && !saving) setOpen(false) }}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">
+              {editing ? `编辑 ${editing.name}` : '新增服务器'}
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void onSubmit()
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="srv-form-name">名称</Label>
+              <Input
+                id="srv-form-name"
+                value={formName}
+                onChange={(e) => {
+                  setFormName(e.target.value)
+                  if (nameError) setNameError('')
+                }}
+              />
+              {nameError && <p className="text-xs text-[var(--console-error)]">{nameError}</p>}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="srv-form-remark">备注</Label>
+              <Input
+                id="srv-form-remark"
+                value={formRemark}
+                onChange={(e) => setFormRemark(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setOpen(false)}>取消</Button>
+              <Button type="submit" loading={saving}>确定</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!installCmd} onOpenChange={(next) => { if (!next) setInstallCmd(null) }}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[640px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">在服务器上以 root 执行</DialogTitle>
+          </DialogHeader>
+          {installCmd && (
+            <div className="flex items-start gap-2 rounded-md border border-[var(--console-border)] bg-[var(--console-surface)] p-3">
+              <code className="mono min-w-0 flex-1 whitespace-pre-wrap break-all text-xs leading-relaxed text-[var(--console-ink)]">
+                {installCmd}
+              </code>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 shrink-0"
+                aria-label="复制安装命令"
+                onClick={() => {
+                  void copyToClipboard(installCmd)
+                    .then(() => {
+                      setInstallCmdCopied(true)
+                      message.success('已复制')
+                    })
+                    .catch(() => message.error('复制失败'))
+                }}
+              >
+                {installCmdCopied ? <Check className="size-3.5 text-[var(--console-success)]" /> : <Copy className="size-3.5" />}
+              </Button>
+            </div>
+          )}
+          <DialogFooter>
+            <Button onClick={() => setInstallCmd(null)}>确定</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deletingServer} onOpenChange={(next) => { if (!next && !deletingBusy) { setDeletingServer(null); setDeleteError(null) } }}>
+        <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] sm:max-w-[440px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[15px] font-semibold">删除服务器</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] text-[var(--console-muted)]">
+              {deletingServer ? `确认从面板移除「${deletingServer.name}」？服务器上的程序和配置不受影响。` : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError && <Alert variant="destructive">{deleteError}</Alert>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingBusy}>取消</AlertDialogCancel>
+            <Button variant="destructive" loading={deletingBusy} onClick={() => void confirmDelete()}>
+              删除
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={confirmAgentBatchOpen} onOpenChange={setConfirmAgentBatchOpen}>
+        <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] sm:max-w-[440px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[15px] font-semibold">批量同步 Agent</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] text-[var(--console-muted)]">
+              所有在线服务器将同步到当前 Agent 版本。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <Button
+              onClick={() => {
+                setConfirmAgentBatchOpen(false)
+                void runAgentBatch()
+              }}
+            >
+              确认同步
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!batchFailureModal} onOpenChange={(next) => { if (!next) setBatchFailureModal(null) }}>
+        <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] sm:max-w-[640px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[15px] font-semibold">{batchFailureModal?.title}</AlertDialogTitle>
+          </AlertDialogHeader>
+          {batchFailureModal && (
+            <div className="max-h-80 space-y-2 overflow-y-auto text-sm">
+              {batchFailureModal.items.map((item) => (
+                <div key={item.server_id}>
+                  <div className="font-medium">{item.server_name || `#${item.server_id}`}</div>
+                  <div className="text-[13px] text-[var(--console-error)]">{item.error || batchFailureModal.fallbackError}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>关闭</AlertDialogCancel>
+            {batchFailureModal && (
+              <Button
+                onClick={() => {
+                  const retry = batchFailureModal.onRetry
+                  setBatchFailureModal(null)
+                  retry()
+                }}
+              >
+                {`重试失败节点 (${batchFailureModal.items.length})`}
+              </Button>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <InstallSingboxModal
         title="批量更新 sing-box"
         okText="开始更新"
         open={singboxModalOpen}
-        form={singboxForm}
         onCancel={() => setSingboxModalOpen(false)}
-        onConfirm={doUpdateSingbox}
+        onConfirm={(values) => void doUpdateSingbox(values)}
       />
     </div>
   )

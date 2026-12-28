@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createSharedRuleSet, listServers, listSharedRuleSets, updateSharedRuleSet } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
 import RuleSetsPage from './RuleSetsPage'
-import { message } from '../../../components/kit/feedback'
+import { message } from '../../../components/ui/toast'
 
 vi.mock('../../../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../lib/api')>(),

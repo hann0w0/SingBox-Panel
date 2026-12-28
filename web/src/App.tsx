@@ -2,8 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/store'
 import { errMsg, getMe } from './lib/api'
-import { DialogHost } from './components/kit/dialogs'
-import { ToastHost } from './components/kit/feedback'
+import { ToastHost } from './components/ui/toast'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
 import { parseServerId } from './lib/serverNavigation'
 
@@ -141,7 +140,6 @@ export default function App() {
   const location = useLocation()
   return (
     <>
-      <DialogHost />
       <ToastHost />
       <RouteErrorBoundary resetKey={location.pathname}>
         <Suspense fallback={<PageFallback />}>

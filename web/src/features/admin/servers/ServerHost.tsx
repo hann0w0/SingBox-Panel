@@ -21,9 +21,19 @@ import {
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react'
-import { Button, Form, Input, Modal, Select, message } from '../../../components/kit'
+import { Button } from '../../../components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog'
+import { Input } from '../../../components/ui/input'
+import { Label } from '../../../components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover'
-import { MODAL_SM } from '../../../components/kit/modal'
+import { SimpleSelect } from '../../../components/ui/simple-select'
+import { message } from '../../../components/ui/toast'
 import { RequestState } from '../../../components/RequestState'
 import {
   errMsg,
@@ -68,7 +78,7 @@ const CALC_MODE_OPTIONS: { value: HostTrafficCalcMode; label: string }[] = [
 ]
 
 const RESET_DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
-  value: i + 1,
+  value: String(i + 1),
   label: `每月 ${i + 1} 日`,
 }))
 
@@ -477,12 +487,14 @@ export default function ServerHost({
             <div className="sh-card-head-ops">
               {hostData?.exceeded && <span className="sh-quota-badge">已超限</span>}
               <Button
-                type="text"
-                size="small"
-                icon={<Settings size={15} />}
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                 aria-label="流量设置"
                 onClick={openConfigModal}
-              />
+              >
+                <Settings size={15} />
+              </Button>
             </div>
           </div>
           <div className="sh-tile-stack">
@@ -551,48 +563,56 @@ export default function ServerHost({
             <h3>节点信息</h3>
             <div className="sh-card-head-ops sh-card-head-icons">
               <Button
-                type="text"
-                size="small"
-                icon={maskAddr ? <EyeOff size={15} /> : <Eye size={15} />}
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                 title={maskAddr ? '显示 IP 与域名' : '脱敏 IP 与域名'}
                 aria-label={maskAddr ? '显示 IP 与域名' : '脱敏 IP 与域名'}
                 aria-pressed={maskAddr}
                 onClick={toggleMaskAddr}
-              />
+              >
+                {maskAddr ? <EyeOff size={15} /> : <Eye size={15} />}
+              </Button>
               {onRestartSingbox && (
                 <Button
-                  type="text"
-                  size="small"
-                  icon={<RotateCw size={15} />}
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                   title="重启 sing-box"
                   aria-label="重启 sing-box"
                   loading={busy === 'restart'}
                   disabled={!server.online || !server.singbox_installed || (!!busy && busy !== 'restart')}
                   onClick={onRestartSingbox}
-                />
+                >
+                  {busy !== 'restart' && <RotateCw size={15} />}
+                </Button>
               )}
               {onInstallSingbox && (
                 <Button
-                  type="text"
-                  size="small"
-                  icon={<Download size={15} />}
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                   title={server.singbox_installed ? '安装 / 升级 sing-box' : '安装 sing-box'}
                   aria-label={server.singbox_installed ? '安装 / 升级 sing-box' : '安装 sing-box'}
                   disabled={!!busy}
                   onClick={onInstallSingbox}
-                />
+                >
+                  <Download size={15} />
+                </Button>
               )}
               {onInstallAgent && (
                 <Button
-                  type="text"
-                  size="small"
-                  icon={<Terminal size={15} />}
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                   title={server.online ? '同步 / 升级 Agent' : '安装 Agent'}
                   aria-label={server.online ? '同步 / 升级 Agent' : '安装 Agent'}
                   loading={busy === 'agent'}
                   disabled={!!busy && busy !== 'agent'}
                   onClick={onInstallAgent}
-                />
+                >
+                  {busy !== 'agent' && <Terminal size={15} />}
+                </Button>
               )}
             </div>
           </div>
@@ -804,87 +824,110 @@ export default function ServerHost({
         </div>
       </RequestState>
 
-      <Modal
-        open={cfgOpen}
-        title="流量设置"
-        width={MODAL_SM}
-        onCancel={() => setCfgOpen(false)}
-        footer={[
-          hasAdjust ? (
-            <Button key="clear" disabled={cfgSaving} onClick={() => void onClearAdjust()}>
-              清除补偿
-            </Button>
-          ) : null,
-          <Button key="cancel" disabled={cfgSaving} onClick={() => setCfgOpen(false)}>
-            取消
-          </Button>,
-          <Button key="save" type="primary" loading={cfgSaving} onClick={() => void onSaveConfig()}>
-            保存
-          </Button>,
-        ]}
-      >
-        <Form layout="vertical">
-          <Form.Item label="流量限额">
-            <div className="sh-form-row">
-              <Input
-                value={limitVal}
-                onChange={(e) => setLimitVal(e.target.value)}
-                placeholder="留空或 0 为不限"
-                inputMode="decimal"
-              />
-              <Select
-                value={limitUnit}
-                onChange={(v) => setLimitUnit(v as 'GB' | 'TB')}
-                options={[
-                  { value: 'GB', label: 'GB' },
-                  { value: 'TB', label: 'TB' },
-                ]}
+      <Dialog open={cfgOpen} onOpenChange={(next) => { if (!next && !cfgSaving) setCfgOpen(false) }}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">流量设置</DialogTitle>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void onSaveConfig()
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="sh-traffic-limit">流量限额</Label>
+              <div className="sh-form-row">
+                <Input
+                  id="sh-traffic-limit"
+                  value={limitVal}
+                  onChange={(e) => setLimitVal(e.target.value)}
+                  placeholder="留空或 0 为不限"
+                  inputMode="decimal"
+                />
+                <SimpleSelect
+                  aria-label="流量限额单位"
+                  value={limitUnit}
+                  onValueChange={(v) => setLimitUnit(v as 'GB' | 'TB')}
+                  options={[
+                    { value: 'GB', label: 'GB' },
+                    { value: 'TB', label: 'TB' },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sh-reset-day">每月重置日期 (UTC)</Label>
+              <SimpleSelect
+                id="sh-reset-day"
+                aria-label="每月重置日期 (UTC)"
+                value={String(resetDay)}
+                onValueChange={(v) => setResetDay(Number(v))}
+                options={RESET_DAY_OPTIONS}
               />
             </div>
-          </Form.Item>
 
-          <Form.Item label="每月重置日期 (UTC)">
-            <Select
-              value={resetDay}
-              onChange={(v) => setResetDay(Number(v))}
-              options={RESET_DAY_OPTIONS}
-            />
-          </Form.Item>
-
-          <Form.Item label="流量统计方式">
-            <Select
-              value={calcMode}
-              onChange={(v) => setCalcMode(v as HostTrafficCalcMode)}
-              options={CALC_MODE_OPTIONS}
-            />
-          </Form.Item>
-
-          <Form.Item label="本周期流量补偿">
-            <div className="sh-adjust-row">
-              <label className="sh-adjust-field">
-                <span>出站</span>
-                <Input
-                  value={adjustUpGB}
-                  onChange={(e) => setAdjustUpGB(e.target.value)}
-                  placeholder="0"
-                  inputMode="decimal"
-                  suffix="GB"
-                />
-              </label>
-              <label className="sh-adjust-field">
-                <span>入站</span>
-                <Input
-                  value={adjustDownGB}
-                  onChange={(e) => setAdjustDownGB(e.target.value)}
-                  placeholder="0"
-                  inputMode="decimal"
-                  suffix="GB"
-                />
-              </label>
+            <div className="space-y-1.5">
+              <Label htmlFor="sh-calc-mode">流量统计方式</Label>
+              <SimpleSelect
+                id="sh-calc-mode"
+                aria-label="流量统计方式"
+                value={calcMode}
+                onValueChange={(v) => setCalcMode(v as HostTrafficCalcMode)}
+                options={CALC_MODE_OPTIONS}
+              />
             </div>
-          </Form.Item>
-        </Form>
-      </Modal>
+
+            <div className="space-y-1.5">
+              <Label>本周期流量补偿</Label>
+              <div className="sh-adjust-row">
+                <label className="sh-adjust-field">
+                  <span>出站</span>
+                  <div className="relative">
+                    <Input
+                      className="pr-9"
+                      value={adjustUpGB}
+                      onChange={(e) => setAdjustUpGB(e.target.value)}
+                      placeholder="0"
+                      inputMode="decimal"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">GB</span>
+                  </div>
+                </label>
+                <label className="sh-adjust-field">
+                  <span>入站</span>
+                  <div className="relative">
+                    <Input
+                      className="pr-9"
+                      value={adjustDownGB}
+                      onChange={(e) => setAdjustDownGB(e.target.value)}
+                      placeholder="0"
+                      inputMode="decimal"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">GB</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <DialogFooter>
+              {hasAdjust && (
+                <Button type="button" variant="outline" disabled={cfgSaving} onClick={() => void onClearAdjust()}>
+                  清除补偿
+                </Button>
+              )}
+              <Button type="button" variant="outline" disabled={cfgSaving} onClick={() => setCfgOpen(false)}>
+                取消
+              </Button>
+              <Button type="submit" loading={cfgSaving}>
+                保存
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

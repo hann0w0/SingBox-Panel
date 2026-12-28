@@ -1,7 +1,29 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react'
-import { Button, Form, Input, Modal, Popconfirm, Select, Switch, message } from '../../../components/kit'
-import { MODAL_MD } from '../../../components/kit/modal'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../../components/ui/alert-dialog'
+import { Button } from '../../../components/ui/button'
+import { Checkbox } from '../../../components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog'
+import { Input } from '../../../components/ui/input'
+import { Label } from '../../../components/ui/label'
+import { SimpleSelect } from '../../../components/ui/simple-select'
+import { Switch } from '../../../components/ui/switch'
+import { message } from '../../../components/ui/toast'
 import {
   createLatencyTask,
   deleteLatencyTask,
@@ -34,6 +56,8 @@ export default function MonitorSettingsPanel() {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<LatencyTask | null>(null)
   const [saving, setSaving] = useState(false)
+  const [deletingTask, setDeletingTask] = useState<LatencyTask | null>(null)
+  const [deletingBusy, setDeletingBusy] = useState(false)
 
   const [name, setName] = useState('')
   const [probeType, setProbeType] = useState<LatencyProbeType>('tcp')
@@ -109,7 +133,13 @@ export default function MonitorSettingsPanel() {
     setFormOpen(true)
   }
 
-  const onSubmitTask = async () => {
+  const closeForm = () => {
+    setFormOpen(false)
+    setEditing(null)
+  }
+
+  const onSubmitTask = async (e?: React.FormEvent) => {
+    e?.preventDefault()
     const trimmedName = name.trim()
     const trimmedTarget = target.trim()
     const interval = Number(intervalSec)
@@ -143,8 +173,7 @@ export default function MonitorSettingsPanel() {
         await createLatencyTask(payload)
         message.success('监测任务已创建')
       }
-      setFormOpen(false)
-      setEditing(null)
+      closeForm()
       await loadAll()
     } catch (err) {
       message.error(errMsg(err))
@@ -153,14 +182,23 @@ export default function MonitorSettingsPanel() {
     }
   }
 
-  const onDeleteTask = async (id: number) => {
+  const confirmDeleteTask = async () => {
+    if (!deletingTask) return
+    setDeletingBusy(true)
     try {
-      await deleteLatencyTask(id)
+      await deleteLatencyTask(deletingTask.id)
       message.success('已删除监测任务')
+      setDeletingTask(null)
       await loadAll()
     } catch (err) {
       message.error(errMsg(err))
+    } finally {
+      setDeletingBusy(false)
     }
+  }
+
+  const toggleServerID = (id: number, checked: boolean) => {
+    setServerIDs((prev) => (checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)))
   }
 
   return (
@@ -175,7 +213,7 @@ export default function MonitorSettingsPanel() {
               checked={hostEnabled}
               disabled={loading || togglingHost}
               aria-label="主机监控开关"
-              onChange={(checked) => void onToggleHostMonitor(checked)}
+              onCheckedChange={(checked) => void onToggleHostMonitor(checked)}
             />
           </div>
         </div>
@@ -201,15 +239,18 @@ export default function MonitorSettingsPanel() {
               <div className="settings-actions">
                 {latencyExpanded && (
                   <Button
-                    type="text"
-                    size="small"
-                    icon={<Plus size={15} />}
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                     aria-label="新增监测任务"
                     onClick={(e) => {
                       e.stopPropagation()
                       openCreate()
                     }}
-                  />
+                  >
+                    <Plus className="size-4" />
+                  </Button>
                 )}
                 <ChevronDown
                   size={16}
@@ -243,15 +284,25 @@ export default function MonitorSettingsPanel() {
                       </div>
                       <div className="sh-lat-task-ops">
                         <Button
-                          type="text"
-                          size="small"
-                          icon={<Pencil size={14} />}
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                           aria-label={`编辑 ${t.name}`}
                           onClick={() => openEdit(t)}
-                        />
-                        <Popconfirm title={`删除监测任务「${t.name}」？`} onConfirm={() => void onDeleteTask(t.id)}>
-                          <Button type="text" size="small" icon={<Trash2 size={14} />} aria-label={`删除 ${t.name}`} />
-                        </Popconfirm>
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
+                          aria-label={`删除 ${t.name}`}
+                          onClick={() => setDeletingTask(t)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
                       </div>
                     </div>
                   ))}
@@ -262,68 +313,143 @@ export default function MonitorSettingsPanel() {
         )}
       </div>
 
-      <Modal
-        open={formOpen}
-        title={editing ? '编辑监控任务' : '新增监控任务'}
-        width={MODAL_MD}
-        onCancel={() => {
-          setFormOpen(false)
-          setEditing(null)
-        }}
-        footer={[
-          <Button
-            key="cancel"
-            disabled={saving}
-            onClick={() => {
-              setFormOpen(false)
-              setEditing(null)
-            }}
-          >
-            取消
-          </Button>,
-          <Button key="save" type="primary" loading={saving} onClick={() => void onSubmitTask()}>
-            保存
-          </Button>,
-        ]}
-      >
-        <Form layout="vertical">
-          <Form.Item label="名称">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：上海电信" />
-          </Form.Item>
-          <div className="sh-adjust-row">
-            <Form.Item label="协议">
-              <Select value={probeType} onChange={(v) => setProbeType(v as LatencyProbeType)} options={TYPE_OPTIONS} />
-            </Form.Item>
-            <Form.Item label="探测间隔（秒）">
-              <Input value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} inputMode="numeric" />
-            </Form.Item>
-          </div>
-          <Form.Item label="目标地址">
-            <Input
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              placeholder={probeType === 'tcp' ? '202.96.209.133:53' : probeType === 'icmp' ? '1.1.1.1' : 'https://www.cloudflare.com'}
-            />
-          </Form.Item>
-          <Form.Item label="适用范围">
-            <div className="sh-lat-scope">
-              <label className="sh-lat-switch">
-                <Switch size="small" checked={allServers} onChange={setAllServers} />
-                <span>全部服务器</span>
-              </label>
-              {!allServers && (
-                <Select
-                  mode="multiple"
-                  value={serverIDs}
-                  onChange={(vals) => setServerIDs((vals as number[]).map(Number))}
-                  placeholder="选择服务器"
-                  options={servers.map((srv) => ({ value: srv.id, label: srv.name }))}
-                />
-              )}
+      <Dialog open={formOpen} onOpenChange={(open) => { if (!open && !saving) closeForm() }}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">
+              {editing ? '编辑监控任务' : '新增监控任务'}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={(e) => void onSubmitTask(e)} className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="lat-task-name" className="text-[13px] font-medium text-[var(--console-muted)]">
+                名称
+              </Label>
+              <Input
+                id="lat-task-name"
+                className="h-[34px]"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：上海电信"
+              />
             </div>
-          </Form.Item>
-        </Form>
-      </Modal>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <Label className="text-[13px] font-medium text-[var(--console-muted)]">协议</Label>
+                <SimpleSelect
+                  aria-label="协议"
+                  value={probeType}
+                  onValueChange={(v) => setProbeType(v as LatencyProbeType)}
+                  options={TYPE_OPTIONS}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="lat-task-interval" className="text-[13px] font-medium text-[var(--console-muted)]">
+                  探测间隔（秒）
+                </Label>
+                <Input
+                  id="lat-task-interval"
+                  className="h-[34px]"
+                  value={intervalSec}
+                  onChange={(e) => setIntervalSec(e.target.value)}
+                  inputMode="numeric"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="lat-task-target" className="text-[13px] font-medium text-[var(--console-muted)]">
+                目标地址
+              </Label>
+              <Input
+                id="lat-task-target"
+                className="h-[34px]"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                placeholder={probeType === 'tcp' ? '202.96.209.133:53' : probeType === 'icmp' ? '1.1.1.1' : 'https://www.cloudflare.com'}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <Label className="text-[13px] font-medium text-[var(--console-muted)]">适用范围</Label>
+              <div className="sh-lat-scope">
+                <label className="sh-lat-switch">
+                  <Switch size="sm" checked={allServers} onCheckedChange={setAllServers} />
+                  <span>全部服务器</span>
+                </label>
+                {!allServers && (
+                  <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-[var(--app-radius-pop)] border border-[var(--console-border)] bg-[var(--console-surface)] p-2">
+                    {servers.length === 0 ? (
+                      <span className="px-1 py-2 text-center text-xs text-[var(--console-faint)]">暂无服务器</span>
+                    ) : (
+                      servers.map((srv) => {
+                        const checked = serverIDs.includes(srv.id)
+                        return (
+                          <label
+                            key={srv.id}
+                            className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[13px] text-[var(--console-ink)] hover:bg-[var(--console-hover)]"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(v) => toggleServerID(srv.id, v === true)}
+                            />
+                            <span className="truncate">{srv.name}</span>
+                          </label>
+                        )
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <DialogFooter className="mt-1 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-[34px] px-3.5 text-[13px]"
+                disabled={saving}
+                onClick={closeForm}
+              >
+                取消
+              </Button>
+              <Button type="submit" className="h-[34px] px-3.5 text-[13px]" loading={saving}>
+                保存
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deletingTask} onOpenChange={(open) => { if (!open && !deletingBusy) setDeletingTask(null) }}>
+        <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] sm:max-w-[420px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[15px] font-semibold">
+              {deletingTask ? `删除监测任务「${deletingTask.name}」？` : ''}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              删除后将停止该延迟监测任务。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-[34px] px-3.5 text-[13px]" disabled={deletingBusy}>
+              取消
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="h-[34px] px-3.5 text-[13px]"
+              disabled={deletingBusy}
+              onClick={(e) => {
+                e.preventDefault()
+                void confirmDeleteTask()
+              }}
+            >
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

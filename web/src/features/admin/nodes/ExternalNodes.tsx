@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { errMsg, listCustomNodes } from '../../../lib/api'
 import type { CustomNode } from '../../../lib/api'
 import { CustomNodesPanel } from '../access/CustomNodesPanel'
-import { PageHeader } from '../../../components/kit/Page'
+import { PageHeader } from '../../../components/PageShell'
 import '../../../styles/users.css'
 
 // ExternalNodes manages third-party subscriptions and hand-added nodes that

@@ -8,8 +8,7 @@ import type { User, UserTrafficSeries } from '../../lib/types'
 import { useAuth } from '../../lib/store'
 import { copyToClipboard } from '../../lib/util'
 import { TooltipProvider } from '../../components/ui/tooltip'
-import { DialogHost, Modal } from '../../components/kit/dialogs'
-import { message } from '../../components/kit/feedback'
+import { message } from '../../components/ui/toast'
 
 vi.mock('../../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/api')>(),
@@ -44,7 +43,7 @@ function deferred<T>() {
   const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
   return { promise, resolve, reject }
 }
-const mount = () => render(<TooltipProvider><Dashboard /><DialogHost /></TooltipProvider>)
+const mount = () => render(<TooltipProvider><Dashboard /></TooltipProvider>)
 const openForward = async () => {
   fireEvent.click(await screen.findByRole('button', { name: '转发 Tokyo' }))
 }
@@ -78,7 +77,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  Modal.destroyAll()
   useAuth.setState({ token: null, user: null })
   vi.unstubAllGlobals()
 })
@@ -244,7 +242,7 @@ describe('user subscription dashboard', () => {
     vi.mocked(getMe).mockReturnValueOnce(oldMe.promise)
     vi.mocked(getUserNodes).mockReturnValueOnce(oldNodes.promise)
     vi.mocked(getUserOutbounds).mockReturnValueOnce(currentOutbounds.promise)
-    render(<StrictMode><TooltipProvider><Dashboard /><DialogHost /></TooltipProvider></StrictMode>)
+    render(<StrictMode><TooltipProvider><Dashboard /></TooltipProvider></StrictMode>)
     await screen.findByText('Tokyo')
     expect(vi.mocked(getMe).mock.calls[0][0]?.aborted).toBe(true)
     expect(vi.mocked(getUserNodes).mock.calls[0][0]?.aborted).toBe(true)

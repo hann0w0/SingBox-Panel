@@ -1,5 +1,6 @@
 import { forwardRef } from 'react'
-import { InputNumber, Select } from './kit'
+import { Input } from './ui/input'
+import { SimpleSelect } from './ui/simple-select'
 import {
   UPDATE_INTERVAL_UNIT_MINUTES,
   UPDATE_INTERVAL_UNIT_OPTIONS,
@@ -26,24 +27,33 @@ export const UpdateIntervalInput = forwardRef<HTMLInputElement, UpdateIntervalIn
 
     return (
       <div className="ui-interval-input">
-        <InputNumber
+        <Input
           ref={ref}
           id={id}
+          type="number"
           min={1}
           max={maxForUnit}
-          precision={0}
+          step={1}
           disabled={disabled}
-          className="mono"
-          value={current.amount}
+          className="mono h-[34px]"
+          value={current.amount ?? ''}
           onBlur={onBlur}
-          onChange={(amount) => onChange?.({ ...current, amount })}
+          onChange={(e) => {
+            const raw = e.target.value.trim()
+            if (!raw) {
+              onChange?.({ ...current, amount: null })
+              return
+            }
+            const parsed = Number.parseInt(raw, 10)
+            onChange?.({ ...current, amount: Number.isNaN(parsed) ? null : parsed })
+          }}
         />
-        <Select
+        <SimpleSelect
           aria-label="更新间隔单位"
           disabled={disabled}
           value={current.unit}
           options={UPDATE_INTERVAL_UNIT_OPTIONS}
-          onChange={(unit) => onChange?.({ ...current, unit: unit as UpdateIntervalUnit })}
+          onValueChange={(unit) => onChange?.({ ...current, unit: unit as UpdateIntervalUnit })}
         />
       </div>
     )

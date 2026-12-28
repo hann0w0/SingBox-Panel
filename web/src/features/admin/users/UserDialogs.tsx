@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, Form, Grid, Input, InputNumber, Modal, Segmented, message } from '../../../components/kit'
+import { Eye, EyeOff } from 'lucide-react'
+import { Alert } from '../../../components/ui/alert'
+import { Button } from '../../../components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog'
+import { Input } from '../../../components/ui/input'
+import { Label } from '../../../components/ui/label'
+import { Segmented } from '../../../components/ui/segmented'
+import { message } from '../../../components/ui/toast'
 import { createUser, errMsg, getUserTraffic, updateUser } from '../../../lib/api'
 import type { User, UserTrafficInbound, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { formatProtocolShortLabel } from '../../../lib/protocols'
 import { TrafficTrend } from '../servers/ServerTraffic'
 import { RequestState } from '../../../components/RequestState'
-import { MODAL_SM, MODAL_XL } from '../../../components/kit/modal'
 import { SubscriptionFetchHistory } from './SubscriptionFetchHistory'
 import '../../../styles/server-host.css'
 import '../../../styles/traffic-logs.css'
@@ -15,111 +27,271 @@ import '../../../styles/users.css'
 
 const GIB = 1024 ** 3
 
+function useIsMobile() {
+  const [mobile, setMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const onChange = () => setMobile(mq.matches)
+    setMobile(mq.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
+  return mobile
+}
+
 export function UserAccountDialog({ user, onClose, onSaved }: {
   user?: User
   onClose: () => void
   onSaved: (user: User) => void
 }) {
-  const [form] = Form.useForm()
-  const [saving, setSaving] = useState(false)
-  const [pending, setPending] = useState<Parameters<typeof updateUser>[1] | null>(null)
-  const lock = useRef(false)
-  const watchedResetMode = Form.useWatch('traffic_reset_mode', form)
   const quota = user?.traffic_quota
   const limitBytes = quota?.limit ?? user?.traffic_limit ?? 0
   const limitGB = limitBytes > 0 ? Number((limitBytes / GIB).toFixed(2)) : undefined
+  const initialResetDay = quota?.reset_day ?? user?.traffic_reset_day ?? 0
+
+  const [email, setEmail] = useState(user?.email ?? '')
+  const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [forwardingEnabled, setForwardingEnabled] = useState<'off' | 'on'>(user?.forwarding_enabled ? 'on' : 'off')
+  const [trafficLimitGB, setTrafficLimitGB] = useState(limitGB !== undefined ? String(limitGB) : '')
+  const [trafficResetMode, setTrafficResetMode] = useState<'monthly' | 'never'>(
+    user ? (limitBytes > 0 && initialResetDay === 0 ? 'never' : 'monthly') : 'monthly',
+  )
+  const [trafficResetDay, setTrafficResetDay] = useState(String(initialResetDay > 0 ? initialResetDay : 1))
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({})
+  const [saving, setSaving] = useState(false)
+  const [pending, setPending] = useState<Parameters<typeof updateUser>[1] | null>(null)
+  const lock = useRef(false)
+
   useEffect(() => {
-    form.resetFields()
     setPending(null)
+    setFieldErrors({})
+    setPassword('')
+    setShowPassword(false)
     if (user) {
       const resetDay = quota?.reset_day ?? user.traffic_reset_day ?? 0
-      form.setFieldsValue({
-        email: user.email,
-        forwarding_enabled: user.forwarding_enabled ? 'on' : 'off',
-        traffic_limit_gb: limitGB,
-        traffic_reset_mode: limitBytes > 0 && resetDay === 0 ? 'never' : 'monthly',
-        traffic_reset_day: resetDay > 0 ? resetDay : 1,
-      })
+      setEmail(user.email)
+      setForwardingEnabled(user.forwarding_enabled ? 'on' : 'off')
+      setTrafficLimitGB(limitGB !== undefined ? String(limitGB) : '')
+      setTrafficResetMode(limitBytes > 0 && resetDay === 0 ? 'never' : 'monthly')
+      setTrafficResetDay(String(resetDay > 0 ? resetDay : 1))
     } else {
-      form.setFieldsValue({
-        forwarding_enabled: 'off',
-        traffic_reset_mode: 'monthly',
-        traffic_reset_day: 1,
-      })
+      setEmail('')
+      setForwardingEnabled('off')
+      setTrafficLimitGB('')
+      setTrafficResetMode('monthly')
+      setTrafficResetDay('1')
     }
   }, [user?.id])
-  const submit = async () => {
+
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault()
     if (lock.current) return
-    lock.current = true
-    setSaving(true)
-    try {
-      const values = pending || await form.validateFields()
-      const enteredGB = Number(values.traffic_limit_gb || 0)
+
+    let body = pending
+    if (!body) {
+      const nextErrors: { email?: string; password?: string } = {}
+      const trimmedEmail = email.trim()
+      if (!trimmedEmail) nextErrors.email = '请输入用户名'
+      if (!user && !password) {
+        nextErrors.password = '请输入密码'
+      } else if (password && password.length < 6) {
+        nextErrors.password = '密码至少 6 位'
+      } else if (password.length > 72) {
+        nextErrors.password = '密码最多 72 位'
+      }
+      setFieldErrors(nextErrors)
+      if (Object.keys(nextErrors).length > 0) return
+
+      const enteredGB = Number(trafficLimitGB || 0)
       const traffic_limit = enteredGB === limitGB ? limitBytes : Math.round(enteredGB * GIB)
-      const traffic_reset_day = traffic_limit > 0 && values.traffic_reset_mode === 'monthly'
-        ? Math.min(31, Math.max(1, Math.round(Number(values.traffic_reset_day || 1))))
+      const traffic_reset_day = traffic_limit > 0 && trafficResetMode === 'monthly'
+        ? Math.min(31, Math.max(1, Math.round(Number(trafficResetDay || 1))))
         : 0
-      const body = pending || {
-        email: values.email,
-        password: values.password || undefined,
-        forwarding_enabled: values.forwarding_enabled === 'on' || values.forwarding_enabled === true,
+      body = {
+        email: trimmedEmail,
+        password: password || undefined,
+        forwarding_enabled: forwardingEnabled === 'on',
         traffic_limit,
         traffic_reset_day,
         traffic_calc_mode: quota?.calc_mode ?? user?.traffic_calc_mode ?? 'both' as const,
       }
-      if (user?.forwarding_enabled && !body.forwarding_enabled && !pending) {
+      if (user?.forwarding_enabled && !body.forwarding_enabled) {
         setPending(body)
         return
       }
+    }
+
+    lock.current = true
+    setSaving(true)
+    try {
       const saved = user ? await updateUser(user.id, body) : await createUser(body)
       message.success('已保存用户')
       onSaved(saved)
       onClose()
+    } catch (err) {
+      message.error(errMsg(err))
     } finally {
       lock.current = false
       setSaving(false)
     }
   }
-  return <Modal title={pending ? '关闭转发权限？' : user ? '编辑用户' : '新增用户'} width={MODAL_SM} open onCancel={() => pending ? setPending(null) : onClose()} onOk={submit} confirmLoading={saving} okText={pending ? '确认关闭并保存' : '确定'} cancelText={pending ? '继续编辑' : '取消'} okButtonProps={{ danger: !!pending }}>
-    {pending && <Alert type="warning" showIcon message="将删除此用户的全部转发" description="保存后将删除此用户的所有转发配置、由转发生成的订阅节点及其排序记录，以及各服务器上关联的转发路由规则。重新开启权限不会恢复这些配置，需要重新创建。" />}
-    <Form form={form} layout="vertical" hidden={!!pending} onFinish={submit}>
-      <Form.Item name="email" label="用户名" rules={[{ required: true }]}>
-        <Input maxLength={191} autoComplete="off" />
-      </Form.Item>
-      <Form.Item name="password" label={user ? '新密码' : '密码'} rules={user ? [{ min: 6, message: '密码至少 6 位' }, { max: 72 }] : [{ required: true, message: '请输入密码' }, { min: 6, message: '密码至少 6 位' }, { max: 72 }]}>
-        <Input.Password placeholder={user ? '不修改' : undefined} autoComplete="new-password" />
-      </Form.Item>
-      <div className="um-quota-row">
-        <Form.Item name="traffic_reset_mode" label="重置周期" className="um-quota-cycle">
-          <Segmented<'monthly' | 'never'>
-            block
-            options={[
-              { value: 'monthly', label: '每月重置' },
-              { value: 'never', label: '不重置' },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item name="traffic_reset_day" label="重置日 (1–31)" className="um-quota-day">
-          <InputNumber min={1} max={31} precision={0} disabled={watchedResetMode === 'never'} style={{ width: '100%' }} />
-        </Form.Item>
-      </div>
-      <div className="um-quota-row">
-        <Form.Item name="forwarding_enabled" label="允许创建转发" className="um-quota-cycle">
-          <Segmented<'off' | 'on'>
-            block
-            aria-label="允许创建转发"
-            options={[
-              { value: 'off', label: '关闭' },
-              { value: 'on', label: '允许' },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item name="traffic_limit_gb" label="流量限额 (GB)" className="um-quota-day">
-          <InputNumber min={0} step={10} placeholder="不限" style={{ width: '100%' }} />
-        </Form.Item>
-      </div>
-    </Form>
-  </Modal>
+
+  const handleClose = () => {
+    if (pending) setPending(null)
+    else onClose()
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) handleClose() }}>
+      <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle className="text-[15px] font-semibold">
+            {pending ? '关闭转发权限？' : user ? '编辑用户' : '新增用户'}
+          </DialogTitle>
+        </DialogHeader>
+
+        {pending && (
+          <Alert variant="warning" showIcon>
+            <div className="font-medium">将删除此用户的全部转发</div>
+            <div className="mt-1 text-xs text-[var(--console-muted)]">
+              保存后将删除此用户的所有转发配置、由转发生成的订阅节点及其排序记录，以及各服务器上关联的转发路由规则。重新开启权限不会恢复这些配置，需要重新创建。
+            </div>
+          </Alert>
+        )}
+
+        <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+          <div className="flex flex-col gap-4" hidden={!!pending}>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="ua-email" className="text-[13px] font-medium text-[var(--console-muted)]">用户名</Label>
+              <Input
+                id="ua-email"
+                className="h-[34px]"
+                maxLength={191}
+                autoComplete="off"
+                aria-invalid={!!fieldErrors.email}
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value)
+                  if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }))
+                }}
+              />
+              {fieldErrors.email && <span className="text-xs text-[var(--console-error)]">{fieldErrors.email}</span>}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="ua-password" className="text-[13px] font-medium text-[var(--console-muted)]">
+                {user ? '新密码' : '密码'}
+              </Label>
+              <div className="relative">
+                <Input
+                  id="ua-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="h-[34px] pr-9"
+                  maxLength={72}
+                  placeholder={user ? '不修改' : undefined}
+                  autoComplete="new-password"
+                  aria-invalid={!!fieldErrors.password}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value)
+                    if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }))
+                  }}
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-[var(--console-faint)] hover:text-[var(--console-ink)]"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                </button>
+              </div>
+              {fieldErrors.password && <span className="text-xs text-[var(--console-error)]">{fieldErrors.password}</span>}
+            </div>
+
+            <div className="um-quota-row">
+              <div className="um-quota-cycle flex flex-col gap-1.5">
+                <Label className="text-[13px] font-medium text-[var(--console-muted)]">重置周期</Label>
+                <Segmented<'monthly' | 'never'>
+                  block
+                  value={trafficResetMode}
+                  onChange={setTrafficResetMode}
+                  options={[
+                    { value: 'monthly', label: '每月重置' },
+                    { value: 'never', label: '不重置' },
+                  ]}
+                />
+              </div>
+              <div className="um-quota-day flex flex-col gap-1.5">
+                <Label htmlFor="ua-reset-day" className="text-[13px] font-medium text-[var(--console-muted)]">重置日 (1–31)</Label>
+                <Input
+                  id="ua-reset-day"
+                  type="number"
+                  min={1}
+                  max={31}
+                  step={1}
+                  disabled={trafficResetMode === 'never'}
+                  className="h-[34px] w-full"
+                  value={trafficResetDay}
+                  onChange={(e) => setTrafficResetDay(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="um-quota-row">
+              <div className="um-quota-cycle flex flex-col gap-1.5">
+                <Label className="text-[13px] font-medium text-[var(--console-muted)]">允许创建转发</Label>
+                <Segmented<'off' | 'on'>
+                  block
+                  aria-label="允许创建转发"
+                  value={forwardingEnabled}
+                  onChange={setForwardingEnabled}
+                  options={[
+                    { value: 'off', label: '关闭' },
+                    { value: 'on', label: '允许' },
+                  ]}
+                />
+              </div>
+              <div className="um-quota-day flex flex-col gap-1.5">
+                <Label htmlFor="ua-limit-gb" className="text-[13px] font-medium text-[var(--console-muted)]">流量限额 (GB)</Label>
+                <Input
+                  id="ua-limit-gb"
+                  type="number"
+                  min={0}
+                  step={10}
+                  placeholder="不限"
+                  className="h-[34px] w-full"
+                  value={trafficLimitGB}
+                  onChange={(e) => setTrafficLimitGB(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="mt-1 gap-2">
+            <Button type="button" variant="outline" className="h-[34px] px-3.5 text-[13px]" onClick={handleClose}>
+              {pending ? '继续编辑' : '取消'}
+            </Button>
+            <Button
+              type="submit"
+              variant={pending ? 'destructive' : 'default'}
+              className="h-[34px] px-3.5 text-[13px]"
+              loading={saving}
+            >
+              {pending ? '确认关闭并保存' : '确定'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 const NODE_TRAFFIC_RANGE_OPTIONS: { value: UserTrafficRange; label: string }[] = [
@@ -131,8 +303,7 @@ const NODE_TRAFFIC_RANGE_OPTIONS: { value: UserTrafficRange; label: string }[] =
 // UserTraffic shows 30-day traffic attributed to one user in overview-style cards:
 // a 30-day usage bar chart alongside per-node traffic breakdown with 1d/7d/30d switching.
 function UserTraffic({ user }: { user: User }) {
-  const screens = Grid.useBreakpoint()
-  const isMobile = !screens.md
+  const isMobile = useIsMobile()
   const [data, setData] = useState<UserTrafficSeries | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -288,13 +459,20 @@ function UserTraffic({ user }: { user: User }) {
 
 export function SubscriptionHistory({ user, open, onClose }: { user: User | null; open: boolean; onClose: () => void }) {
   return (
-    <Modal title={user ? `${user.email} · 使用记录` : ''} open={open} onCancel={onClose} footer={null} width={MODAL_XL} className="um-modal um-history-modal">
-      {open && user && (
-        <div className="um-history-stack">
-          <UserTraffic key={`traffic:${user.id}`} user={user} />
-          <SubscriptionFetchHistory key={user.id} userID={user.id} />
-        </div>
-      )}
-    </Modal>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
+      <DialogContent className="um-modal um-history-modal max-h-[90vh] overflow-y-auto rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 max-md:p-3.5 sm:max-w-[960px]">
+        <DialogHeader>
+          <DialogTitle className="text-[15px] font-semibold">
+            {user ? `${user.email} · 使用记录` : ''}
+          </DialogTitle>
+        </DialogHeader>
+        {open && user && (
+          <div className="um-history-stack">
+            <UserTraffic key={`traffic:${user.id}`} user={user} />
+            <SubscriptionFetchHistory key={user.id} userID={user.id} />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -1,11 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Info } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, Eye, EyeOff, Info, X } from 'lucide-react'
 import { EditorModeToggle } from '../../../components/EditorModeToggle'
 import { JsonCodeEditor } from '../../../components/JsonCodeEditor'
 import { SchemaFieldList } from '../../../components/SchemaFormFields'
-import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tooltip, type FormInstance } from '../../../components/kit'
-import { MODAL_MD } from '../../../components/kit/modal'
-import { TooltipProvider } from '../../../components/ui/tooltip'
+import { Alert } from '../../../components/ui/alert'
+import { Button } from '../../../components/ui/button'
+import { Dialog, DialogContent, DialogTitle } from '../../../components/ui/dialog'
+import { Input } from '../../../components/ui/input'
+import { Label } from '../../../components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover'
+import { Segmented } from '../../../components/ui/segmented'
+import { Switch } from '../../../components/ui/switch'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../../components/ui/tooltip'
 import { createInbound, updateInbound } from '../../../lib/api'
 import { applyWithToast } from '../../../lib/configApply'
 import {
@@ -20,7 +26,7 @@ import {
 } from '../../../lib/singboxSchema'
 import type { Inbound, InboundSettings, InboundType, RealitySettings } from '../../../lib/types'
 import { INBOUND_PROTOCOL_TYPES, toProtocolOptions } from '../../../lib/protocols'
-import { isValidSS2022Key, randomBase64, randomHex, randomUUID, SHADOWSOCKS_METHODS, ss2022KeyLen } from '../../../lib/util'
+import { cn, isValidSS2022Key, randomBase64, randomHex, randomUUID, SHADOWSOCKS_METHODS, ss2022KeyLen } from '../../../lib/util'
 import '../../../styles/forms.css'
 import '../../../styles/inbound-editor.css'
 
@@ -71,6 +77,335 @@ const DURATION_SCALE: Record<string, number> = { ns: 1e-9, us: 1e-6, 'µs': 1e-6
 const VMESS_SECURITIES = ['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305', 'aes-128-cfb']
 
 type FormVals = Record<string, any>
+
+export interface FormSelectOption<T extends string | number = string> {
+  value: T
+  label: ReactNode
+  disabled?: boolean
+}
+
+export function FormSelect<T extends string | number = string>({
+  id,
+  'aria-label': ariaLabel,
+  value,
+  options,
+  onChange,
+  placeholder,
+  disabled,
+  allowClear,
+  className,
+}: {
+  id?: string
+  'aria-label'?: string
+  value?: T | null
+  options: FormSelectOption<T>[]
+  onChange?: (value: T | undefined) => void
+  placeholder?: string
+  disabled?: boolean
+  allowClear?: boolean
+  className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const selected = options.find((opt) => opt.value === value)
+  const hasValue = value !== undefined && value !== null && value !== ''
+
+  return (
+    <Popover open={open && !disabled} onOpenChange={(next) => { if (!disabled) setOpen(next) }}>
+      <PopoverTrigger asChild>
+        <button
+          id={id}
+          type="button"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-expanded={open && !disabled}
+          aria-haspopup="listbox"
+          disabled={disabled}
+          className={cn(
+            'ui-select-selector flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--inbound-line-strong,var(--console-border-strong))] bg-[var(--inbound-field,var(--console-container))] px-3 text-left text-[13.5px] text-[var(--inbound-ink,var(--console-ink))] shadow-xs outline-none transition-[border-color,box-shadow] disabled:cursor-not-allowed disabled:opacity-50',
+            className,
+          )}
+        >
+          <span className={cn('min-w-0 flex-1 truncate', !selected && 'text-[var(--inbound-faint,var(--console-faint))]')}>
+            {selected ? selected.label : (placeholder ?? '')}
+          </span>
+          <span className="flex shrink-0 items-center gap-1">
+            {allowClear && hasValue && !disabled && (
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label="清空"
+                className="inline-flex size-4 items-center justify-center rounded text-[var(--console-faint)] hover:text-[var(--console-ink)]"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onChange?.(undefined)
+                }}
+              >
+                <X className="size-3.5" />
+              </span>
+            )}
+            <ChevronDown className="size-4 text-[var(--console-faint)]" />
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-[160px] p-1">
+        <div role="listbox" className="max-h-60 overflow-y-auto">
+          {options.length === 0 ? (
+            <div className="px-2 py-2 text-center text-xs text-muted-foreground">暂无选项</div>
+          ) : (
+            options.map((opt) => {
+              const isSelected = opt.value === value
+              return (
+                <button
+                  key={String(opt.value)}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  aria-disabled={opt.disabled || undefined}
+                  disabled={opt.disabled}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-[13px] outline-none hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50',
+                    isSelected && 'bg-accent/60 font-medium',
+                  )}
+                  onClick={() => {
+                    if (opt.disabled) return
+                    onChange?.(opt.value)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {isSelected && <Check className="size-3.5 shrink-0" />}
+                </button>
+              )
+            })
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function NumberInput({
+  id,
+  'aria-label': ariaLabel,
+  value,
+  onChange,
+  min,
+  max,
+  precision,
+  placeholder,
+  disabled,
+  className,
+}: {
+  id?: string
+  'aria-label'?: string
+  value?: number
+  onChange?: (value: number | undefined) => void
+  min?: number
+  max?: number
+  precision?: number
+  placeholder?: string
+  disabled?: boolean
+  className?: string
+}) {
+  return (
+    <Input
+      id={id}
+      type="number"
+      aria-label={ariaLabel}
+      min={min}
+      max={max}
+      step={precision === 0 ? 1 : undefined}
+      placeholder={placeholder}
+      disabled={disabled}
+      className={cn('ui-input h-9', className)}
+      value={value === undefined || value === null || Number.isNaN(value) ? '' : String(value)}
+      onChange={(e) => {
+        const raw = e.target.value
+        if (raw === '') {
+          onChange?.(undefined)
+          return
+        }
+        const n = Number(raw)
+        if (!Number.isNaN(n)) {
+          onChange?.(precision === 0 ? Math.trunc(n) : n)
+        }
+      }}
+    />
+  )
+}
+
+export function PasswordInput({
+  id,
+  'aria-label': ariaLabel,
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+  disabled,
+  className,
+}: {
+  id?: string
+  'aria-label'?: string
+  value?: string
+  onChange?: (value: string) => void
+  placeholder?: string
+  autoComplete?: string
+  disabled?: boolean
+  className?: string
+}) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className={cn('relative flex items-center', className)}>
+      <Input
+        id={id}
+        type={visible ? 'text' : 'password'}
+        aria-label={ariaLabel}
+        value={value ?? ''}
+        onChange={(e) => onChange?.(e.target.value)}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        disabled={disabled}
+        className="ui-input h-9 pr-8"
+      />
+      <button
+        type="button"
+        aria-label={visible ? '隐藏密码' : '显示密码'}
+        disabled={disabled}
+        className="absolute right-2 inline-flex size-6 items-center justify-center rounded text-[var(--console-faint)] hover:text-[var(--console-ink)] disabled:pointer-events-none"
+        onClick={() => setVisible((v) => !v)}
+      >
+        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
+  )
+}
+
+function ClearableInput({
+  id,
+  value,
+  onChange,
+  placeholder,
+  spellCheck,
+  disabled,
+  className,
+}: {
+  id?: string
+  value?: string
+  onChange?: (value: string) => void
+  placeholder?: string
+  spellCheck?: boolean
+  disabled?: boolean
+  className?: string
+}) {
+  const str = value ?? ''
+  return (
+    <div className="relative flex items-center">
+      <Input
+        id={id}
+        value={str}
+        onChange={(e) => onChange?.(e.target.value)}
+        placeholder={placeholder}
+        spellCheck={spellCheck}
+        disabled={disabled}
+        className={cn('ui-input h-9', str ? 'pr-8' : '', className)}
+      />
+      {str && !disabled && (
+        <button
+          type="button"
+          aria-label="清空"
+          className="absolute right-2 inline-flex size-5 items-center justify-center rounded text-[var(--console-faint)] hover:text-[var(--console-ink)]"
+          onClick={() => onChange?.('')}
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function FormFieldItem({
+  id,
+  label,
+  required,
+  error,
+  extra,
+  className,
+  children,
+}: {
+  id?: string
+  label: ReactNode
+  required?: boolean
+  error?: string
+  extra?: ReactNode
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={cn('ui-form-item flex min-w-0 flex-col', error && 'ui-form-item-has-error', className)}>
+      <div className="ui-form-item-label pb-1.5">
+        <Label htmlFor={id} className="inline-flex items-center gap-1 text-[13px] font-medium leading-[18px] text-[var(--inbound-muted,var(--console-muted))]">
+          {label}
+          {required && <span className="ui-required" aria-hidden="true">*</span>}
+        </Label>
+      </div>
+      <div className="min-w-0">{children}</div>
+      {error && (
+        <div role="alert" className="ui-form-item-explain mt-1 text-[11.5px] text-[var(--console-error)]">
+          {error}
+        </div>
+      )}
+      {extra && (
+        <div className="ui-form-item-extra mt-1 text-[11.5px] text-[var(--inbound-faint,var(--console-faint))]">
+          {extra}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function SwitchFieldRow({
+  id,
+  label,
+  checked,
+  onCheckedChange,
+  disabled,
+  error,
+  ariaLabel,
+  className,
+}: {
+  id?: string
+  label: ReactNode
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+  disabled?: boolean
+  error?: string
+  ariaLabel?: string
+  className?: string
+}) {
+  return (
+    <div className={cn('ui-form-item fm-switch', error && 'ui-form-item-has-error', className)}>
+      <div className="ui-form-item-row">
+        <div className="ui-form-item-label">
+          <label htmlFor={id}>{label}</label>
+        </div>
+        <div className="ui-form-item-control">
+          <Switch
+            id={id}
+            aria-label={ariaLabel}
+            checked={checked}
+            disabled={disabled}
+            onCheckedChange={onCheckedChange}
+          />
+        </div>
+      </div>
+      {error && (
+        <div role="alert" className="ui-form-item-explain pb-2 text-[11.5px] text-[var(--console-error)]">
+          {error}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function parseALPN(value: unknown): string[] | undefined {
   if (typeof value !== 'string') return undefined
@@ -193,7 +528,7 @@ export function toForm(ib: Inbound | null): FormVals {
     tls_fingerprint: tls.fingerprint,
     packet_encoding: s.packet_encoding ?? 'xudp',
     anytls_udp_over_stream: s.anytls_udp_over_stream ?? false,
-    }
+  }
 }
 
 function transportHost(headers: Record<string, string | string[]> | undefined): string {
@@ -429,7 +764,10 @@ export default function InboundForm({
   onClose: () => void
   onSaved: () => void
 }) {
-  const [form] = Form.useForm()
+  const formId = useId()
+  const fid = (name: string) => `${formId}-${name}`
+  const [vals, setVals] = useState<FormVals>(() => prefill ?? toForm(inbound))
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
   const [editorMode, setEditorMode] = useState<'form' | 'json'>('form')
   const [rawExtra, setRawExtra] = useState<Record<string, unknown>>({})
@@ -444,21 +782,49 @@ export default function InboundForm({
   const submitSessionRef = useRef(0)
   const initialJsonText = useRef('')
   const [dirty, setDirty] = useState(false)
-  const type: InboundType = Form.useWatch('type', form) ?? 'shadowsocks'
+
+  const setField = (key: string, value: unknown) => {
+    setDirty(true)
+    setVals((prev) => ({ ...prev, [key]: value }))
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  const patchFields = (patch: FormVals) => {
+    setDirty(true)
+    setVals((prev) => ({ ...prev, ...patch }))
+    setFieldErrors((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const k of Object.keys(patch)) {
+        if (k in next) {
+          delete next[k]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }
+
+  const type: InboundType = (vals.type as InboundType) ?? 'shadowsocks'
   const showTLS = !NO_TLS.has(type)
-  const watchedTlsMode = Form.useWatch('tls_mode', form)
+  const watchedTlsMode = vals.tls_mode as string | undefined
   const tlsMode = watchedTlsMode || (showTLS ? (!inbound && type === 'vless' ? 'reality' : (TLS_REQUIRED.has(type) ? 'acme' : 'none')) : 'none')
-  const transportType = Form.useWatch('transport_type', form)
-  const snellVersion = Form.useWatch('snell_version', form)
-  const obfsType = Form.useWatch('obfs_type', form)
-  const method = Form.useWatch('method', form)
-  const requestedMultiUser = !!Form.useWatch('multi_user', form)
+  const transportType = vals.transport_type as string | undefined
+  const snellVersion = vals.snell_version as number | undefined
+  const obfsType = vals.obfs_type as string | undefined
+  const method = vals.method as string | undefined
+  const requestedMultiUser = !!vals.multi_user
   const multiUser = requestedMultiUser && supportsMultiUser(type, method)
   const invalidSSMultiUser = type === 'shadowsocks' && method === SS2022_CHACHA_METHOD && requestedMultiUser
-  const listenMode = Form.useWatch('listen_mode', form)
-  const listenPort = Form.useWatch('listen_port', form)
-  const maxEarlyData = Form.useWatch('max_early_data', form)
-  const earlyDataHeader = Form.useWatch('early_data_header', form)
+  const listenMode = vals.listen_mode as string | undefined
+  const listenPort = vals.listen_port as number | undefined
+  const maxEarlyData = vals.max_early_data as number | undefined
+  const earlyDataHeader = vals.early_data_header as string | undefined
 
   const variantProps = useMemo(
     () => resolveVariantProperties(schemas.inbound, type),
@@ -594,12 +960,9 @@ export default function InboundForm({
 
   useEffect(() => {
     if (!open) return
-    // Reset first: toForm() omits many keys (tag, credentials, TLS paths...),
-    // and without a reset those survive from the previously opened inbound —
-    // 新增协议 would inherit the last one's tag and secrets.
-    form.resetFields()
     const initialVals = prefill ?? toForm(inbound)
-    form.setFieldsValue(initialVals)
+    setVals(initialVals)
+    setFieldErrors({})
     const initialRaw = cloneJson((inbound?.settings?.raw ?? {}) as Record<string, unknown>)
     setRawExtra(initialRaw)
     seedStickyFromRaw((initialVals.type ?? inbound?.type ?? 'shadowsocks') as InboundType, initialRaw)
@@ -612,21 +975,24 @@ export default function InboundForm({
         ? JSON.stringify(inboundSettingsToNativeJson(inbound.type, inbound.tag, inbound.listen_port, inbound.settings || {}), null, 2)
         : '',
     )
-  }, [form, open, inbound, prefill])
+  }, [open, inbound, prefill])
 
   useEffect(() => {
     if (!open || !showTLS) return
-    if (!form.getFieldValue('tls_mode')) {
-      form.setFieldValue('tls_mode', !inbound && type === 'vless' ? 'reality' : (TLS_REQUIRED.has(type) ? 'acme' : 'none'))
+    if (!vals.tls_mode) {
+      setVals((prev) => prev.tls_mode ? prev : {
+        ...prev,
+        tls_mode: !inbound && type === 'vless' ? 'reality' : (TLS_REQUIRED.has(type) ? 'acme' : 'none'),
+      })
     }
-  }, [open, showTLS, type, inbound, form])
+  }, [open, showTLS, type, inbound, vals.tls_mode])
 
   const switchEditorMode = (nextMode: string) => {
     if (nextMode !== 'form' && nextMode !== 'json') return
     if (nextMode === editorMode) return
     setJsonError('')
     if (nextMode === 'json') {
-      const v = form.getFieldsValue()
+      const v = vals
       const activeType = (v.type || type) as InboundType
       const settings = assembleSettings(inbound?.settings || {}, v, activeType, rawExtra)
       const nativeObj = inboundSettingsToNativeJson(activeType, String(v.tag || ''), Number(v.listen_port || 0) || undefined, settings)
@@ -655,7 +1021,7 @@ export default function InboundForm({
         setJsonError(`编辑已有入站时不能修改协议类型（当前为 ${inbound.type}）`)
         return
       }
-      const prevFormVals = form.getFieldsValue() as FormVals
+      const prevFormVals = vals
       const activeMethod = typeof parsed.method === 'string' ? parsed.method : prevFormVals.method
       const isMultiUser = !!(prevFormVals.multi_user ?? inbound?.settings?.multi_user) && supportsMultiUser(nextType, activeMethod)
       if (!isMultiUser && Array.isArray(parsed.users) && parsed.users.length > 1) {
@@ -665,12 +1031,13 @@ export default function InboundForm({
       const prevSettings = assembleSettings(inbound?.settings || {}, prevFormVals, nextType, rawExtra)
       const nextSettings = nativeJsonToInboundSettings(prevSettings, parsed)
       const nextTag = typeof parsed.tag === 'string' ? parsed.tag : ''
-      const nextPort = typeof parsed.listen_port === 'number' ? parsed.listen_port : (form.getFieldValue('listen_port') || 0)
+      const nextPort = typeof parsed.listen_port === 'number' ? parsed.listen_port : (vals.listen_port || 0)
       const nextRaw = cloneJson(nextSettings.raw ?? {})
       setRawExtra(nextRaw)
       seedStickyFromRaw(nextType, nextRaw)
       setSchemaJsonErrors({})
-      form.setFieldsValue(
+      setFieldErrors({})
+      setVals(
         toForm({
           ...(inbound ?? { id: 0, server_id: serverId, enabled: true, remark: '', created_at: '', updated_at: '' }),
           type: nextType,
@@ -695,11 +1062,79 @@ export default function InboundForm({
     return opts
   }
 
-  const readValues = async (): Promise<FormVals> => {
-    return form.validateFields().catch((err) => {
-      scrollToFirstError(form, err)
-      throw err
-    })
+  const showTransport = WS_TYPES.has(type)
+  const canMultiUser = supportsMultiUser(type, method)
+  const hasProtocolSchemaExtras = Object.keys(protocolExtraSchemaProps).length > 0
+  const hasInlineCert = !!(inbound?.settings?.tls?.certificate && inbound?.settings?.tls?.key)
+  const showTLSFingerprint = showTLS && tlsMode !== 'none' && type !== 'hysteria2' && type !== 'tuic' && type !== 'http'
+
+  const validateForm = (v: FormVals): Record<string, string> => {
+    const errs: Record<string, string> = {}
+    const t = (v.type as InboundType) ?? 'shadowsocks'
+    if (!t) errs.type = '请选择协议'
+    if (t !== 'tun' && v.listen_mode === 'ipv6' && !ipv6Available) {
+      errs.listen_mode = '服务器当前没有可用的 IPv6 地址，请选择其他监听方式'
+    }
+    if (t === 'shadowsocks') {
+      if (!v.method) errs.method = '请选择加密方式'
+      const raw = String(v.ss_psk || '').trim()
+      const m = String(v.method || '')
+      const required = ss2022KeyLen(m)
+      if (raw && required > 0 && !isValidSS2022Key(m, raw)) {
+        errs.ss_psk = `此加密方式需要 ${required} 字节的 Base64 密钥，可留空自动生成或点击“随机”`
+      }
+    }
+    if (v.multi_user && !supportsMultiUser(t, v.method)) {
+      errs.multi_user = SS_MULTI_USER_ERROR
+    }
+    const isMulti = !!v.multi_user && supportsMultiUser(t, v.method)
+    if ((t === 'socks' || t === 'mixed' || t === 'http') && !isMulti) {
+      if (v.password && !String(v.username || '').trim()) errs.username = '填写密码时必须同时填写用户名'
+      if (String(v.username || '').trim() && !v.password) errs.password = '填写用户名时必须同时填写密码'
+    }
+    if (HAS_BANDWIDTH.has(t) && v.obfs_type === 'gecko' && !v.obfs_password) {
+      errs.obfs_password = '请填写 gecko 混淆密码'
+    }
+    if (t === 'tuic') {
+      if (!v.congestion_control) errs.congestion_control = '请选择拥塞控制'
+      if (!v.auth_timeout) errs.auth_timeout = '请填写认证超时'
+      else {
+        const err = validateDuration(v.auth_timeout, false)
+        if (err) errs.auth_timeout = err
+      }
+      if (!v.heartbeat) errs.heartbeat = '请填写心跳间隔'
+      else {
+        const err = validateDuration(v.heartbeat, false)
+        if (err) errs.heartbeat = err
+      }
+    }
+    if (t === 'trojan') {
+      if (v.trojan_fallback_port && !String(v.trojan_fallback_server || '').trim()) {
+        errs.trojan_fallback_server = '填写回落端口时必须同时填写回落服务器'
+      }
+      if (String(v.trojan_fallback_server || '').trim() && !v.trojan_fallback_port) {
+        errs.trojan_fallback_port = '填写回落服务器时必须同时填写回落端口'
+      }
+    }
+    if (!NO_TLS.has(t)) {
+      const mode = v.tls_mode || (!inbound && t === 'vless' ? 'reality' : (TLS_REQUIRED.has(t) ? 'acme' : 'none'))
+      if (!mode) errs.tls_mode = '请选择 TLS 模式'
+      if (mode === 'reality') {
+        if (!String(v.reality_handshake_server || '').trim()) {
+          errs.reality_handshake_server = '请填写伪装目标域名'
+        }
+        const err = validateDuration(v.reality_max_time_difference, true)
+        if (err) errs.reality_max_time_difference = err
+      } else if (mode === 'acme') {
+        if (!String(v.acme_domain || '').trim()) {
+          errs.acme_domain = '请填写 ACME 域名'
+        }
+      } else if (mode === 'tls' && !hasInlineCert) {
+        if (!String(v.tls_cert_path || '').trim()) errs.tls_cert_path = '请填写证书路径'
+        if (!String(v.tls_key_path || '').trim()) errs.tls_key_path = '请填写私钥路径'
+      }
+    }
+    return errs
   }
 
   const handleSchemaJsonError = (fieldKey: string, err: string | null) => {
@@ -722,7 +1157,7 @@ export default function InboundForm({
     const session = submitSessionRef.current
     setSubmitting(true)
     try {
-      const values = form.getFieldsValue()
+      const values = vals
       const subscriptionServer = String(values.server ?? '')
       if (
         inbound && !preview && !prefill && subscriptionServer !== (inbound.settings?.server ?? '') &&
@@ -766,7 +1201,7 @@ export default function InboundForm({
           setJsonError(`编辑已有入站时不能修改协议类型（当前为 ${inbound.type}）`)
           return
         }
-        const prevFormVals = form.getFieldsValue() as FormVals
+        const prevFormVals = vals
         const activeMethod = typeof parsed.method === 'string' ? parsed.method : prevFormVals.method
         const isMultiUser = !!(prevFormVals.multi_user ?? inbound?.settings?.multi_user) && supportsMultiUser(nextType, activeMethod)
         if (!isMultiUser && Array.isArray(parsed.users) && parsed.users.length > 1) {
@@ -783,19 +1218,27 @@ export default function InboundForm({
         }
       } else {
         setJsonError('')
-        const v = await readValues()
+        const errs = validateForm(vals)
+        setFieldErrors(errs)
+        const firstErrKey = Object.keys(errs)[0]
+        if (firstErrKey) {
+          document.querySelectorAll<HTMLDetailsElement>('details.fm-group').forEach((group) => { group.open = true })
+          document.getElementById(fid(firstErrKey))?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+          return
+        }
         if (session !== submitSessionRef.current) return
         const badJson = Object.values(schemaJsonErrors)[0]
         if (badJson) {
           setJsonError(badJson)
           return
         }
+        const v: FormVals = { ...vals, tls_mode: showTLS ? tlsMode : vals.tls_mode }
         const settings = assembleSettings(inbound?.settings || {}, v, v.type, rawExtra)
-        const listenPort: number = v.type === 'tun' ? Number(v.listen_port || 0) : (v.listen_port || randomPort())
-        if (v.type !== 'tun' && !v.listen_port && listenPort > 0) {
-          form.setFieldValue('listen_port', listenPort)
+        const nextListenPort: number = v.type === 'tun' ? Number(v.listen_port || 0) : (v.listen_port || randomPort())
+        if (v.type !== 'tun' && !v.listen_port && nextListenPort > 0) {
+          setField('listen_port', nextListenPort)
         }
-        const nativeObj = inboundSettingsToNativeJson(v.type as InboundType, String(v.tag || ''), v.type === 'tun' ? 0 : listenPort, settings)
+        const nativeObj = inboundSettingsToNativeJson(v.type as InboundType, String(v.tag || ''), v.type === 'tun' ? 0 : nextListenPort, settings)
         const schemaErr = validateObjectBySchema(schemas.inbound, nativeObj)
         if (schemaErr) {
           setJsonError(schemaErr)
@@ -804,7 +1247,7 @@ export default function InboundForm({
         body = {
           type: v.type as InboundType,
           tag: v.tag,
-          listen_port: listenPort,
+          listen_port: nextListenPort,
           settings,
         }
       }
@@ -831,657 +1274,862 @@ export default function InboundForm({
     }
   }
 
-  const showTransport = WS_TYPES.has(type)
-  const canMultiUser = supportsMultiUser(type, method)
-  const hasProtocolSchemaExtras = Object.keys(protocolExtraSchemaProps).length > 0
-  const hasInlineCert = !!(inbound?.settings?.tls?.certificate && inbound?.settings?.tls?.key)
-  const showTLSFingerprint = showTLS && tlsMode !== 'none' && type !== 'hysteria2' && type !== 'tuic' && type !== 'http'
-  const jsonField = (key: string, value: unknown) => {
-    if (form.getFieldValue(key) === undefined) form.setFieldValue(key, value)
+  const handleTypeChange = (t: InboundType) => {
+    setRawExtra({})
+    setStickyTopKeys(new Set())
+    setStickyTransportKeys(new Set())
+    setStickyTlsKeys(new Set())
+    setSchemaJsonErrors({})
+    setJsonError('')
+    setFieldErrors({})
+    const allowed = tlsModeOptions(t).map((o) => o.value)
+    const patch: FormVals = { type: t }
+    const currentTls = vals.tls_mode
+    if (!currentTls || !allowed.includes(currentTls) || (!inbound && t === 'vless' && currentTls === 'none')) {
+      patch.tls_mode = t === 'vless' && allowed.includes('reality') ? 'reality' : allowed[0]
+    }
+    const currentAlpn = String(vals.tls_alpn ?? '').trim()
+    if (t === 'tuic' && !currentAlpn) {
+      patch.tls_alpn = 'h3'
+    } else if (t !== 'tuic' && type === 'tuic' && currentAlpn === 'h3') {
+      patch.tls_alpn = undefined
+    }
+    const defaults: FormVals = {
+      listen_port: randomPort(),
+      flow: 'xtls-rprx-vision',
+      method: '2022-blake3-aes-128-gcm',
+      vmess_security: 'auto',
+      vmess_alter_id: 0,
+      congestion_control: 'cubic',
+      auth_timeout: '3s',
+      heartbeat: '10s',
+      transport_type: 'tcp',
+      snell_version: 6,
+      snell_obfs_mode: 'none',
+      snell_mode: '',
+      multi_user: false,
+    }
+    for (const [k, defVal] of Object.entries(defaults)) {
+      if (vals[k] === undefined) patch[k] = defVal
+    }
+    patchFields(patch)
   }
 
   return (
-    <Modal
-      className="fm-modal inbound-compact"
-      title={<span className="inbound-compact-heading">{!preview && inbound ? '编辑入站' : '新增入站'}</span>}
-      open={open}
-      onOk={submit}
-      onCancel={onClose}
-      maskClosable={!submitting && !dirty}
-      confirmLoading={submitting}
-      okText="保存"
-      cancelText="取消"
-      width={MODAL_MD}
-    >
-      <fieldset disabled={submitting} aria-busy={submitting} className="inbound-compact-fieldset">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <EditorModeToggle
-          ariaLabel="入站编辑模式"
-          value={editorMode}
-          onChange={switchEditorMode}
-          disabled={submitting}
-        />
-      </div>
-      {editorMode === 'json' ? (
-        <div className="space-y-3">
-          {jsonError && <Alert type="error" showIcon message={jsonError} />}
-          <JsonCodeEditor
-            ariaLabel="inbound.json"
-            value={jsonText}
-            disabled={submitting}
-            onChange={(val) => {
-              setJsonText(val)
-              setDirty(true)
-              if (jsonError) setJsonError('')
-            }}
-          />
-        </div>
-      ) : (
-      <Form form={form} layout="vertical" className="fm-form inbound-compact-form" onFinish={submit} onChange={() => setDirty(true)} onInput={() => setDirty(true)}>
-        {jsonError && <Alert type="error" showIcon message={jsonError} className="mb-3" />}
-        <div className="fm-grid" data-panel="inbound">
-          <Form.Item name="type" label="协议" rules={[{ required: true }]} className="inbound-compact-type">
-            <Select
-              options={TYPES}
-              disabled={!!inbound}
-              onChange={(t: InboundType) => {
-                setRawExtra({})
-                setStickyTopKeys(new Set())
-                setStickyTransportKeys(new Set())
-                setStickyTlsKeys(new Set())
-                setSchemaJsonErrors({})
-                setJsonError('')
-                const allowed = tlsModeOptions(t).map((o) => o.value)
-                const currentTls = form.getFieldValue('tls_mode')
-                if (!currentTls || !allowed.includes(currentTls) || (!inbound && t === 'vless' && currentTls === 'none')) {
-                  form.setFieldValue('tls_mode', t === 'vless' && allowed.includes('reality') ? 'reality' : allowed[0])
-                }
-                const currentAlpn = String(form.getFieldValue('tls_alpn') ?? '').trim()
-                if (t === 'tuic' && !currentAlpn) {
-                  form.setFieldValue('tls_alpn', 'h3')
-                } else if (t !== 'tuic' && type === 'tuic' && currentAlpn === 'h3') {
-                  form.setFieldValue('tls_alpn', undefined)
-                }
-                jsonField('listen_port', randomPort())
-                jsonField('flow', 'xtls-rprx-vision')
-                jsonField('method', '2022-blake3-aes-128-gcm')
-                jsonField('vmess_security', 'auto')
-                jsonField('vmess_alter_id', 0)
-                jsonField('congestion_control', 'cubic')
-                jsonField('auth_timeout', '3s')
-                jsonField('heartbeat', '10s')
-                jsonField('transport_type', 'tcp')
-                jsonField('snell_version', 6)
-                jsonField('snell_obfs_mode', 'none')
-                jsonField('snell_mode', '')
-                jsonField('multi_user', false)
-              }}
-            />
-          </Form.Item>
-          {type !== 'tun' && (
-            <>
-              <Form.Item name="listen_mode" label="监听" getValueProps={(value) => ({ value: value === 'ipv6' && !ipv6Available ? null : value })} rules={[{ validator: (_, value) => {
-                if (value === 'ipv6' && !ipv6Available) throw new Error('服务器当前没有可用的 IPv6 地址，请选择其他监听方式')
-              } }]}>
-                <Select options={[
-                  { value: 'all', label: '双栈' },
-                  { value: 'local', label: '本机' },
-                  { value: 'ipv4', label: 'IPv4' },
-                  ...(ipv6Available ? [{ value: 'ipv6', label: 'IPv6' }] : []),
-                ]} placeholder={listenMode === 'ipv6' ? 'IPv6 不可用' : undefined} />
-              </Form.Item>
-              <TooltipProvider delayDuration={180}>
-                <Form.Item
-                  name="client_port"
-                  label={(
-                    <span className="inbound-label-hint">
-                      连接端口
-                      <Tooltip title="客户端订阅与节点链接使用的端口，留空则与监听端口一致">
-                        <Info className="inbound-hint-icon" aria-hidden="true" />
-                      </Tooltip>
-                    </span>
-                  )}
-                >
-                  <InputNumber
-                    precision={0}
-                    min={1}
-                    max={65535}
-                    placeholder={listenPort ? String(listenPort) : '同监听端口'}
-                    className="mono"
-                  />
-                </Form.Item>
-                <Form.Item
-                  name="listen_port"
-                  label={(
-                    <span className="inbound-label-hint">
-                      监听端口
-                      <Tooltip title="服务端 sing-box 实际监听运行的端口">
-                        <Info className="inbound-hint-icon" aria-hidden="true" />
-                      </Tooltip>
-                    </span>
-                  )}
-                >
-                  <InputNumber precision={0} min={1} max={65535} className="mono" />
-                </Form.Item>
-                <Form.Item
-                  name="server"
-                  label={(
-                    <span className="inbound-label-hint">
-                      连接地址
-                      <Tooltip title="客户端订阅与节点链接使用的域名或 IP，留空则使用服务器默认地址">
-                        <Info className="inbound-hint-icon" aria-hidden="true" />
-                      </Tooltip>
-                    </span>
-                  )}
-                >
-                  <Input allowClear spellCheck={false} className="mono" />
-                </Form.Item>
-              </TooltipProvider>
-            </>
-          )}
-          <Form.Item name="tag" label="标签">
-            <Input />
-          </Form.Item>
-          {type === 'shadowsocks' && (
-            <Form.Item
-              name="method"
-              label="加密方式"
-              rules={[{ required: true }]}
-              className="fm-full"
-              extra={method === SS2022_CHACHA_METHOD ? (
-                invalidSSMultiUser
-                  ? <span className="fm-warn">当前多用户配置无效：{SS_MULTI_USER_ERROR}</span>
-                  : '仅支持单用户共享密码，切换到此加密方式会关闭多用户'
-              ) : undefined}
-            >
-              <Select
-                options={SHADOWSOCKS_METHODS.map((m) => ({ value: m, label: m }))}
-                onChange={(value: string) => {
-                  if (value !== method && !supportsMultiUser('shadowsocks', value)) form.setFieldValue('multi_user', false)
-                  const required = ss2022KeyLen(value)
-                  const currentPsk = String(form.getFieldValue('ss_psk') || '').trim()
-                  if (required > 0 && currentPsk && !isValidSS2022Key(value, currentPsk)) {
-                    form.setFieldValue('ss_psk', randomBase64(required))
-                  }
-                }}
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !submitting) onClose() }}>
+      <DialogContent
+        className="ui-modal fm-modal inbound-compact flex max-h-[88dvh] flex-col gap-0 p-0 sm:max-w-[680px]"
+        showCloseButton={!submitting}
+        aria-describedby={undefined}
+        onEscapeKeyDown={(e) => { if (submitting) e.preventDefault() }}
+        onPointerDownOutside={(e) => { if (submitting || dirty) e.preventDefault() }}
+      >
+        <header className="ui-modal-header">
+          <DialogTitle className="ui-modal-title">
+            <span className="inbound-compact-heading">{!preview && inbound ? '编辑入站' : '新增入站'}</span>
+          </DialogTitle>
+        </header>
+        <div className="ui-modal-body overflow-y-auto">
+          <fieldset disabled={submitting} aria-busy={submitting} className="inbound-compact-fieldset">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <EditorModeToggle
+                ariaLabel="入站编辑模式"
+                value={editorMode}
+                onChange={switchEditorMode}
+                disabled={submitting}
               />
-            </Form.Item>
-          )}
-          {(canMultiUser || invalidSSMultiUser) && (
-            <div className="fm-switches">
-              <Form.Item
-                name="multi_user"
-                label="单端口多用户"
-                valuePropName="checked"
-                className="fm-switch"
-                dependencies={['method']}
-                rules={[{
-                  validator: (_, value) => !value || canMultiUser
-                    ? Promise.resolve()
-                    : Promise.reject(new Error(SS_MULTI_USER_ERROR)),
-                }]}
-              >
-                <Switch />
-              </Form.Item>
-              {multiUser && inbound && !inbound.settings?.multi_user && (
-                <div className="fm-warn">将更换该入站凭证，已分享的订阅需重新更新</div>
-              )}
             </div>
-          )}
-
-          {!multiUser && UUID_TYPES.has(type) && (
-            <Form.Item label="UUID" className="fm-full">
-              <Space.Compact>
-                <Form.Item name="uuid" noStyle>
-                  <Input className="mono" placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'} />
-                </Form.Item>
-                <Button onClick={() => form.setFieldValue('uuid', randomUUID())}>随机</Button>
-              </Space.Compact>
-            </Form.Item>
-          )}
-          {!multiUser && PW_TYPES.has(type) && (
-            <Form.Item label="密码" className="fm-full">
-              <Space.Compact>
-                <Form.Item name="password" noStyle>
-                  <Input className="mono" placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'} />
-                </Form.Item>
-                <Button onClick={() => form.setFieldValue('password', randomHex(16))}>随机</Button>
-              </Space.Compact>
-            </Form.Item>
-          )}
-          {type === 'shadowsocks' && (
-            <Form.Item label="密码 / PSK" className="fm-full">
-              <Space.Compact>
-                <Form.Item
-                  name="ss_psk"
-                  noStyle
-                  dependencies={['method']}
-                  rules={[{
-                    validator: (_, value) => {
-                      const raw = String(value || '').trim()
-                      const m = form.getFieldValue('method') || ''
-                      const required = ss2022KeyLen(m)
-                      if (!raw || required === 0 || isValidSS2022Key(m, raw)) return Promise.resolve()
-                      return Promise.reject(new Error(`此加密方式需要 ${required} 字节的 Base64 密钥，可留空自动生成或点击“随机”`))
-                    },
-                  }]}
-                >
-                  <Input className="mono" placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'} />
-                </Form.Item>
-                <Button
-                  onClick={() =>
-                    form.setFieldValue('ss_psk', randomBase64(ss2022KeyLen(form.getFieldValue('method')) || 16))
-                  }
-                >
-                  随机
-                </Button>
-              </Space.Compact>
-            </Form.Item>
-          )}
-          {type === 'snell' && (
-            <Form.Item label="PSK" className="fm-full">
-              <Space.Compact>
-                <Form.Item name="snell_psk" noStyle>
-                  <Input className="mono" placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'} />
-                </Form.Item>
-                <Button onClick={() => form.setFieldValue('snell_psk', randomHex(16))}>生成</Button>
-              </Space.Compact>
-            </Form.Item>
-          )}
-          {(type === 'socks' || type === 'mixed' || type === 'http') && !multiUser && (
-            <>
-              <Form.Item
-                name="username"
-                label="用户名"
-                dependencies={['password']}
-                rules={[
-                  ({ getFieldValue }) => ({
-                    validator(_, value) {
-                      if (!getFieldValue('password') || value?.trim()) return Promise.resolve()
-                      return Promise.reject(new Error('填写密码时必须同时填写用户名'))
-                    },
-                  }),
-                ]}
+            {editorMode === 'json' ? (
+              <div className="space-y-3">
+                {jsonError && <Alert variant="destructive">{jsonError}</Alert>}
+                <JsonCodeEditor
+                  ariaLabel="inbound.json"
+                  value={jsonText}
+                  disabled={submitting}
+                  onChange={(val) => {
+                    setJsonText(val)
+                    setDirty(true)
+                    if (jsonError) setJsonError('')
+                  }}
+                />
+              </div>
+            ) : (
+              <form
+                className="fm-form inbound-compact-form"
+                onSubmit={(e) => { e.preventDefault(); void submit() }}
               >
-                <Input autoComplete="off" />
-              </Form.Item>
-              <Form.Item
-                name="password"
-                label="密码"
-                dependencies={['username']}
-                rules={[
-                  ({ getFieldValue }) => ({
-                    validator(_, value) {
-                      if (!getFieldValue('username')?.trim() || value) return Promise.resolve()
-                      return Promise.reject(new Error('填写用户名时必须同时填写密码'))
-                    },
-                  }),
-                ]}
-              >
-                <Input.Password autoComplete="new-password" />
-              </Form.Item>
-            </>
-          )}
-
-          {type === 'vless' && (
-            <Form.Item name="flow" label="Flow" className="fm-full">
-              <Select
-                options={[
-                  { value: '', label: '无' },
-                  { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' },
-                ]}
-              />
-            </Form.Item>
-          )}
-          {type === 'vmess' && (
-            <>
-              <Form.Item name="vmess_security" label="客户端加密方式">
-                <Select options={VMESS_SECURITIES.map((value) => ({ value, label: value }))} />
-              </Form.Item>
-              <Form.Item name="vmess_alter_id" label="Alter ID">
-                <InputNumber min={0} precision={0} />
-              </Form.Item>
-            </>
-          )}
-          {HAS_BANDWIDTH.has(type) && (
-            <>
-              <Form.Item name="up_mbps" label="上行 Mbps">
-                <InputNumber precision={0} min={0} />
-              </Form.Item>
-              <Form.Item name="down_mbps" label="下行 Mbps">
-                <InputNumber precision={0} min={0} />
-              </Form.Item>
-              <Form.Item name="obfs_type" label="混淆类型" className={obfsType ? undefined : 'fm-full'}>
-                <Select options={[
-                  { value: '', label: '无' },
-                  { value: 'salamander', label: 'salamander' },
-                  { value: 'gecko', label: 'gecko' },
-                ]} />
-              </Form.Item>
-              {obfsType === 'salamander' && (
-                <Form.Item name="obfs_password" label="混淆密码">
-                  <Input.Password />
-                </Form.Item>
-              )}
-              {obfsType === 'gecko' && (
-                <>
-                  <Form.Item name="obfs_password" label="混淆密码" rules={[{ required: true, message: '请填写 gecko 混淆密码' }]}>
-                    <Input.Password />
-                  </Form.Item>
-                  <Form.Item name="gecko_min_packet_size" label="最小包大小">
-                    <InputNumber min={512} precision={0} />
-                  </Form.Item>
-                  <Form.Item name="gecko_max_packet_size" label="最大包大小">
-                    <InputNumber min={512} precision={0} />
-                  </Form.Item>
-                </>
-              )}
-            </>
-          )}
-          {type === 'tuic' && (
-            <>
-              <Form.Item name="congestion_control" label="拥塞控制" rules={[{ required: true }]} className="fm-full">
-                <Select options={['cubic', 'new_reno', 'bbr'].map((v) => ({ value: v, label: v }))} />
-              </Form.Item>
-              <Form.Item
-                name="auth_timeout"
-                label="认证超时"
-                rules={[
-                  { required: true },
-                  { validator: (_, value) => {
-                    const error = validateDuration(value, false)
-                    return error ? Promise.reject(new Error(error)) : Promise.resolve()
-                  } },
-                ]}
-              >
-                <Input className="mono" />
-              </Form.Item>
-              <Form.Item
-                name="heartbeat"
-                label="心跳间隔"
-                rules={[
-                  { required: true },
-                  { validator: (_, value) => {
-                    const error = validateDuration(value, false)
-                    return error ? Promise.reject(new Error(error)) : Promise.resolve()
-                  } },
-                ]}
-              >
-                <Input className="mono" />
-              </Form.Item>
-            </>
-          )}
-          {type === 'snell' && (
-            <>
-              <Form.Item name="snell_version" label="版本">
-                <Select options={[{ value: 5, label: 'v5' }, { value: 6, label: 'v6' }]} />
-              </Form.Item>
-              {snellVersion === 6 ? (
-                <Form.Item name="snell_mode" label="模式">
-                  <Select
-                    allowClear
-                    options={[
-                      { value: '', label: '默认' },
-                      { value: 'unshaped', label: 'unshaped' },
-                      { value: 'unsafe-raw', label: 'unsafe-raw' },
-                    ]}
-                  />
-                </Form.Item>
-              ) : (
-                <Form.Item name="snell_obfs_mode" label="混淆">
-                  <Select options={[{ value: 'none', label: '无' }, { value: 'http', label: 'http' }, { value: 'tls', label: 'tls' }]} />
-                </Form.Item>
-              )}
-            </>
-          )}
-          {(type === 'tuic' || HAS_BANDWIDTH.has(type)) && (
-            <div className="fm-switches">
-              {type === 'tuic' && (
-                <Form.Item name="zero_rtt_handshake" label="0-RTT 握手" valuePropName="checked" className="fm-switch">
-                  <Switch />
-                </Form.Item>
-              )}
-              {HAS_BANDWIDTH.has(type) && (
-                <Form.Item name="ignore_client_bandwidth" label="忽略客户端带宽" valuePropName="checked" className="fm-switch">
-                  <Switch />
-                </Form.Item>
-              )}
-            </div>
-          )}
-          {hasProtocolSchemaExtras && (
-            <SchemaFieldList
-              properties={protocolExtraSchemaProps}
-              value={rawExtra}
-              onChange={updateRawExtra}
-              idPrefix="inbound-proto"
-              onJsonErrorChange={handleSchemaJsonError}
-            />
-          )}
-
-          {showTransport && (
-            <>
-              <Form.Item name="transport_type" label="传输层" className="fm-full">
-                <Select options={[
-                  { value: 'tcp', label: 'TCP' },
-                  { value: 'ws', label: 'WebSocket' },
-                  { value: 'httpupgrade', label: 'HTTPUpgrade' },
-                  { value: 'grpc', label: 'gRPC' },
-                  { value: 'http', label: 'HTTP' },
-                  { value: 'quic', label: 'QUIC' },
-                ]} />
-              </Form.Item>
-              {(transportType === 'ws' || transportType === 'httpupgrade') && (
-                <>
-                  <Form.Item name="ws_path" label="路径">
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="ws_host" label="Host">
-                    <Input className="mono" />
-                  </Form.Item>
-                  {transportType === 'ws' && (Boolean(maxEarlyData) || Boolean(earlyDataHeader)) && (
+                {jsonError && <Alert variant="destructive" className="mb-3">{jsonError}</Alert>}
+                <div className="fm-grid" data-panel="inbound">
+                  <FormFieldItem id={fid('type')} label="协议" required error={fieldErrors.type} className="inbound-compact-type">
+                    <FormSelect
+                      id={fid('type')}
+                      value={type}
+                      options={TYPES}
+                      disabled={!!inbound}
+                      onChange={(t) => { if (t) handleTypeChange(t) }}
+                    />
+                  </FormFieldItem>
+                  {type !== 'tun' && (
                     <>
-                      <Form.Item name="max_early_data" label="Early Data 长度">
-                        <InputNumber min={0} precision={0} />
-                      </Form.Item>
-                      <Form.Item name="early_data_header" label="Early Data 头">
-                        <Input className="mono" />
-                      </Form.Item>
+                      <FormFieldItem id={fid('listen_mode')} label="监听" error={fieldErrors.listen_mode}>
+                        <FormSelect
+                          id={fid('listen_mode')}
+                          value={listenMode === 'ipv6' && !ipv6Available ? undefined : listenMode}
+                          placeholder={listenMode === 'ipv6' ? 'IPv6 不可用' : undefined}
+                          options={[
+                            { value: 'all', label: '双栈' },
+                            { value: 'local', label: '本机' },
+                            { value: 'ipv4', label: 'IPv4' },
+                            ...(ipv6Available ? [{ value: 'ipv6', label: 'IPv6' }] : []),
+                          ]}
+                          onChange={(v) => setField('listen_mode', v ?? 'all')}
+                        />
+                      </FormFieldItem>
+                      <TooltipProvider delayDuration={180}>
+                        <FormFieldItem
+                          id={fid('client_port')}
+                          label={(
+                            <span className="inbound-label-hint">
+                              连接端口
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Info className="inbound-hint-icon" aria-hidden="true" />
+                                </TooltipTrigger>
+                                <TooltipContent>客户端订阅与节点链接使用的端口，留空则与监听端口一致</TooltipContent>
+                              </Tooltip>
+                            </span>
+                          )}
+                        >
+                          <NumberInput
+                            id={fid('client_port')}
+                            precision={0}
+                            min={1}
+                            max={65535}
+                            placeholder={listenPort ? String(listenPort) : '同监听端口'}
+                            className="mono"
+                            value={vals.client_port}
+                            onChange={(v) => setField('client_port', v)}
+                          />
+                        </FormFieldItem>
+                        <FormFieldItem
+                          id={fid('listen_port')}
+                          label={(
+                            <span className="inbound-label-hint">
+                              监听端口
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Info className="inbound-hint-icon" aria-hidden="true" />
+                                </TooltipTrigger>
+                                <TooltipContent>服务端 sing-box 实际监听运行的端口</TooltipContent>
+                              </Tooltip>
+                            </span>
+                          )}
+                        >
+                          <NumberInput
+                            id={fid('listen_port')}
+                            precision={0}
+                            min={1}
+                            max={65535}
+                            className="mono"
+                            value={vals.listen_port}
+                            onChange={(v) => setField('listen_port', v)}
+                          />
+                        </FormFieldItem>
+                        <FormFieldItem
+                          id={fid('server')}
+                          label={(
+                            <span className="inbound-label-hint">
+                              连接地址
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Info className="inbound-hint-icon" aria-hidden="true" />
+                                </TooltipTrigger>
+                                <TooltipContent>客户端订阅与节点链接使用的域名或 IP，留空则使用服务器默认地址</TooltipContent>
+                              </Tooltip>
+                            </span>
+                          )}
+                        >
+                          <ClearableInput
+                            id={fid('server')}
+                            spellCheck={false}
+                            className="mono"
+                            value={vals.server}
+                            onChange={(v) => setField('server', v)}
+                          />
+                        </FormFieldItem>
+                      </TooltipProvider>
                     </>
                   )}
-                </>
-              )}
-              {Object.keys(transportSchemaProps).length > 0 && (
-                <SchemaFieldList
-                  properties={transportSchemaProps}
-                  value={(rawExtra.transport && typeof rawExtra.transport === 'object' ? rawExtra.transport : {}) as Record<string, unknown>}
-                  onChange={updateRawTransport}
-                  idPrefix="inbound-tr"
-                  onJsonErrorChange={handleSchemaJsonError}
-                />
-              )}
-            </>
-          )}
+                  <FormFieldItem id={fid('tag')} label="标签">
+                    <Input
+                      id={fid('tag')}
+                      className="ui-input h-9"
+                      value={vals.tag ?? ''}
+                      onChange={(e) => setField('tag', e.target.value)}
+                    />
+                  </FormFieldItem>
+                  {type === 'shadowsocks' && (
+                    <FormFieldItem
+                      id={fid('method')}
+                      label="加密方式"
+                      required
+                      error={fieldErrors.method}
+                      className="fm-full"
+                      extra={method === SS2022_CHACHA_METHOD ? (
+                        invalidSSMultiUser
+                          ? <span className="fm-warn">当前多用户配置无效：{SS_MULTI_USER_ERROR}</span>
+                          : '仅支持单用户共享密码，切换到此加密方式会关闭多用户'
+                      ) : undefined}
+                    >
+                      <FormSelect
+                        id={fid('method')}
+                        value={vals.method}
+                        options={SHADOWSOCKS_METHODS.map((m) => ({ value: m, label: m }))}
+                        onChange={(value) => {
+                          if (!value) return
+                          const patch: FormVals = { method: value }
+                          if (value !== method && !supportsMultiUser('shadowsocks', value)) {
+                            patch.multi_user = false
+                          }
+                          const required = ss2022KeyLen(value)
+                          const currentPsk = String(vals.ss_psk || '').trim()
+                          if (required > 0 && currentPsk && !isValidSS2022Key(value, currentPsk)) {
+                            patch.ss_psk = randomBase64(required)
+                          }
+                          patchFields(patch)
+                        }}
+                      />
+                    </FormFieldItem>
+                  )}
+                  {(canMultiUser || invalidSSMultiUser) && (
+                    <div className="fm-switches">
+                      <SwitchFieldRow
+                        id={fid('multi_user')}
+                        label="单端口多用户"
+                        checked={!!vals.multi_user}
+                        error={fieldErrors.multi_user}
+                        onCheckedChange={(checked) => setField('multi_user', checked)}
+                      />
+                      {multiUser && inbound && !inbound.settings?.multi_user && (
+                        <div className="fm-warn">将更换该入站凭证，已分享的订阅需重新更新</div>
+                      )}
+                    </div>
+                  )}
 
-          {type === 'trojan' && (
-            <>
-              <Form.Item
-                name="trojan_fallback_server"
-                label="回落服务器"
-                rules={[
-                  ({ getFieldValue }) => ({
-                    validator(_, value) {
-                      if (!getFieldValue('trojan_fallback_port') || value?.trim()) return Promise.resolve()
-                      return Promise.reject(new Error('填写回落端口时必须同时填写回落服务器'))
-                    },
-                  }),
-                ]}
-              >
-                <Input className="mono" />
-              </Form.Item>
-              <Form.Item
-                name="trojan_fallback_port"
-                label="回落端口"
-                rules={[
-                  ({ getFieldValue }) => ({
-                    validator(_, value) {
-                      if (!getFieldValue('trojan_fallback_server')?.trim() || value) return Promise.resolve()
-                      return Promise.reject(new Error('填写回落服务器时必须同时填写回落端口'))
-                    },
-                  }),
-                ]}
-              >
-                <InputNumber min={1} max={65535} precision={0} className="mono" />
-              </Form.Item>
-            </>
-          )}
+                  {!multiUser && UUID_TYPES.has(type) && (
+                    <FormFieldItem id={fid('uuid')} label="UUID" className="fm-full">
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={fid('uuid')}
+                          className="ui-input mono h-9 flex-1"
+                          placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'}
+                          value={vals.uuid ?? ''}
+                          onChange={(e) => setField('uuid', e.target.value)}
+                        />
+                        <Button type="button" variant="outline" className="h-9 shrink-0 px-3 text-[13px]" onClick={() => setField('uuid', randomUUID())}>
+                          随机
+                        </Button>
+                      </div>
+                    </FormFieldItem>
+                  )}
+                  {!multiUser && PW_TYPES.has(type) && (
+                    <FormFieldItem id={fid('password')} label="密码" className="fm-full">
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={fid('password')}
+                          className="ui-input mono h-9 flex-1"
+                          placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'}
+                          value={vals.password ?? ''}
+                          onChange={(e) => setField('password', e.target.value)}
+                        />
+                        <Button type="button" variant="outline" className="h-9 shrink-0 px-3 text-[13px]" onClick={() => setField('password', randomHex(16))}>
+                          随机
+                        </Button>
+                      </div>
+                    </FormFieldItem>
+                  )}
+                  {type === 'shadowsocks' && (
+                    <FormFieldItem id={fid('ss_psk')} label="密码 / PSK" error={fieldErrors.ss_psk} className="fm-full">
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={fid('ss_psk')}
+                          className="ui-input mono h-9 flex-1"
+                          placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'}
+                          value={vals.ss_psk ?? ''}
+                          onChange={(e) => setField('ss_psk', e.target.value)}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-9 shrink-0 px-3 text-[13px]"
+                          onClick={() => setField('ss_psk', randomBase64(ss2022KeyLen(vals.method) || 16))}
+                        >
+                          随机
+                        </Button>
+                      </div>
+                    </FormFieldItem>
+                  )}
+                  {type === 'snell' && (
+                    <FormFieldItem id={fid('snell_psk')} label="PSK" className="fm-full">
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={fid('snell_psk')}
+                          className="ui-input mono h-9 flex-1"
+                          placeholder={inbound ? '留空保持当前凭据' : '留空自动生成'}
+                          value={vals.snell_psk ?? ''}
+                          onChange={(e) => setField('snell_psk', e.target.value)}
+                        />
+                        <Button type="button" variant="outline" className="h-9 shrink-0 px-3 text-[13px]" onClick={() => setField('snell_psk', randomHex(16))}>
+                          生成
+                        </Button>
+                      </div>
+                    </FormFieldItem>
+                  )}
+                  {(type === 'socks' || type === 'mixed' || type === 'http') && !multiUser && (
+                    <>
+                      <FormFieldItem id={fid('username')} label="用户名" error={fieldErrors.username}>
+                        <Input
+                          id={fid('username')}
+                          autoComplete="off"
+                          className="ui-input h-9"
+                          value={vals.username ?? ''}
+                          onChange={(e) => setField('username', e.target.value)}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('password')} label="密码" error={fieldErrors.password}>
+                        <PasswordInput
+                          id={fid('password')}
+                          autoComplete="new-password"
+                          value={vals.password}
+                          onChange={(v) => setField('password', v)}
+                        />
+                      </FormFieldItem>
+                    </>
+                  )}
 
-          {showTLS && (
-            <>
-              <Form.Item
-                name="tls_mode"
-                label="TLS 模式"
-                className="fm-full"
-                rules={[{ required: true }]}
-              >
-                <Segmented aria-label="TLS 模式" options={tlsModeOptions()} />
-              </Form.Item>
-              {tlsMode === 'reality' && (
-                <>
-                  <Form.Item
-                    name="reality_handshake_server"
-                    label="握手域名"
-                    rules={[{ required: true, whitespace: true, message: '请填写伪装目标域名' }]}
-                  >
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="reality_handshake_port" label="握手端口">
-                    <InputNumber precision={0} min={1} max={65535} className="mono" />
-                  </Form.Item>
-                  <Form.Item name="tls_server_name" label="SNI">
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="reality_max_time_difference" label="时间差限制" rules={[
-                    { validator: (_, value) => {
-                      const error = validateDuration(value, true)
-                      return error ? Promise.reject(new Error(error)) : Promise.resolve()
-                    } },
-                  ]}>
-                    <Input className="mono" />
-                  </Form.Item>
-                </>
-              )}
-              {tlsMode === 'acme' && (
-                <>
-                  <Form.Item
-                    name="acme_domain"
-                    label="ACME 域名"
-                    rules={[{ required: true, whitespace: true, message: '请填写 ACME 域名' }]}
-                  >
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="acme_email" label="ACME 邮箱">
-                    <Input />
-                  </Form.Item>
-                  <Form.Item name="tls_alpn" label="ALPN" className="fm-full">
-                    <Input className="mono" />
-                  </Form.Item>
-                </>
-              )}
-              {tlsMode === 'tls' && (
-                <>
-                  <Form.Item
-                    name="tls_cert_path"
-                    label="证书路径"
-                    rules={hasInlineCert ? undefined : [{ required: true, whitespace: true, message: '请填写证书路径' }]}
-                  >
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item
-                    name="tls_key_path"
-                    label="私钥路径"
-                    rules={hasInlineCert ? undefined : [{ required: true, whitespace: true, message: '请填写私钥路径' }]}
-                  >
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="tls_server_name" label="SNI">
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="tls_alpn" label="ALPN">
-                    <Input className="mono" />
-                  </Form.Item>
-                  <div className="fm-switches">
-                    <Form.Item name="tls_insecure" label="客户端跳过证书校验" valuePropName="checked" className="fm-switch">
-                      <Switch />
-                    </Form.Item>
-                  </div>
-                </>
-              )}
-              {tlsMode === 'self' && (
-                <>
-                  <Form.Item name="tls_server_name" label="SNI">
-                    <Input className="mono" />
-                  </Form.Item>
-                  <Form.Item name="tls_alpn" label="ALPN">
-                    <Input className="mono" />
-                  </Form.Item>
-                </>
-              )}
-            </>
-          )}
+                  {type === 'vless' && (
+                    <FormFieldItem id={fid('flow')} label="Flow" className="fm-full">
+                      <FormSelect
+                        id={fid('flow')}
+                        value={vals.flow ?? ''}
+                        options={[
+                          { value: '', label: '无' },
+                          { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' },
+                        ]}
+                        onChange={(v) => setField('flow', v ?? '')}
+                      />
+                    </FormFieldItem>
+                  )}
+                  {type === 'vmess' && (
+                    <>
+                      <FormFieldItem id={fid('vmess_security')} label="客户端加密方式">
+                        <FormSelect
+                          id={fid('vmess_security')}
+                          value={vals.vmess_security ?? 'auto'}
+                          options={VMESS_SECURITIES.map((value) => ({ value, label: value }))}
+                          onChange={(v) => setField('vmess_security', v ?? 'auto')}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('vmess_alter_id')} label="Alter ID">
+                        <NumberInput
+                          id={fid('vmess_alter_id')}
+                          min={0}
+                          precision={0}
+                          value={vals.vmess_alter_id}
+                          onChange={(v) => setField('vmess_alter_id', v)}
+                        />
+                      </FormFieldItem>
+                    </>
+                  )}
+                  {HAS_BANDWIDTH.has(type) && (
+                    <>
+                      <FormFieldItem id={fid('up_mbps')} label="上行 Mbps">
+                        <NumberInput
+                          id={fid('up_mbps')}
+                          precision={0}
+                          min={0}
+                          value={vals.up_mbps}
+                          onChange={(v) => setField('up_mbps', v)}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('down_mbps')} label="下行 Mbps">
+                        <NumberInput
+                          id={fid('down_mbps')}
+                          precision={0}
+                          min={0}
+                          value={vals.down_mbps}
+                          onChange={(v) => setField('down_mbps', v)}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('obfs_type')} label="混淆类型" className={obfsType ? undefined : 'fm-full'}>
+                        <FormSelect
+                          id={fid('obfs_type')}
+                          value={vals.obfs_type ?? ''}
+                          options={[
+                            { value: '', label: '无' },
+                            { value: 'salamander', label: 'salamander' },
+                            { value: 'gecko', label: 'gecko' },
+                          ]}
+                          onChange={(v) => setField('obfs_type', v ?? '')}
+                        />
+                      </FormFieldItem>
+                      {obfsType === 'salamander' && (
+                        <FormFieldItem id={fid('obfs_password')} label="混淆密码">
+                          <PasswordInput
+                            id={fid('obfs_password')}
+                            value={vals.obfs_password}
+                            onChange={(v) => setField('obfs_password', v)}
+                          />
+                        </FormFieldItem>
+                      )}
+                      {obfsType === 'gecko' && (
+                        <>
+                          <FormFieldItem id={fid('obfs_password')} label="混淆密码" required error={fieldErrors.obfs_password}>
+                            <PasswordInput
+                              id={fid('obfs_password')}
+                              value={vals.obfs_password}
+                              onChange={(v) => setField('obfs_password', v)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('gecko_min_packet_size')} label="最小包大小">
+                            <NumberInput
+                              id={fid('gecko_min_packet_size')}
+                              min={512}
+                              precision={0}
+                              value={vals.gecko_min_packet_size}
+                              onChange={(v) => setField('gecko_min_packet_size', v)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('gecko_max_packet_size')} label="最大包大小">
+                            <NumberInput
+                              id={fid('gecko_max_packet_size')}
+                              min={512}
+                              precision={0}
+                              value={vals.gecko_max_packet_size}
+                              onChange={(v) => setField('gecko_max_packet_size', v)}
+                            />
+                          </FormFieldItem>
+                        </>
+                      )}
+                    </>
+                  )}
+                  {type === 'tuic' && (
+                    <>
+                      <FormFieldItem id={fid('congestion_control')} label="拥塞控制" required error={fieldErrors.congestion_control} className="fm-full">
+                        <FormSelect
+                          id={fid('congestion_control')}
+                          value={vals.congestion_control ?? 'cubic'}
+                          options={['cubic', 'new_reno', 'bbr'].map((v) => ({ value: v, label: v }))}
+                          onChange={(v) => setField('congestion_control', v ?? 'cubic')}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('auth_timeout')} label="认证超时" required error={fieldErrors.auth_timeout}>
+                        <Input
+                          id={fid('auth_timeout')}
+                          className="ui-input mono h-9"
+                          value={vals.auth_timeout ?? ''}
+                          onChange={(e) => setField('auth_timeout', e.target.value)}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('heartbeat')} label="心跳间隔" required error={fieldErrors.heartbeat}>
+                        <Input
+                          id={fid('heartbeat')}
+                          className="ui-input mono h-9"
+                          value={vals.heartbeat ?? ''}
+                          onChange={(e) => setField('heartbeat', e.target.value)}
+                        />
+                      </FormFieldItem>
+                    </>
+                  )}
+                  {type === 'snell' && (
+                    <>
+                      <FormFieldItem id={fid('snell_version')} label="版本">
+                        <FormSelect<number>
+                          id={fid('snell_version')}
+                          value={vals.snell_version ?? 5}
+                          options={[{ value: 5, label: 'v5' }, { value: 6, label: 'v6' }]}
+                          onChange={(v) => setField('snell_version', v ?? 5)}
+                        />
+                      </FormFieldItem>
+                      {snellVersion === 6 ? (
+                        <FormFieldItem id={fid('snell_mode')} label="模式">
+                          <FormSelect
+                            id={fid('snell_mode')}
+                            allowClear
+                            value={vals.snell_mode ?? ''}
+                            options={[
+                              { value: '', label: '默认' },
+                              { value: 'unshaped', label: 'unshaped' },
+                              { value: 'unsafe-raw', label: 'unsafe-raw' },
+                            ]}
+                            onChange={(v) => setField('snell_mode', v ?? '')}
+                          />
+                        </FormFieldItem>
+                      ) : (
+                        <FormFieldItem id={fid('snell_obfs_mode')} label="混淆">
+                          <FormSelect
+                            id={fid('snell_obfs_mode')}
+                            value={vals.snell_obfs_mode ?? 'none'}
+                            options={[{ value: 'none', label: '无' }, { value: 'http', label: 'http' }, { value: 'tls', label: 'tls' }]}
+                            onChange={(v) => setField('snell_obfs_mode', v ?? 'none')}
+                          />
+                        </FormFieldItem>
+                      )}
+                    </>
+                  )}
+                  {(type === 'tuic' || HAS_BANDWIDTH.has(type)) && (
+                    <div className="fm-switches">
+                      {type === 'tuic' && (
+                        <SwitchFieldRow
+                          id={fid('zero_rtt_handshake')}
+                          label="0-RTT 握手"
+                          checked={!!vals.zero_rtt_handshake}
+                          onCheckedChange={(checked) => setField('zero_rtt_handshake', checked)}
+                        />
+                      )}
+                      {HAS_BANDWIDTH.has(type) && (
+                        <SwitchFieldRow
+                          id={fid('ignore_client_bandwidth')}
+                          label="忽略客户端带宽"
+                          checked={!!vals.ignore_client_bandwidth}
+                          onCheckedChange={(checked) => setField('ignore_client_bandwidth', checked)}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {hasProtocolSchemaExtras && (
+                    <SchemaFieldList
+                      properties={protocolExtraSchemaProps}
+                      value={rawExtra}
+                      onChange={updateRawExtra}
+                      idPrefix="inbound-proto"
+                      onJsonErrorChange={handleSchemaJsonError}
+                    />
+                  )}
 
-          {showTLSFingerprint && (
-            <Form.Item name="tls_fingerprint" label="订阅 uTLS 指纹" className="fm-full">
-              <Select
-                allowClear
-                options={['chrome', 'firefox', 'safari', 'ios', 'random', 'randomized'].map((v) => ({ value: v, label: v }))}
-              />
-            </Form.Item>
-          )}
-          {(type === 'vless' || type === 'anytls') && (
-            <div className="fm-switches">
-              {type === 'vless' && (
-                <Form.Item
-                  name="packet_encoding"
-                  label="订阅 UDP xudp"
-                  valuePropName="checked"
-                  className="fm-switch"
-                  getValueFromEvent={(checked: boolean) => (checked ? 'xudp' : 'none')}
-                  getValueProps={(value: string) => ({ checked: !value || value === 'xudp' })}
-                >
-                  <Switch />
-                </Form.Item>
-              )}
-              {type === 'anytls' && (
-                <Form.Item name="anytls_udp_over_stream" label="订阅 UDP over Stream" valuePropName="checked" className="fm-switch">
-                  <Switch />
-                </Form.Item>
-              )}
-            </div>
-          )}
+                  {showTransport && (
+                    <>
+                      <FormFieldItem id={fid('transport_type')} label="传输层" className="fm-full">
+                        <FormSelect
+                          id={fid('transport_type')}
+                          value={vals.transport_type ?? 'tcp'}
+                          options={[
+                            { value: 'tcp', label: 'TCP' },
+                            { value: 'ws', label: 'WebSocket' },
+                            { value: 'httpupgrade', label: 'HTTPUpgrade' },
+                            { value: 'grpc', label: 'gRPC' },
+                            { value: 'http', label: 'HTTP' },
+                            { value: 'quic', label: 'QUIC' },
+                          ]}
+                          onChange={(v) => setField('transport_type', v ?? 'tcp')}
+                        />
+                      </FormFieldItem>
+                      {(transportType === 'ws' || transportType === 'httpupgrade') && (
+                        <>
+                          <FormFieldItem id={fid('ws_path')} label="路径">
+                            <Input
+                              id={fid('ws_path')}
+                              className="ui-input mono h-9"
+                              value={vals.ws_path ?? ''}
+                              onChange={(e) => setField('ws_path', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('ws_host')} label="Host">
+                            <Input
+                              id={fid('ws_host')}
+                              className="ui-input mono h-9"
+                              value={vals.ws_host ?? ''}
+                              onChange={(e) => setField('ws_host', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          {transportType === 'ws' && (Boolean(maxEarlyData) || Boolean(earlyDataHeader)) && (
+                            <>
+                              <FormFieldItem id={fid('max_early_data')} label="Early Data 长度">
+                                <NumberInput
+                                  id={fid('max_early_data')}
+                                  min={0}
+                                  precision={0}
+                                  value={vals.max_early_data}
+                                  onChange={(v) => setField('max_early_data', v)}
+                                />
+                              </FormFieldItem>
+                              <FormFieldItem id={fid('early_data_header')} label="Early Data 头">
+                                <Input
+                                  id={fid('early_data_header')}
+                                  className="ui-input mono h-9"
+                                  value={vals.early_data_header ?? ''}
+                                  onChange={(e) => setField('early_data_header', e.target.value)}
+                                />
+                              </FormFieldItem>
+                            </>
+                          )}
+                        </>
+                      )}
+                      {Object.keys(transportSchemaProps).length > 0 && (
+                        <SchemaFieldList
+                          properties={transportSchemaProps}
+                          value={(rawExtra.transport && typeof rawExtra.transport === 'object' ? rawExtra.transport : {}) as Record<string, unknown>}
+                          onChange={updateRawTransport}
+                          idPrefix="inbound-tr"
+                          onJsonErrorChange={handleSchemaJsonError}
+                        />
+                      )}
+                    </>
+                  )}
 
-          {Object.keys(tlsAdvSchemaProps).length > 0 && (
-            <SchemaFieldList
-              properties={tlsAdvSchemaProps}
-              value={(rawExtra.tls && typeof rawExtra.tls === 'object' ? rawExtra.tls : {}) as Record<string, unknown>}
-              onChange={updateRawTls}
-              idPrefix="inbound-tls"
-              onJsonErrorChange={handleSchemaJsonError}
-            />
-          )}
-          {Object.keys(otherParamsSchemaProps).length > 0 && (
-            <SchemaFieldList
-              properties={otherParamsSchemaProps}
-              value={rawExtra}
-              onChange={updateRawExtra}
-              idPrefix="inbound-other"
-              onJsonErrorChange={handleSchemaJsonError}
-            />
-          )}
+                  {type === 'trojan' && (
+                    <>
+                      <FormFieldItem id={fid('trojan_fallback_server')} label="回落服务器" error={fieldErrors.trojan_fallback_server}>
+                        <Input
+                          id={fid('trojan_fallback_server')}
+                          className="ui-input mono h-9"
+                          value={vals.trojan_fallback_server ?? ''}
+                          onChange={(e) => setField('trojan_fallback_server', e.target.value)}
+                        />
+                      </FormFieldItem>
+                      <FormFieldItem id={fid('trojan_fallback_port')} label="回落端口" error={fieldErrors.trojan_fallback_port}>
+                        <NumberInput
+                          id={fid('trojan_fallback_port')}
+                          min={1}
+                          max={65535}
+                          precision={0}
+                          className="mono"
+                          value={vals.trojan_fallback_port}
+                          onChange={(v) => setField('trojan_fallback_port', v)}
+                        />
+                      </FormFieldItem>
+                    </>
+                  )}
+
+                  {showTLS && (
+                    <>
+                      <FormFieldItem id={fid('tls_mode')} label="TLS 模式" required error={fieldErrors.tls_mode} className="fm-full">
+                        <Segmented
+                          id={fid('tls_mode')}
+                          aria-label="TLS 模式"
+                          value={tlsMode}
+                          options={tlsModeOptions()}
+                          onChange={(v) => setField('tls_mode', v)}
+                        />
+                      </FormFieldItem>
+                      {tlsMode === 'reality' && (
+                        <>
+                          <FormFieldItem
+                            id={fid('reality_handshake_server')}
+                            label="握手域名"
+                            required
+                            error={fieldErrors.reality_handshake_server}
+                          >
+                            <Input
+                              id={fid('reality_handshake_server')}
+                              className="ui-input mono h-9"
+                              value={vals.reality_handshake_server ?? ''}
+                              onChange={(e) => setField('reality_handshake_server', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('reality_handshake_port')} label="握手端口">
+                            <NumberInput
+                              id={fid('reality_handshake_port')}
+                              precision={0}
+                              min={1}
+                              max={65535}
+                              className="mono"
+                              value={vals.reality_handshake_port}
+                              onChange={(v) => setField('reality_handshake_port', v)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('tls_server_name')} label="SNI">
+                            <Input
+                              id={fid('tls_server_name')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_server_name ?? ''}
+                              onChange={(e) => setField('tls_server_name', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem
+                            id={fid('reality_max_time_difference')}
+                            label="时间差限制"
+                            error={fieldErrors.reality_max_time_difference}
+                          >
+                            <Input
+                              id={fid('reality_max_time_difference')}
+                              className="ui-input mono h-9"
+                              value={vals.reality_max_time_difference ?? ''}
+                              onChange={(e) => setField('reality_max_time_difference', e.target.value)}
+                            />
+                          </FormFieldItem>
+                        </>
+                      )}
+                      {tlsMode === 'acme' && (
+                        <>
+                          <FormFieldItem id={fid('acme_domain')} label="ACME 域名" required error={fieldErrors.acme_domain}>
+                            <Input
+                              id={fid('acme_domain')}
+                              className="ui-input mono h-9"
+                              value={vals.acme_domain ?? ''}
+                              onChange={(e) => setField('acme_domain', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('acme_email')} label="ACME 邮箱">
+                            <Input
+                              id={fid('acme_email')}
+                              className="ui-input h-9"
+                              value={vals.acme_email ?? ''}
+                              onChange={(e) => setField('acme_email', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('tls_alpn')} label="ALPN" className="fm-full">
+                            <Input
+                              id={fid('tls_alpn')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_alpn ?? ''}
+                              onChange={(e) => setField('tls_alpn', e.target.value)}
+                            />
+                          </FormFieldItem>
+                        </>
+                      )}
+                      {tlsMode === 'tls' && (
+                        <>
+                          <FormFieldItem
+                            id={fid('tls_cert_path')}
+                            label="证书路径"
+                            required={!hasInlineCert}
+                            error={fieldErrors.tls_cert_path}
+                          >
+                            <Input
+                              id={fid('tls_cert_path')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_cert_path ?? ''}
+                              onChange={(e) => setField('tls_cert_path', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem
+                            id={fid('tls_key_path')}
+                            label="私钥路径"
+                            required={!hasInlineCert}
+                            error={fieldErrors.tls_key_path}
+                          >
+                            <Input
+                              id={fid('tls_key_path')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_key_path ?? ''}
+                              onChange={(e) => setField('tls_key_path', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('tls_server_name')} label="SNI">
+                            <Input
+                              id={fid('tls_server_name')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_server_name ?? ''}
+                              onChange={(e) => setField('tls_server_name', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('tls_alpn')} label="ALPN">
+                            <Input
+                              id={fid('tls_alpn')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_alpn ?? ''}
+                              onChange={(e) => setField('tls_alpn', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <div className="fm-switches">
+                            <SwitchFieldRow
+                              id={fid('tls_insecure')}
+                              label="客户端跳过证书校验"
+                              checked={!!vals.tls_insecure}
+                              onCheckedChange={(checked) => setField('tls_insecure', checked)}
+                            />
+                          </div>
+                        </>
+                      )}
+                      {tlsMode === 'self' && (
+                        <>
+                          <FormFieldItem id={fid('tls_server_name')} label="SNI">
+                            <Input
+                              id={fid('tls_server_name')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_server_name ?? ''}
+                              onChange={(e) => setField('tls_server_name', e.target.value)}
+                            />
+                          </FormFieldItem>
+                          <FormFieldItem id={fid('tls_alpn')} label="ALPN">
+                            <Input
+                              id={fid('tls_alpn')}
+                              className="ui-input mono h-9"
+                              value={vals.tls_alpn ?? ''}
+                              onChange={(e) => setField('tls_alpn', e.target.value)}
+                            />
+                          </FormFieldItem>
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  {showTLSFingerprint && (
+                    <FormFieldItem id={fid('tls_fingerprint')} label="订阅 uTLS 指纹" className="fm-full">
+                      <FormSelect
+                        id={fid('tls_fingerprint')}
+                        allowClear
+                        value={vals.tls_fingerprint}
+                        options={['chrome', 'firefox', 'safari', 'ios', 'random', 'randomized'].map((v) => ({ value: v, label: v }))}
+                        onChange={(v) => setField('tls_fingerprint', v)}
+                      />
+                    </FormFieldItem>
+                  )}
+                  {(type === 'vless' || type === 'anytls') && (
+                    <div className="fm-switches">
+                      {type === 'vless' && (
+                        <SwitchFieldRow
+                          id={fid('packet_encoding')}
+                          label="订阅 UDP xudp"
+                          checked={!vals.packet_encoding || vals.packet_encoding === 'xudp'}
+                          onCheckedChange={(checked) => setField('packet_encoding', checked ? 'xudp' : 'none')}
+                        />
+                      )}
+                      {type === 'anytls' && (
+                        <SwitchFieldRow
+                          id={fid('anytls_udp_over_stream')}
+                          label="订阅 UDP over Stream"
+                          checked={!!vals.anytls_udp_over_stream}
+                          onCheckedChange={(checked) => setField('anytls_udp_over_stream', checked)}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {Object.keys(tlsAdvSchemaProps).length > 0 && (
+                    <SchemaFieldList
+                      properties={tlsAdvSchemaProps}
+                      value={(rawExtra.tls && typeof rawExtra.tls === 'object' ? rawExtra.tls : {}) as Record<string, unknown>}
+                      onChange={updateRawTls}
+                      idPrefix="inbound-tls"
+                      onJsonErrorChange={handleSchemaJsonError}
+                    />
+                  )}
+                  {Object.keys(otherParamsSchemaProps).length > 0 && (
+                    <SchemaFieldList
+                      properties={otherParamsSchemaProps}
+                      value={rawExtra}
+                      onChange={updateRawExtra}
+                      idPrefix="inbound-other"
+                      onJsonErrorChange={handleSchemaJsonError}
+                    />
+                  )}
+                </div>
+              </form>
+            )}
+          </fieldset>
         </div>
-      </Form>
-      )}
-      </fieldset>
-    </Modal>
+        <footer className="ui-modal-footer">
+          <Button type="button" variant="outline" disabled={submitting} onClick={onClose}>
+            取消
+          </Button>
+          <Button type="button" loading={submitting} onClick={() => void submit()}>
+            保存
+          </Button>
+        </footer>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -1505,7 +2153,10 @@ export function FormGroup({ title, extra, panel, children }: {
 
 // Validation failed: bring the first invalid field into view inside the
 // scrolling modal body.
-export function scrollToFirstError(form: FormInstance, err: unknown) {
+export function scrollToFirstError(
+  form: { scrollToField: (name: (string | number)[], options?: ScrollIntoViewOptions) => void },
+  err: unknown,
+) {
   const name = (err as { errorFields?: { name: (string | number)[] }[] })?.errorFields?.[0]?.name
   if (name) {
     // Fields remain mounted inside collapsed sections. Reveal them before

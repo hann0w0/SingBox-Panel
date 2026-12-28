@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { FormInstance } from '../../../components/kit'
 import type { Inbound } from '../../../lib/types'
 import { assembleSettings, scrollToFirstError, toForm, validateDuration } from './InboundForm'
 
@@ -151,7 +150,7 @@ describe('REALITY settings round trip', () => {
 describe('scrollToFirstError', () => {
   it('scrolls the first invalid field into view instead of switching tabs', () => {
     const scrollToField = vi.fn()
-    const form = { scrollToField } as unknown as FormInstance
+    const form = { scrollToField }
     scrollToFirstError(form, { errorFields: [{ name: ['reality_handshake_server'], errors: ['x'] }, { name: ['acme_domain'], errors: ['y'] }] })
     expect(scrollToField).toHaveBeenCalledTimes(1)
     expect(scrollToField).toHaveBeenCalledWith(['reality_handshake_server'], expect.objectContaining({ block: 'center' }))
@@ -162,14 +161,14 @@ describe('scrollToFirstError', () => {
     group.className = 'fm-group'
     document.body.append(group)
     const scrollToField = vi.fn(() => expect(group.open).toBe(true))
-    scrollToFirstError({ scrollToField } as unknown as FormInstance, { errorFields: [{ name: ['uuid'] }] })
+    scrollToFirstError({ scrollToField }, { errorFields: [{ name: ['uuid'] }] })
     expect(scrollToField).toHaveBeenCalledOnce()
     group.remove()
   })
 
   it('ignores non-validation errors', () => {
     const scrollToField = vi.fn()
-    scrollToFirstError({ scrollToField } as unknown as FormInstance, new Error('network'))
+    scrollToFirstError({ scrollToField }, new Error('network'))
     expect(scrollToField).not.toHaveBeenCalled()
   })
 })

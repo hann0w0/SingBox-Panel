@@ -9,9 +9,26 @@ import type { AdminPrivateOutbound, SubscriptionSyncResult, UserForward } from '
 import { RequestState } from '../../../components/RequestState'
 import { useAuth } from '../../../lib/store'
 import type { User } from '../../../lib/types'
-import { Button, Modal, message } from '../../../components/kit'
-import { Section } from '../../../components/kit/Page'
-import { MODAL_SM } from '../../../components/kit/modal'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../../components/ui/alert-dialog'
+import { Button } from '../../../components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog'
+import { message } from '../../../components/ui/toast'
+import { Section } from '../../../components/PageShell'
 import { UserAccessEditor } from '../access/Access'
 import { SubscriptionLinks } from '../../user/SubscriptionLinks'
 import { SubscriptionSyncStatus } from '../../user/SubscriptionSyncStatus'
@@ -19,6 +36,12 @@ import { SubscriptionHistory } from './UserDialogs'
 import { TrafficQuotaBar } from '../../../components/TrafficQuotaBar'
 import { showConfigApplyResult } from '../../../lib/configApply'
 import '../../../styles/users.css'
+
+type ConfirmAction =
+  | { kind: 'reset-sub' }
+  | { kind: 'reset-quota' }
+  | { kind: 'delete-forward'; forward: UserForward }
+  | { kind: 'delete-outbound'; outbound: AdminPrivateOutbound }
 
 function Detail({ id }: { id: number }) {
   const currentUser = useAuth((state) => state.user)
@@ -35,6 +58,8 @@ function Detail({ id }: { id: number }) {
   const [outbounds, setOutbounds] = useState<AdminPrivateOutbound[]>([])
   const [forwards, setForwards] = useState<UserForward[]>([])
   const [fwdSeq, setFwdSeq] = useState(0)
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
 
   const blocker = useBlocker(draft.dirty || draft.saving)
   useBeforeUnload(useCallback((event) => {
@@ -75,56 +100,78 @@ function Detail({ id }: { id: number }) {
     return () => controller.abort()
   }, [id, data, syncSeq, fwdSeq])
 
-  const resetOwnSubscription = () => Modal.confirm({
-    title: '重置订阅链接？', content: '旧链接将立即失效，并更换你在多用户节点上的连接凭证。旧节点配置在同步后失效；离线节点将在重连后同步，请更新客户端订阅。', okText: '重置', okType: 'danger',
-    onOk: async () => {
-      const result = await resetSub()
-      setData((current) => current ? { ...current, subscription_url: result.subscription_url } : current)
-      setResetSync(result.sync)
-      setSyncSeq((n) => n + 1)
-      message.success('订阅链接已重置，请更新客户端订阅')
-    },
-  })
   const savedAccount = (user: User) => {
     setData((current) => current ? { ...current, user: { ...current.user, ...user, traffic_quota: user.traffic_quota ?? null } } : current)
     setSyncSeq((n) => n + 1)
     if (currentUser?.id === user.id) useAuth.getState().setUser(user)
   }
-  const resetQuotaUsage = () => Modal.confirm({
-    title: '重置当期流量？',
-    content: '将把此用户当前周期的已用流量清零，若此前因超额停用节点凭证，将立即恢复。',
-    okText: '重置',
-    onOk: async () => {
-      const updated = await resetUserTraffic(id)
-      savedAccount(updated)
-      message.success('已重置当期流量')
-    },
-  })
 
-  const removeForward = (f: UserForward) => Modal.confirm({
-    title: '删除转发',
-    content: `确认删除「${f.node_name || `${f.server_name} → ${f.outbound_tag}`}」？`,
-    okText: '删除',
-    okType: 'danger',
-    onOk: async () => {
-      const res = await deleteAdminUserForward(id, f.id)
-      showConfigApplyResult(res)
-      setFwdSeq((n) => n + 1)
-      setSyncSeq((n) => n + 1)
-    },
-  })
+  const resetOwnSubscription = () => setConfirmAction({ kind: 'reset-sub' })
+  const resetQuotaUsage = () => setConfirmAction({ kind: 'reset-quota' })
+  const removeForward = (forward: UserForward) => setConfirmAction({ kind: 'delete-forward', forward })
+  const removeOutbound = (outbound: AdminPrivateOutbound) => setConfirmAction({ kind: 'delete-outbound', outbound })
 
-  const removeOutbound = (ob: AdminPrivateOutbound) => Modal.confirm({
-    title: '删除落地节点',
-    content: `确认删除私有落地 #${ob.id}？`,
-    okText: '删除',
-    okType: 'danger',
-    onOk: async () => {
-      await deleteAdminUserOutbound(id, ob.id)
-      message.success('已删除落地节点')
-      setFwdSeq((n) => n + 1)
-    },
-  })
+  const confirmMeta = confirmAction
+    ? confirmAction.kind === 'reset-sub'
+      ? {
+          title: '重置订阅链接？',
+          description: '旧链接将立即失效，并更换你在多用户节点上的连接凭证。旧节点配置在同步后失效；离线节点将在重连后同步，请更新客户端订阅。',
+          okText: '重置',
+          danger: true,
+        }
+      : confirmAction.kind === 'reset-quota'
+        ? {
+            title: '重置当期流量？',
+            description: '将把此用户当前周期的已用流量清零，若此前因超额停用节点凭证，将立即恢复。',
+            okText: '重置',
+            danger: false,
+          }
+        : confirmAction.kind === 'delete-forward'
+          ? {
+              title: '删除转发',
+              description: `确认删除「${confirmAction.forward.node_name || `${confirmAction.forward.server_name} → ${confirmAction.forward.outbound_tag}`}」？`,
+              okText: '删除',
+              danger: true,
+            }
+          : {
+              title: '删除落地节点',
+              description: `确认删除私有落地 #${confirmAction.outbound.id}？`,
+              okText: '删除',
+              danger: true,
+            }
+    : null
+
+  const runConfirm = async () => {
+    if (!confirmAction) return
+    setConfirmBusy(true)
+    try {
+      if (confirmAction.kind === 'reset-sub') {
+        const result = await resetSub()
+        setData((current) => current ? { ...current, subscription_url: result.subscription_url } : current)
+        setResetSync(result.sync)
+        setSyncSeq((n) => n + 1)
+        message.success('订阅链接已重置，请更新客户端订阅')
+      } else if (confirmAction.kind === 'reset-quota') {
+        const updated = await resetUserTraffic(id)
+        savedAccount(updated)
+        message.success('已重置当期流量')
+      } else if (confirmAction.kind === 'delete-forward') {
+        const res = await deleteAdminUserForward(id, confirmAction.forward.id)
+        showConfigApplyResult(res)
+        setFwdSeq((n) => n + 1)
+        setSyncSeq((n) => n + 1)
+      } else {
+        await deleteAdminUserOutbound(id, confirmAction.outbound.id)
+        message.success('已删除落地节点')
+        setFwdSeq((n) => n + 1)
+      }
+      setConfirmAction(null)
+    } catch (e) {
+      message.error(errMsg(e))
+    } finally {
+      setConfirmBusy(false)
+    }
+  }
 
   const statusAlerts = data ? [
     !data.user.enabled ? { text: '该账号已停用', tone: 'warn' } : null,
@@ -143,7 +190,7 @@ function Detail({ id }: { id: number }) {
           </div>
         )}
         {data.user.traffic_quota && (
-          <Section title="流量限额" actions={<Button size="small" onClick={resetQuotaUsage}>重置用量</Button>}>
+          <Section title="流量限额" actions={<Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={resetQuotaUsage}>重置用量</Button>}>
             <div className="ui-card quota-card">
               <TrafficQuotaBar quota={data.user.traffic_quota} />
             </div>
@@ -151,7 +198,7 @@ function Detail({ id }: { id: number }) {
         )}
         <Section
           title="订阅链接"
-          actions={currentUser?.id === id ? <Button size="small" onClick={resetOwnSubscription}>重置链接</Button> : undefined}
+          actions={currentUser?.id === id ? <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={resetOwnSubscription}>重置链接</Button> : undefined}
         >
           <SubscriptionLinks url={data.subscription_url} pending={draft.dirty} />
           <SubscriptionSyncStatus
@@ -164,8 +211,8 @@ function Detail({ id }: { id: number }) {
           title="节点列表"
           actions={
             <>
-              <Button size="small" onClick={() => setHistoryOpen(true)}>使用记录</Button>
-              <Button size="small" disabled={draft.saving} onClick={() => setAssignOpen(true)}>分配节点</Button>
+              <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => setHistoryOpen(true)}>使用记录</Button>
+              <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={draft.saving} onClick={() => setAssignOpen(true)}>分配节点</Button>
             </>
           }
         >
@@ -183,13 +230,48 @@ function Detail({ id }: { id: number }) {
         <SubscriptionHistory user={data.user} open={historyOpen} onClose={() => setHistoryOpen(false)} />
       </>}
     </RequestState>
-    <Modal open={blocker.state === 'blocked'} title={draft.saving ? '正在保存更改' : '放弃未保存的更改？'} width={MODAL_SM}
-      onCancel={() => blocker.state === 'blocked' && blocker.reset()} footer={<>
-        <Button onClick={() => blocker.state === 'blocked' && blocker.reset()}>继续编辑</Button>
-        <Button danger disabled={draft.saving} onClick={() => blocker.state === 'blocked' && blocker.proceed()}>放弃并离开</Button>
-      </>}>
-      {draft.saving ? '请等待保存完成后再离开，避免丢失操作结果。' : '离开会丢弃本次节点分配、排序和名称更改。'}
-    </Modal>
+    <AlertDialog open={!!confirmAction} onOpenChange={(open) => { if (!open && !confirmBusy) setConfirmAction(null) }}>
+      <AlertDialogContent className="rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] sm:max-w-[420px]">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="text-[15px] font-semibold">{confirmMeta?.title}</AlertDialogTitle>
+          <AlertDialogDescription>{confirmMeta?.description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel className="h-[34px] px-3.5 text-[13px]" disabled={confirmBusy}>取消</AlertDialogCancel>
+          <AlertDialogAction
+            variant={confirmMeta?.danger ? 'destructive' : 'default'}
+            className="h-[34px] px-3.5 text-[13px]"
+            disabled={confirmBusy}
+            onClick={(e) => {
+              e.preventDefault()
+              void runConfirm()
+            }}
+          >
+            {confirmMeta?.okText}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <Dialog open={blocker.state === 'blocked'} onOpenChange={(open) => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
+      <DialogContent className="gap-4 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle className="text-[15px] font-semibold">
+            {draft.saving ? '正在保存更改' : '放弃未保存的更改？'}
+          </DialogTitle>
+        </DialogHeader>
+        <p className="text-[13px] text-[var(--console-muted)]">
+          {draft.saving ? '请等待保存完成后再离开，避免丢失操作结果。' : '离开会丢弃本次节点分配、排序和名称更改。'}
+        </p>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" className="h-[34px] px-3.5 text-[13px]" onClick={() => blocker.state === 'blocked' && blocker.reset()}>
+            继续编辑
+          </Button>
+          <Button variant="destructive" className="h-[34px] px-3.5 text-[13px]" disabled={draft.saving} onClick={() => blocker.state === 'blocked' && blocker.proceed()}>
+            放弃并离开
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 }
 

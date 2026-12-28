@@ -14,13 +14,13 @@
   width: 680px;
   max-height: min(calc(88 * var(--dvh)), 840px);
   border-color: var(--inbound-line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--app-radius);
   background: var(--inbound-bg);
   color: var(--inbound-ink);
 }
 
 .ui-modal.inbound-compact .ui-modal-header {
-  padding: 18px 48px 16px 24px;
+  padding: 20px 48px 0 24px;
 }
 
 .ui-modal.inbound-compact .ui-modal-title {
@@ -30,16 +30,16 @@
 }
 
 .ui-modal.inbound-compact .ui-modal-body {
-  padding: 20px 24px 24px;
+  padding: 12px 24px 16px;
   background: var(--inbound-bg);
 }
 
 .ui-modal.inbound-compact:has(.ui-modal-footer) .ui-modal-body {
-  padding-bottom: 24px;
+  padding-bottom: 12px;
 }
 
 .ui-modal.inbound-compact .ui-modal-footer {
-  padding: 14px 24px;
+  padding: 12px 24px 20px;
   background: transparent;
 }
 

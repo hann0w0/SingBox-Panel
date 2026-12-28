@@ -1,12 +1,16 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Button } from '../../../components/ui/button'
+import { Checkbox } from '../../../components/ui/checkbox'
 import {
-  Button,
-  Checkbox,
-  Input,
-  Modal,
-  message,
-} from '../../../components/kit'
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog'
+import { Input } from '../../../components/ui/input'
+import { message } from '../../../components/ui/toast'
 import {
   ChevronDown,
   ChevronRight,
@@ -15,6 +19,7 @@ import {
   RotateCcw,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react'
 import {
   errMsg,
@@ -29,8 +34,7 @@ import { nodeTypeLabel, protocolOf } from './nodeLabels'
 import { formatProtocolShortLabel } from '../../../lib/protocols'
 import { formatHostPort, inboundConnectionHost, inboundConnectionPort } from '../../../lib/nodeAddress'
 import { RequestState } from '../../../components/RequestState'
-import { Pills } from '../../../components/kit/Page'
-import { MODAL_LG, MODAL_SM } from '../../../components/kit/modal'
+import { Pills } from '../../../components/PageShell'
 import '../../../styles/users.css'
 
 // ======================= 节点分配 =======================
@@ -74,19 +78,24 @@ const AccessItem = memo(function AccessItem({ item, checked, disabled, onToggle 
 }) {
   const statusId = useId()
   return (
-    <Checkbox
-      className={`um-access-chip${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}`}
+    <label
+      className={`ui-checkbox-wrapper um-access-chip${checked ? ' ui-checkbox-wrapper-checked checked' : ''}${disabled ? ' disabled' : ''}`}
       title={item.detail}
-      aria-label={`分配 ${item.name}`}
-      aria-describedby={item.enabled ? undefined : statusId}
-      checked={checked}
-      disabled={disabled}
-      onChange={(event) => onToggle(item, event.target.checked)}
     >
-      <span className="um-access-chip-name">{item.name}</span>
-      <span className="um-access-chip-proto">{nodeTypeLabel[item.protocol] || item.protocol || '-'}</span>
-      {!item.enabled ? <span id={statusId} className="um-access-node-off">停用</span> : null}
-    </Checkbox>
+      <Checkbox
+        className="ui-checkbox"
+        aria-label={`分配 ${item.name}`}
+        aria-describedby={item.enabled ? undefined : statusId}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={(value) => onToggle(item, value === true)}
+      />
+      <span>
+        <span className="um-access-chip-name">{item.name}</span>
+        <span className="um-access-chip-proto">{nodeTypeLabel[item.protocol] || item.protocol || '-'}</span>
+        {!item.enabled ? <span id={statusId} className="um-access-node-off">停用</span> : null}
+      </span>
+    </label>
   )
 })
 
@@ -527,13 +536,14 @@ export function UserAccessEditor({
             {expanded ? <ChevronDown /> : <ChevronRight />}
           </button>
           <Checkbox
+            className="ui-checkbox"
             aria-label={`选择 ${group.label} 全部节点`}
-            checked={groupSelectedCount === group.items.length && group.items.length > 0}
-            indeterminate={groupSelectedCount > 0 && groupSelectedCount < group.items.length}
+            checked={groupSelectedCount === group.items.length && group.items.length > 0 ? true : groupSelectedCount > 0 ? 'indeterminate' : false}
             disabled={saving}
-            onChange={(event) => {
-              setIDs('managed', kinds.managed, event.target.checked)
-              setIDs('custom', kinds.custom, event.target.checked)
+            onCheckedChange={(value) => {
+              const next = value === true
+              setIDs('managed', kinds.managed, next)
+              setIDs('custom', kinds.custom, next)
             }}
           />
           <strong>{group.label === '未分组' ? <span className="um-access-group-unnamed">{group.label}</span> : group.label}</strong>
@@ -748,25 +758,27 @@ export function UserAccessEditor({
                     </td>
                     <td className="col-ops is-center">
                       <Button
-                        size="small"
-                        type="text"
-                        className="um-node-mobile-rename"
-                        icon={<Pencil />}
+                        size="icon-sm"
+                        variant="ghost"
+                        className="um-node-mobile-rename size-7 text-[var(--console-muted)] hover:text-[var(--console-ink)]"
                         title="重命名"
                         aria-label={`重命名 ${defaultName}`}
                         disabled={saving}
                         onClick={() => setMobileRename({ key, defaultName, value: orderItem.custom_name ?? '' })}
-                      />
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
                       <Button
-                        size="small"
-                        type="text"
-                        className="um-node-delete-btn"
-                        icon={<Trash2 />}
+                        size="icon-sm"
+                        variant="ghost"
+                        className="um-node-delete-btn size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
                         title="取消分配"
                         aria-label={`移除 ${defaultName}`}
                         disabled={saving}
                         onClick={() => setIDs(orderItem.node_type, [orderItem.node_id], false)}
-                      />
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     </td>
                   </tr>
                 )
@@ -803,14 +815,15 @@ export function UserAccessEditor({
                     <td className="col-ops is-center">
                       {onDeleteForward && (
                         <Button
-                          size="small"
-                          type="text"
-                          className="um-node-delete-btn"
-                          icon={<Trash2 />}
+                          size="icon-sm"
+                          variant="ghost"
+                          className="um-node-delete-btn size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
                           title="删除转发"
                           aria-label={`删除转发 ${f.node_name || f.id}`}
                           onClick={() => onDeleteForward(f)}
-                        />
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
                       )}
                     </td>
                   </tr>
@@ -838,14 +851,15 @@ export function UserAccessEditor({
                   <td className="col-ops is-center">
                     {onDeleteOutbound && (
                       <Button
-                        size="small"
-                        type="text"
-                        className="um-node-delete-btn"
-                        icon={<Trash2 />}
+                        size="icon-sm"
+                        variant="ghost"
+                        className="um-node-delete-btn size-7 text-[var(--console-muted)] hover:text-[var(--console-error)]"
                         title="删除落地节点"
                         aria-label={`删除私有出站 #${ob.id}`}
                         onClick={() => onDeleteOutbound(ob)}
-                      />
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -869,79 +883,98 @@ export function UserAccessEditor({
           <footer ref={footerRef} className="um-access-footer um-access-page-footer">
             <span className="is-dirty" role="status">有未保存更改</span>
             <div className="um-access-footer-actions">
-              <Button size="small" icon={<Undo2 />} disabled={saving} onClick={discardChanges}>撤销</Button>
-              <Button size="small" type="primary" loading={saving} disabled={accessLoading || !accessLoaded} onClick={() => void save()}>保存更改</Button>
+              <Button size="sm" variant="outline" className="h-[30px] gap-1.5 text-xs" disabled={saving} onClick={discardChanges}>
+                <Undo2 className="size-3.5" />
+                撤销
+              </Button>
+              <Button size="sm" className="h-[30px] text-xs" loading={saving} disabled={accessLoading || !accessLoaded} onClick={() => void save()}>
+                保存更改
+              </Button>
             </div>
           </footer>
         )}
       </RequestState>
 
-      <Modal
-        title="分配节点"
-        width={MODAL_LG}
-        open={assignOpen}
-        onCancel={() => onAssignClose?.()}
-        footer={
-          <div className="um-assign-modal-foot">
-            <span className="muted">已选 {nodeOrder.length} 个节点</span>
-            <Button type="primary" onClick={() => onAssignClose?.()}>完成</Button>
-          </div>
-        }
-      >
-        <div className="um-assign-modal-content">
-          <Pills
-            label="节点来源"
-            active={activeNodeTab}
-            onChange={(key) => setActiveNodeTab(key as 'managed' | 'custom')}
-            items={[
-              { key: 'managed', label: '面板节点', count: managedCount },
-              { key: 'custom', label: '外部节点', count: customCount },
-            ]}
-            actions={allGroupKeys.length > 1 ? (
-              <Button size="small" type="text" icon={allCollapsed ? <ChevronDown /> : <ChevronRight />} onClick={toggleAllGroups}>
-                {allCollapsed ? '全部展开' : '全部收起'}
-              </Button>
-            ) : null}
-          />
-          {activeGroups.length === 0 ? (
-            <div className="ui-empty">{allNodeGroups.length === 0 ? '暂无可分配节点' : activeNodeTab === 'managed' ? '暂无面板节点' : '暂无外部节点'}</div>
-          ) : (
-            <div className="um-access-modal-body um-assign-modal-scroll">{renderGroupSections(activeGroups)}</div>
-          )}
-        </div>
-      </Modal>
-
-      <Modal
-        title="重命名节点"
-        width={MODAL_SM}
-        open={Boolean(mobileRename)}
-        onCancel={() => setMobileRename(null)}
-        onOk={submitMobileRename}
-        okText="确定"
-        cancelText="取消"
-      >
-        {mobileRename && (
-          <div className="um-rename-modal-body">
-            <Input
-              autoFocus
-              allowClear
-              placeholder={mobileRename.defaultName}
-              aria-label={`自定义 ${mobileRename.defaultName} 的节点名称`}
-              value={mobileRename.value}
-              maxLength={128}
-              onChange={(event) => setMobileRename({ ...mobileRename, value: event.target.value })}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  submitMobileRename()
-                }
-              }}
+      <Dialog open={assignOpen} onOpenChange={(open) => { if (!open) onAssignClose?.() }}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[760px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">分配节点</DialogTitle>
+          </DialogHeader>
+          <div className="um-assign-modal-content">
+            <Pills
+              label="节点来源"
+              active={activeNodeTab}
+              onChange={(key) => setActiveNodeTab(key as 'managed' | 'custom')}
+              items={[
+                { key: 'managed', label: '面板节点', count: managedCount },
+                { key: 'custom', label: '外部节点', count: customCount },
+              ]}
+              actions={allGroupKeys.length > 1 ? (
+                <Button size="sm" variant="ghost" className="h-7 gap-1 px-2 text-xs" onClick={toggleAllGroups}>
+                  {allCollapsed ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                  {allCollapsed ? '全部展开' : '全部收起'}
+                </Button>
+              ) : null}
             />
-            <div className="um-rename-modal-hint">默认名称：{mobileRename.defaultName}</div>
+            {activeGroups.length === 0 ? (
+              <div className="ui-empty">{allNodeGroups.length === 0 ? '暂无可分配节点' : activeNodeTab === 'managed' ? '暂无面板节点' : '暂无外部节点'}</div>
+            ) : (
+              <div className="um-access-modal-body um-assign-modal-scroll">{renderGroupSections(activeGroups)}</div>
+            )}
           </div>
-        )}
-      </Modal>
+          <DialogFooter>
+            <div className="um-assign-modal-foot w-full">
+              <span className="muted">已选 {nodeOrder.length} 个节点</span>
+              <Button className="h-[34px] px-4 text-[13px]" onClick={() => onAssignClose?.()}>完成</Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(mobileRename)} onOpenChange={(open) => { if (!open) setMobileRename(null) }}>
+        <DialogContent className="gap-5 rounded-[var(--app-radius)] border-[var(--console-border)] bg-[var(--console-container)] p-6 sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px] font-semibold">重命名节点</DialogTitle>
+          </DialogHeader>
+          {mobileRename && (
+            <div className="um-rename-modal-body">
+              <span className="ui-input-affix-wrapper">
+                <Input
+                  autoFocus
+                  className="ui-input h-auto border-0 bg-transparent shadow-none focus-visible:ring-0"
+                  placeholder={mobileRename.defaultName}
+                  aria-label={`自定义 ${mobileRename.defaultName} 的节点名称`}
+                  value={mobileRename.value}
+                  maxLength={128}
+                  onChange={(event) => setMobileRename({ ...mobileRename, value: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      submitMobileRename()
+                    }
+                  }}
+                />
+                {mobileRename.value ? (
+                  <button
+                    type="button"
+                    aria-label="清空"
+                    className="ui-input-clear"
+                    onClick={() => setMobileRename({ ...mobileRename, value: '' })}
+                  >
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </span>
+              <div className="um-rename-modal-hint">默认名称：{mobileRename.defaultName}</div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" className="h-[34px] px-3 text-[13px]" onClick={() => setMobileRename(null)}>取消</Button>
+            <Button className="h-[34px] px-4 text-[13px]" onClick={submitMobileRename}>确定</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <span id="access-sort-help" className="sr-only">使用上方向键或下方向键调整节点顺序</span>
       <div className="sr-only" aria-live="polite" aria-atomic="true">{sortAnnouncement}</div>

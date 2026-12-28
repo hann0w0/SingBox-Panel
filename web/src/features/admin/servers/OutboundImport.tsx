@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { Textarea as TextareaPrimitive } from '@/components/ui/textarea'
-import { Button as ShadcnButton } from '@/components/ui/button'
-import { Alert, Button, Form, Input, Space } from '../../../components/kit'
+import { Alert } from '../../../components/ui/alert'
+import { Button } from '../../../components/ui/button'
+import { Input } from '../../../components/ui/input'
+import { Label } from '../../../components/ui/label'
+import { Textarea } from '../../../components/ui/textarea'
 import { createOutbound, errMsg, listOutboundSources, previewOutboundImport } from '../../../lib/api'
 import type { OutboundBody, OutboundSource, OutboundSourceKind } from '../../../lib/api'
 import { showConfigApplyResult } from '../../../lib/configApply'
@@ -23,8 +25,8 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
   formId?: string
   onReadyChange?: (ready: boolean) => void
 }) {
-  const [form] = Form.useForm<{ tag: string }>()
-  const watchedTag = Form.useWatch('tag', form) ?? ''
+  const [tag, setTag] = useState('')
+  const [tagError, setTagError] = useState('')
   const [sources, setSources] = useState<OutboundSource[]>([])
   const [sourcesLoading, setSourcesLoading] = useState(false)
   const [sourcesError, setSourcesError] = useState('')
@@ -87,7 +89,8 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
     setParsing(false)
     setPreview(null)
     setPreviewSource(null)
-    form.setFieldValue('tag', '')
+    setTag('')
+    setTagError('')
     setError('')
   }
 
@@ -100,7 +103,8 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
       const result = await previewOutboundImport(serverId, body, controller.signal)
       if (controller.signal.aborted) return
       setPreview(result)
-      form.setFieldValue('tag', result.tag)
+      setTag(result.tag)
+      setTagError('')
       setPreviewSource('source_kind' in body ? { kind: body.source_kind, id: body.source_id } : null)
     } catch (e) {
       if (!controller.signal.aborted) setError(errMsg(e))
@@ -115,9 +119,13 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
     void parse({ source_kind: source.kind, source_id: source.id })
   }
 
-  const save = async (submitted?: { tag?: string }) => {
-    const trimmedTag = String(submitted?.tag ?? form.getFieldValue('tag') ?? '').trim()
-    if (!preview || !trimmedTag || saveLock.current) return
+  const save = async () => {
+    const trimmedTag = tag.trim()
+    if (!trimmedTag) {
+      setTagError('请输入出站标签')
+      return
+    }
+    if (!preview || saveLock.current) return
     const savingSession = session.current
     saveLock.current = true
     setSaving(true)
@@ -148,7 +156,7 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
     }
   }
 
-  const canSave = !!preview && !!watchedTag.trim() && !parsing
+  const canSave = !!preview && !!tag.trim() && !parsing
   useEffect(() => { onReadyChange?.(canSave) }, [canSave, onReadyChange])
 
   const panelSources = useMemo(() => sources.filter((s) => s.kind === 'inbound'), [sources])
@@ -165,20 +173,37 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
     return out
   }, [modeSources])
   const settings = preview?.settings
+
   return (
-    <Form form={form} id={formId} layout="vertical" className="fm-form fm-import-form" onFinish={save}>
+    <form
+      id={formId}
+      className="fm-form fm-import-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
       {mode === 'uri' ? (
         <div className="flex flex-col">
           <div className="flex h-[264px] flex-col gap-2 rounded-lg border bg-background p-2">
-            <TextareaPrimitive
+            <Textarea
               aria-label="节点 URI"
-             
               className="mono min-h-0 flex-1 resize-none border-0 shadow-none focus-visible:ring-0"
               value={uri}
               disabled={saving}
               onChange={(e) => { invalidate(); setURI(e.target.value) }}
             />
-            <Button type="default" size="small" className="self-start" loading={parsing} disabled={!uri.trim() || saving} onClick={() => void parse({ uri: uri.trim() })}>解析链接</Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              loading={parsing}
+              disabled={!uri.trim() || saving}
+              onClick={() => void parse({ uri: uri.trim() })}
+            >
+              解析链接
+            </Button>
           </div>
         </div>
       ) : (
@@ -218,7 +243,7 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
                       {group.options.map((source) => {
                         const active = !source.disabled && sourceId === source.id
                         return (
-                          <ShadcnButton
+                          <Button
                             key={`${source.kind}-${source.id}`}
                             type="button"
                             role="option"
@@ -234,7 +259,7 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
                             <span className="min-w-0 flex-1 truncate text-left text-[13px]">{source.name || `节点 ${source.id}`}</span>
                             {source.type ? <span className="shrink-0 text-[11px] text-muted-foreground">{source.type}</span> : null}
                             {source.disabled ? <span className="shrink-0 text-[11px] text-muted-foreground">不可用</span> : null}
-                          </ShadcnButton>
+                          </Button>
                         )
                       })}
                     </div>
@@ -248,11 +273,11 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
 
       {sourcesError && (
         <div className="mb-4 flex items-center gap-2">
-          <Alert type="error" showIcon message={sourcesError} className="min-w-0 flex-1" />
-          <Button size="small" onClick={retrySources} disabled={sourcesLoading || saving}>重试</Button>
+          <Alert variant="destructive" className="min-w-0 flex-1">{sourcesError}</Alert>
+          <Button type="button" variant="outline" size="sm" onClick={retrySources} disabled={sourcesLoading || saving}>重试</Button>
         </div>
       )}
-      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
+      {error && <Alert variant="destructive" className="mb-4">{error}</Alert>}
       {preview && (
         <>
           <section className="fm-import-preview">
@@ -266,15 +291,28 @@ export function OutboundImport({ serverId, mode, onClose, onSaved, onSavingChang
               {mode !== 'uri' && <div><dt>来源</dt><dd>{mode === 'panel' ? '面板节点' : '外部节点'} · 跟随节点</dd></div>}
             </dl>
           </section>
-          <Form.Item name="tag" label="出站标签" rules={[{ required: true, whitespace: true, message: '请输入出站标签' }]}>
-            <Input aria-label="出站标签" disabled={saving} />
-          </Form.Item>
+          <div className="space-y-1.5">
+            <Label htmlFor="outbound-import-tag">出站标签</Label>
+            <Input
+              id="outbound-import-tag"
+              aria-label="出站标签"
+              value={tag}
+              disabled={saving}
+              onChange={(e) => {
+                setTag(e.target.value)
+                if (tagError) setTagError('')
+              }}
+            />
+            {tagError && <p className="text-xs text-[var(--console-error)]">{tagError}</p>}
+          </div>
         </>
       )}
-      {!formId && <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <Button onClick={onClose} disabled={saving}>取消</Button>
-        <Button type="primary" htmlType="submit" loading={saving} disabled={!canSave}>保存</Button>
-      </Space>}
-    </Form>
+      {!formId && (
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>取消</Button>
+          <Button type="submit" loading={saving} disabled={!canSave}>保存</Button>
+        </div>
+      )}
+    </form>
   )
 }

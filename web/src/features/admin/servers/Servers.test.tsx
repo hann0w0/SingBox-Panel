@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
 import { createServer, deleteServer, getOverview, getServer, getServersMeta, updateServer } from '../../../lib/api'
 import type { Server } from '../../../lib/types'
-import { DialogHost, Modal } from '../../../components/kit/dialogs'
-import { message } from '../../../components/kit/feedback'
+import { message } from '../../../components/ui/toast'
 import Servers from './Servers'
 import { ServerOverviewCard } from './ServerOverviewCard'
 
@@ -46,7 +45,7 @@ beforeEach(() => {
   vi.mocked(updateServer).mockResolvedValue({ ok: true })
   vi.mocked(createServer).mockResolvedValue({ server, install_command: 'install-agent', public_url: '' })
 })
-afterEach(() => { cleanup(); Modal.destroyAll(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('server remarks', () => {
   it('keeps addresses and the retired network popover out of the server list row', async () => {
@@ -185,7 +184,7 @@ describe('server remarks', () => {
   it('shows server deletion failure inline in the confirm dialog without a duplicate toast', async () => {
     const errorToast = vi.spyOn(message, 'error')
     vi.mocked(deleteServer).mockRejectedValueOnce(new Error('删除失败：节点繁忙'))
-    render(<MemoryRouter><Servers /><DialogHost /></MemoryRouter>)
+    render(<MemoryRouter><Servers /></MemoryRouter>)
     await screen.findByText('Frankfurt')
 
     fireEvent.click(screen.getByRole('button', { name: '删除 Frankfurt' }))
@@ -198,7 +197,7 @@ describe('server remarks', () => {
   })
 
   it('offers a direct install command button on offline server rows', async () => {
-    render(<MemoryRouter><Servers /><DialogHost /></MemoryRouter>)
+    render(<MemoryRouter><Servers /></MemoryRouter>)
     await screen.findByText('Frankfurt')
 
     fireEvent.click(screen.getByRole('button', { name: '安装命令 Frankfurt' }))

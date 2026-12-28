@@ -7,8 +7,7 @@ import type { ServerAuthUser } from '../../../lib/api'
 import type { Inbound, Server } from '../../../lib/types'
 import ServerDetail from './ServerDetail'
 import { TooltipProvider } from '../../../components/ui/tooltip'
-import { DialogHost, Modal } from '../../../components/kit/dialogs'
-import { message } from '../../../components/kit/feedback'
+import { message } from '../../../components/ui/toast'
 
 vi.mock('../../../hooks/useSSE', () => ({ useSSE: vi.fn(() => ({ connected: true })) }))
 vi.mock('../../../lib/api', async (original) => ({
@@ -51,7 +50,7 @@ function SwitchServer() {
   const navigate = useNavigate()
   return <button onClick={() => navigate('/admin/servers/2/rules')}>切换服务器</button>
 }
-const mount = (path = '/admin/servers/1/rules') => render(<MemoryRouter initialEntries={[path]}><TooltipProvider><SwitchServer /><Routes><Route path="/admin/servers/:id/:section?" element={<ServerDetail />} /></Routes><DialogHost /></TooltipProvider></MemoryRouter>)
+const mount = (path = '/admin/servers/1/rules') => render(<MemoryRouter initialEntries={[path]}><TooltipProvider><SwitchServer /><Routes><Route path="/admin/servers/:id/:section?" element={<ServerDetail />} /></Routes></TooltipProvider></MemoryRouter>)
 const alice: ServerAuthUser = { id: 1, name: 'alice', auth_user: 'auth-alice' }
 const bob: ServerAuthUser = { id: 2, name: 'bob', auth_user: 'auth-bob' }
 
@@ -67,7 +66,7 @@ beforeEach(() => {
   vi.mocked(listRules).mockResolvedValue([])
   vi.mocked(listServerAuthUsers).mockResolvedValue([bob])
 })
-afterEach(() => { cleanup(); Modal.destroyAll(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('stages inbound toggles and shows the saved state after reloading', async () => {
   const inbound: Inbound = {

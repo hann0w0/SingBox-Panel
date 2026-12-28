@@ -4,7 +4,6 @@ import InboundForm from './InboundForm'
 import { OutboundForm, RuleForm } from './RoutingForms'
 import { createInbound, createOutbound, createRule, updateInbound, updateOutbound, updateRule } from '../../../lib/api'
 import type { Inbound, Outbound, RouteRule } from '../../../lib/types'
-import { Modal } from '../../../components/kit/dialogs'
 
 vi.mock('../../../lib/api', () => ({
   createInbound: vi.fn(),
@@ -51,7 +50,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  Modal.destroyAll()
   vi.unstubAllGlobals()
 })
 

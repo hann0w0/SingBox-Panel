@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Pills } from './Page'
+import { Pills } from './PageShell'
 
 afterEach(cleanup)
 

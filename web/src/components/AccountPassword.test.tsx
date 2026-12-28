@@ -29,8 +29,7 @@ import AppLayout from './Layout'
 import { changeMyPassword, updateUser } from '../lib/api'
 import { useAuth } from '../lib/store'
 import type { User } from '../lib/types'
-import { ToastHost } from './kit/feedback'
-import { Modal } from './kit/dialogs'
+import { ToastHost } from './ui/toast'
 
 const adminUser: User = {
   id: 1,
@@ -66,7 +65,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  Modal.destroyAll()
   useAuth.setState({ token: null, user: null })
   vi.unstubAllGlobals()
 })

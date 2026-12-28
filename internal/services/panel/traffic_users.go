@@ -22,6 +22,69 @@ import (
 // one identity per panel user, so only those are attributed; single-user
 // inbounds stay in their per-port totals.
 
+func queryServerPortUserTotals(db *gorm.DB, serverID uint, start, end time.Time) (map[uint][]trafficPortUser, error) {
+	type aggRow struct {
+		InboundID uint
+		UserID    uint
+		Upload    uint64
+		Download  uint64
+	}
+	var rows []aggRow
+	if err := db.Model(&model.TrafficUserHourly{}).
+		Select("inbound_id, user_id, COALESCE(SUM(upload), 0) AS upload, COALESCE(SUM(download), 0) AS download").
+		Where("server_id = ? AND bucket >= ? AND bucket < ?", serverID, start.UTC().Truncate(time.Hour), end.UTC()).
+		Group("inbound_id, user_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	userIDSet := make(map[uint]struct{}, len(rows))
+	userIDs := make([]uint, 0, len(rows))
+	for _, r := range rows {
+		if _, ok := userIDSet[r.UserID]; !ok {
+			userIDSet[r.UserID] = struct{}{}
+			userIDs = append(userIDs, r.UserID)
+		}
+	}
+	var users []model.User
+	if err := db.Select("id", "email").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	emailByID := make(map[uint]string, len(users))
+	for _, u := range users {
+		emailByID[u.ID] = u.Email
+	}
+	out := make(map[uint][]trafficPortUser)
+	for _, r := range rows {
+		if r.Upload == 0 && r.Download == 0 {
+			continue
+		}
+		email := emailByID[r.UserID]
+		if email == "" {
+			email = fmt.Sprintf("用户 #%d", r.UserID)
+		}
+		out[r.InboundID] = append(out[r.InboundID], trafficPortUser{
+			UserID:   r.UserID,
+			Email:    email,
+			Upload:   r.Upload,
+			Download: r.Download,
+		})
+	}
+	for inboundID := range out {
+		sort.Slice(out[inboundID], func(i, j int) bool {
+			ti := out[inboundID][i].Upload + out[inboundID][i].Download
+			tj := out[inboundID][j].Upload + out[inboundID][j].Download
+			if ti != tj {
+				return ti > tj
+			}
+			return out[inboundID][i].Email < out[inboundID][j].Email
+		})
+	}
+	return out, nil
+}
+
 // lockoutProxyUserName is the placeholder identity of a multi-user inbound
 // without any authorized user (see proxyUsersForInbound).
 const lockoutProxyUserName = "__singbox_panel_disabled__"

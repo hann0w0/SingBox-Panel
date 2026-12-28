@@ -44,7 +44,6 @@ import {
 import type {
   HostTrafficCalcMode,
   Server,
-  TrafficPortSeries,
   TrafficRange,
 } from '../../../lib/types'
 import { copyToClipboard, formatBytes, formatTrafficLimitInput, parseTrafficLimitInput } from '../../../lib/util'
@@ -100,7 +99,14 @@ const PROVIDER_TIMEZONE_OPTIONS: { value: string; label: string; short: string }
   { value: 'Europe/Amsterdam', label: '阿姆斯特丹 (UTC+1)', short: 'UTC+1' },
 ]
 
-type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>
+interface TrafficDetailRow {
+  key: string
+  label: string
+  title: string
+  type: string
+  upload: number
+  download: number
+}
 
 function pct(used: number, total: number): number {
   if (!total || total <= 0) return 0
@@ -370,13 +376,33 @@ export default function ServerHost({
     return '—'
   }, [server.cpu_model, server.cpu_cores])
 
-  const portRows: PortRow[] = useMemo(() => {
+  const detailRows: TrafficDetailRow[] = useMemo(() => {
     if (!portData?.ports) return []
-    return portData.ports
-      .map((p) => ({
-        inbound_id: p.inbound_id, tag: p.tag, port: p.port, type: p.type, upload: p.upload, download: p.download,
-      }))
-      .sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
+    const rows: TrafficDetailRow[] = []
+    for (const p of portData.ports) {
+      if (p.users && p.users.length > 0) {
+        for (const u of p.users) {
+          rows.push({
+            key: `${p.inbound_id}-u-${u.user_id}`,
+            label: u.email,
+            title: `${u.email} · ${p.tag}`,
+            type: p.type,
+            upload: u.upload,
+            download: u.download,
+          })
+        }
+      } else {
+        rows.push({
+          key: `p-${p.inbound_id}`,
+          label: p.tag,
+          title: p.tag,
+          type: p.type,
+          upload: p.upload,
+          download: p.download,
+        })
+      }
+    }
+    return rows.sort((a, b) => (b.upload + b.download) - (a.upload + a.download))
   }, [portData])
   const unattributedUpload = portData?.unattributed_upload ?? 0
   const unattributedDownload = portData?.unattributed_download ?? 0
@@ -783,24 +809,24 @@ export default function ServerHost({
             )}
           </section>
 
-          <section className="sh-card" aria-label="端口流量">
+          <section className="sh-card" aria-label="流量详情">
             <div className="sh-card-head">
               <h3>
-                端口流量
+                流量详情
                 <Popover>
                   <PopoverTrigger asChild>
-                    <button type="button" className="sh-hint-btn" aria-label="端口流量统计口径说明">
+                    <button type="button" className="sh-hint-btn" aria-label="流量详情统计口径说明">
                       <Info className="sh-hint-icon" aria-hidden="true" />
                     </button>
                   </PopoverTrigger>
                   <PopoverContent align="start" side="bottom" className="ui-popover sh-hint-popover">
-                    按 sing-box 代理连接单向（1x）统计；宿主机网卡双向流量约为其 2 倍。
+                    按 sing-box 代理连接单向（1x）统计；宿主机网卡双向流量约为其 2 倍。多用户入站按用户拆分展示。
                   </PopoverContent>
                 </Popover>
               </h3>
               <div className="sh-card-head-ops">
                 <MiniRangeSwitch
-                  label="端口流量时间范围"
+                  label="流量详情时间范围"
                   value={portRange}
                   onChange={setPortRange}
                 />
@@ -808,7 +834,7 @@ export default function ServerHost({
             </div>
             {ports.error ? (
               <RequestState error={ports.error} loading={false} hasData={false} onRetry={ports.refresh}>{null}</RequestState>
-            ) : ports.loading ? <div className="sh-port-empty">加载中…</div> : portRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
+            ) : ports.loading ? <div className="sh-port-empty">加载中…</div> : detailRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
               <div className="sh-port-scroll">
                 <table className="sh-port-table">
                   <thead>
@@ -821,9 +847,9 @@ export default function ServerHost({
                     </tr>
                   </thead>
                   <tbody>
-                    {portRows.map((row) => (
-                      <tr key={row.inbound_id}>
-                        <td className="sh-port-name" title={row.tag}>{row.tag}</td>
+                    {detailRows.map((row) => (
+                      <tr key={row.key}>
+                        <td className="sh-port-name" title={row.title}>{row.label}</td>
                         <td><ProtocolTag type={row.type} /></td>
                         <td className="is-num">{formatBytes(row.download)}</td>
                         <td className="is-num is-muted">{formatBytes(row.upload)}</td>
@@ -843,7 +869,7 @@ export default function ServerHost({
                 </table>
               </div>
             ) : (
-              <div className="sh-port-empty">暂无端口流量</div>
+              <div className="sh-port-empty">暂无流量数据</div>
             )}
           </section>
         </div>

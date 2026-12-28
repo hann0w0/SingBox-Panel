@@ -132,14 +132,23 @@ export interface TrafficPoint {
   udp_connections: number
 }
 
+export interface TrafficPortUser {
+  user_id: number
+  email: string
+  upload: number
+  download: number
+}
+
 export interface TrafficPortSeries {
   inbound_id: number
   tag: string
   port: number
   type: string
+  multi_user?: boolean
   upload: number
   download: number
   points: TrafficPoint[]
+  users?: TrafficPortUser[]
 }
 
 export interface TrafficSeries {

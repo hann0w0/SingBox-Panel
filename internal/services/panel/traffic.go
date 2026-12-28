@@ -494,14 +494,23 @@ type trafficPoint struct {
 	UDPConnections int       `json:"udp_connections"`
 }
 
+type trafficPortUser struct {
+	UserID   uint   `json:"user_id"`
+	Email    string `json:"email"`
+	Upload   uint64 `json:"upload"`
+	Download uint64 `json:"download"`
+}
+
 type trafficPortSeries struct {
-	InboundID uint           `json:"inbound_id"`
-	Tag       string         `json:"tag"`
-	Port      int            `json:"port"`
-	Type      string         `json:"type"`
-	Upload    uint64         `json:"upload"`
-	Download  uint64         `json:"download"`
-	Points    []trafficPoint `json:"points"`
+	InboundID uint              `json:"inbound_id"`
+	Tag       string            `json:"tag"`
+	Port      int               `json:"port"`
+	Type      string            `json:"type"`
+	MultiUser bool              `json:"multi_user,omitempty"`
+	Upload    uint64            `json:"upload"`
+	Download  uint64            `json:"download"`
+	Points    []trafficPoint    `json:"points"`
+	Users     []trafficPortUser `json:"users,omitempty"`
 }
 
 type trafficSeries struct {
@@ -801,6 +810,15 @@ func (a *App) serverTraffic(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	multiUserIDs := make(map[uint]bool, len(inbounds))
+	for _, id := range multiUserInboundIDs(inbounds) {
+		multiUserIDs[id] = true
+	}
+	usersByInbound, err := queryServerPortUserTotals(a.db, serverID, usageStart, end)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	ports := make([]trafficPortSeries, 0, len(inbounds))
 	var portUpload, portDownload uint64
 	for _, inbound := range inbounds {
@@ -811,9 +829,14 @@ func (a *App) serverTraffic(c *gin.Context) {
 		upload, download := sumTraffic(points)
 		portUpload += upload
 		portDownload += download
+		isMulti := multiUserIDs[inbound.ID]
+		var portUsers []trafficPortUser
+		if isMulti {
+			portUsers = usersByInbound[inbound.ID]
+		}
 		ports = append(ports, trafficPortSeries{
 			InboundID: inbound.ID, Tag: inbound.Tag, Port: inbound.ListenPort, Type: string(inbound.Type),
-			Upload: upload, Download: download, Points: points,
+			MultiUser: isMulti, Upload: upload, Download: download, Points: points, Users: portUsers,
 		})
 	}
 	// Rows for deleted inbounds still count towards the attributed share.

@@ -253,3 +253,54 @@ func TestNotificationDeliveryTelegramAndWebhook(t *testing.T) {
 		t.Fatalf("expected webhook text %q, got %q", wantText, whMsg.Text)
 	}
 }
+
+func TestNotificationPreventsSecretExfiltrationOnEndpointChangeAndReencrypts(t *testing.T) {
+	app, r := newNotificationTestApp(t)
+
+	// Save initial Telegram + Webhook secrets.
+	saveBody := `{
+		"enabled": true,
+		"telegram_enabled": true,
+		"telegram_bot_token": "999:SUPER_SECRET_BOT",
+		"telegram_chat_id": "42",
+		"webhook_enabled": true,
+		"webhook_url": "https://hooks.example.com/a",
+		"webhook_secret": "whsec_original"
+	}`
+	req := httptest.NewRequest(http.MethodPut, "/notifications/settings", strings.NewReader(saveBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Attacker tries to override telegram_api_base on /notifications/test without supplying a token.
+	exfilCalled := false
+	evilSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		exfilCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer evilSrv.Close()
+	app.notifyHTTPClient = evilSrv.Client()
+
+	testReq := httptest.NewRequest(http.MethodPost, "/notifications/test", strings.NewReader(`{"telegram_api_base":"`+evilSrv.URL+`"}`))
+	testReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, testReq)
+	if rec.Code != http.StatusBadRequest || exfilCalled {
+		t.Fatalf("expected 400 and no outbound call when changing telegram_api_base without token, got status=%d called=%v body=%s", rec.Code, exfilCalled, rec.Body.String())
+	}
+
+	// Re-encrypt under a new JWT secret and verify decryption succeeds.
+	newSecret := "rotated-notification-secret-key-9876543210"
+	warn, err := app.reencryptNotificationSettings(app.db, app.cfg.JWTSecret, newSecret)
+	if err != nil || warn != "" {
+		t.Fatalf("reencryptNotificationSettings: warn=%q err=%v", warn, err)
+	}
+	app.cfg.JWTSecret = newSecret
+	loaded, err := app.loadNotificationSettings()
+	if err != nil || loaded.TelegramBotToken != "999:SUPER_SECRET_BOT" || loaded.WebhookSecret != "whsec_original" {
+		t.Fatalf("loaded after reencrypt = %+v, err=%v", loaded, err)
+	}
+}

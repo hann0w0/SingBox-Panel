@@ -170,3 +170,83 @@ func TestDNSPodAliyunHuaweiProviders(t *testing.T) {
 		t.Fatalf("huawei upsert: %+v, %v", res, err)
 	}
 }
+
+func TestHuaweiUpdateIncludesNameAndTypeAndRejectsBadRegion(t *testing.T) {
+	if _, err := NewProvider(ProviderHuaweiCloud, Credentials{AccessKey: "ak", Secret: "sk", Region: "@169.254.169.254/latest?"}, nil); err == nil {
+		t.Fatal("expected invalid region injection to be rejected")
+	}
+	if _, err := NewProvider(ProviderCloudflare, Credentials{APIToken: "tok", Endpoint: "http://127.0.0.1:8080"}, nil); err == nil {
+		t.Fatal("expected http endpoint to be rejected by default client")
+	}
+	if _, _, err := SplitDomain(".example.com", "example.com"); err == nil {
+		t.Fatal("expected leading dot domain to be rejected")
+	}
+
+	var putBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/zones":
+			_, _ = w.Write([]byte(`{"zones":[{"id":"z1","name":"example.com."}]}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/recordsets"):
+			_, _ = w.Write([]byte(`{"recordsets":[{"id":"rs1","name":"node.example.com.","type":"A","ttl":300,"records":["198.51.100.1"]}]}`))
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/recordsets/rs1"):
+			_ = json.NewDecoder(r.Body).Decode(&putBody)
+			_, _ = w.Write([]byte(`{"id":"rs1","name":"node.example.com.","type":"A","ttl":300,"records":["198.51.100.2"]}`))
+		}
+	}))
+	defer srv.Close()
+
+	hw, err := NewProvider(ProviderHuaweiCloud, Credentials{AccessKey: "ak", Secret: "sk", Endpoint: srv.URL}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := hw.UpsertRecord(context.Background(), UpsertRequest{
+		Zone: "example.com", Domain: "node.example.com", RecordType: "A", Value: "198.51.100.2", TTL: 300,
+	})
+	if err != nil || !res.Changed {
+		t.Fatalf("huawei update: %+v, %v", res, err)
+	}
+	if putBody["name"] != "node.example.com." || putBody["type"] != "A" {
+		t.Fatalf("huawei PUT missing mandatory name/type: %+v", putBody)
+	}
+}
+
+func TestCloudflareProxiedTTLIdempotentAndDNSPodEmptyAccount(t *testing.T) {
+	puts := 0
+	cfSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && !strings.Contains(r.URL.Path, "/dns_records"):
+			_, _ = w.Write([]byte(`{"success":true,"result":[{"id":"z1","name":"example.com"}]}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/dns_records"):
+			_, _ = w.Write([]byte(`{"success":true,"result":[{"id":"r1","type":"A","name":"cf.example.com","content":"198.51.100.1","ttl":1,"proxied":true}]}`))
+		case r.Method == http.MethodPut:
+			puts++
+			_, _ = w.Write([]byte(`{"success":true,"result":{"id":"r1"}}`))
+		}
+	}))
+	defer cfSrv.Close()
+
+	cf, err := NewProvider(ProviderCloudflare, Credentials{APIToken: "tok", Endpoint: cfSrv.URL}, cfSrv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := cf.UpsertRecord(context.Background(), UpsertRequest{
+		Zone: "example.com", Domain: "cf.example.com", RecordType: "A", Value: "198.51.100.1", TTL: 300, Proxied: true,
+	})
+	if err != nil || res.Changed || puts != 0 {
+		t.Fatalf("expected proxied record with TTL=300 to be idempotent, got res=%+v puts=%d err=%v", res, puts, err)
+	}
+
+	dpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"Response":{"Error":{"Code":"ResourceNotFound.NoDataOfDomain","Message":"no domain"}}}`))
+	}))
+	defer dpSrv.Close()
+	dp, err := NewProvider(ProviderDNSPod, Credentials{SecretID: "sid", SecretKey: "skey", Endpoint: dpSrv.URL}, dpSrv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	zones, err := dp.ListZones(context.Background())
+	if err != nil || len(zones) != 0 {
+		t.Fatalf("dnspod empty account ListZones = (%+v, %v), want empty slice + nil", zones, err)
+	}
+}

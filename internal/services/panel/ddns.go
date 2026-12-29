@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -189,12 +191,81 @@ func mergeDDNSCredentials(typ string, existing, incoming ddns.Credentials) ddns.
 	return out
 }
 
+func safePublicHTTPClient(timeout time.Duration, httpsOnly bool) *http.Client {
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialPublicSubscriptionAddress,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: timeout,
+		IdleConnTimeout:       15 * time.Second,
+		DisableKeepAlives:     true,
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > remoteSubscriptionMaxRedirects {
+				return errors.New("重定向次数过多")
+			}
+			if httpsOnly && !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("仅允许 HTTPS 重定向")
+			}
+			return validateRemoteSubscriptionURL(req.Context(), req.URL)
+		},
+	}
+}
+
+func (a *App) ddnsClient() *http.Client {
+	if a != nil && a.ddnsHTTPClient != nil {
+		return a.ddnsHTTPClient
+	}
+	return safePublicHTTPClient(12*time.Second, true)
+}
+
+func (a *App) lockDDNSRecord(recordID uint) func() {
+	a.ddnsRecordLocksInitMu.Lock()
+	if a.ddnsRecordLocks == nil {
+		a.ddnsRecordLocks = newKeyedMutex[uint]()
+	}
+	locks := a.ddnsRecordLocks
+	a.ddnsRecordLocksInitMu.Unlock()
+	return locks.lock(recordID)
+}
+
+func (a *App) validateDDNSCredentialsEndpoint(ctx context.Context, creds ddns.Credentials) error {
+	ep := strings.TrimSpace(creds.Endpoint)
+	if ep == "" || (a != nil && a.ddnsHTTPClient != nil) {
+		return nil
+	}
+	u, err := url.Parse(ep)
+	if err != nil || u == nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
+		return errors.New("自定义 DNS API 端点必须是合法的 https:// 地址")
+	}
+	return validateRemoteSubscriptionURL(ctx, u)
+}
+
+func hasProviderSecretInput(typ string, incoming ddns.Credentials) bool {
+	switch typ {
+	case ddns.ProviderCloudflare:
+		return strings.TrimSpace(incoming.APIToken) != ""
+	case ddns.ProviderDNSPod:
+		return strings.TrimSpace(incoming.SecretID) != "" && strings.TrimSpace(incoming.SecretKey) != ""
+	case ddns.ProviderAliyun:
+		return strings.TrimSpace(incoming.AccessKeyID) != "" && strings.TrimSpace(incoming.AccessKeySecret) != ""
+	case ddns.ProviderHuaweiCloud:
+		return strings.TrimSpace(incoming.AccessKey) != "" && strings.TrimSpace(incoming.Secret) != ""
+	default:
+		return false
+	}
+}
+
 func (a *App) buildDDNSProvider(p model.DDNSProvider) (ddns.Provider, error) {
 	creds, err := a.decryptDDNSCredentials(p.CredentialsEnc)
 	if err != nil {
 		return nil, err
 	}
-	return ddns.NewProvider(p.Type, creds, &http.Client{Timeout: 12 * time.Second})
+	return ddns.NewProvider(p.Type, creds, a.ddnsClient())
 }
 
 func (a *App) ddnsProviderToDTO(p model.DDNSProvider, count int64) ddnsProviderDTO {
@@ -256,7 +327,11 @@ func (a *App) createDDNSProvider(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的 DNS 服务商类型"})
 		return
 	}
-	if _, err := ddns.NewProvider(req.Type, req.Credentials, nil); err != nil {
+	if err := a.validateDDNSCredentialsEndpoint(c.Request.Context(), req.Credentials); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := ddns.NewProvider(req.Type, req.Credentials, a.ddnsHTTPClient); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -303,6 +378,7 @@ func (a *App) updateDDNSProvider(c *gin.Context) {
 	if name := strings.TrimSpace(req.Name); name != "" {
 		p.Name = name
 	}
+	oldType := p.Type
 	if typ := strings.ToLower(strings.TrimSpace(req.Type)); typ != "" {
 		if !ddns.IsValidProviderType(typ) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的 DNS 服务商类型"})
@@ -314,8 +390,26 @@ func (a *App) updateDDNSProvider(c *gin.Context) {
 	p.IsDefault = req.IsDefault
 
 	existingCreds, _ := a.decryptDDNSCredentials(p.CredentialsEnc)
+	incomingEp := strings.TrimRight(strings.TrimSpace(req.Credentials.Endpoint), "/")
+	existingEp := strings.TrimRight(strings.TrimSpace(existingCreds.Endpoint), "/")
+	incomingRegion := strings.TrimSpace(req.Credentials.Region)
+	existingRegion := strings.TrimSpace(existingCreds.Region)
+	endpointChanged := (incomingEp != "" && incomingEp != existingEp) ||
+		(incomingRegion != "" && !strings.EqualFold(incomingRegion, existingRegion)) ||
+		p.Type != oldType
+	if endpointChanged && !hasProviderSecretInput(p.Type, req.Credentials) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "修改服务商类型、区域或 API 端点时需重新填写完整凭据"})
+		return
+	}
 	merged := mergeDDNSCredentials(p.Type, existingCreds, req.Credentials)
-	if _, err := ddns.NewProvider(p.Type, merged, nil); err != nil {
+	if endpointChanged {
+		merged = req.Credentials
+	}
+	if err := a.validateDDNSCredentialsEndpoint(c.Request.Context(), merged); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := ddns.NewProvider(p.Type, merged, a.ddnsHTTPClient); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -373,7 +467,11 @@ func (a *App) testDDNSProviderPayload(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的 DNS 服务商类型"})
 		return
 	}
-	provider, err := ddns.NewProvider(typ, req.Credentials, &http.Client{Timeout: 12 * time.Second})
+	if err := a.validateDDNSCredentialsEndpoint(c.Request.Context(), req.Credentials); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	provider, err := ddns.NewProvider(typ, req.Credentials, a.ddnsClient())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -417,20 +515,25 @@ func (a *App) listDDNSRecords(c *gin.Context) {
 	var records []model.DDNSRecord
 	query := a.db.Order("id DESC")
 	if sid := strings.TrimSpace(c.Query("server_id")); sid != "" {
-		query = query.Where("server_id = ?", sid)
+		parsedSID, err := strconv.ParseUint(sid, 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 server_id"})
+			return
+		}
+		query = query.Where("server_id = ?", uint(parsedSID))
 	}
 	if err := query.Find(&records).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	var servers []model.Server
-	_ = a.db.Find(&servers).Error
+	_ = a.db.Select("id", "name", "address", "public_ip", "public_ipv6").Find(&servers).Error
 	srvMap := make(map[uint]model.Server, len(servers))
 	for _, s := range servers {
 		srvMap[s.ID] = s
 	}
 	var providers []model.DDNSProvider
-	_ = a.db.Find(&providers).Error
+	_ = a.db.Select("id", "name", "type").Find(&providers).Error
 	provMap := make(map[uint]model.DDNSProvider, len(providers))
 	for _, p := range providers {
 		provMap[p.ID] = p
@@ -562,7 +665,7 @@ func (a *App) createDDNSRecordInternal(req ddnsRecordPayload) (model.DDNSRecord,
 		}
 		return tx.Create(&rec).Error
 	}); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if duplicateDatabaseError(err) {
 			return model.DDNSRecord{}, fmt.Errorf("域名 %q 已绑定其他记录", domain)
 		}
 		return model.DDNSRecord{}, err
@@ -672,22 +775,24 @@ func (a *App) deleteDDNSRecord(c *gin.Context) {
 	var remoteWarning string
 	if deleteRemote {
 		var prov model.DDNSProvider
-		if err := a.db.First(&prov, rec.ProviderID).Error; err == nil {
-			if provider, err := a.buildDDNSProvider(prov); err == nil {
-				ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
-				defer cancel()
-				if rec.RecordMode == ddns.RecordModeIPv4 || rec.RecordMode == ddns.RecordModeDual {
-					if err := provider.DeleteRecord(ctx, ddns.DeleteRequest{Zone: rec.Zone, Domain: rec.Domain, RecordType: "A", RemoteID: rec.RemoteV4ID}); err != nil {
-						remoteWarning = err.Error()
-					}
+		if err := a.db.First(&prov, rec.ProviderID).Error; err != nil {
+			remoteWarning = "关联 DNS 账号不存在，未能清理远端解析记录"
+		} else if provider, err := a.buildDDNSProvider(prov); err != nil {
+			remoteWarning = "无法初始化 DNS 服务商：" + err.Error()
+		} else {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+			defer cancel()
+			if rec.RecordMode == ddns.RecordModeIPv4 || rec.RecordMode == ddns.RecordModeDual {
+				if err := provider.DeleteRecord(ctx, ddns.DeleteRequest{Zone: rec.Zone, Domain: rec.Domain, RecordType: "A", RemoteID: rec.RemoteV4ID}); err != nil {
+					remoteWarning = err.Error()
 				}
-				if rec.RecordMode == ddns.RecordModeIPv6 || rec.RecordMode == ddns.RecordModeDual {
-					if err := provider.DeleteRecord(ctx, ddns.DeleteRequest{Zone: rec.Zone, Domain: rec.Domain, RecordType: "AAAA", RemoteID: rec.RemoteV6ID}); err != nil {
-						if remoteWarning != "" {
-							remoteWarning += "; " + err.Error()
-						} else {
-							remoteWarning = err.Error()
-						}
+			}
+			if rec.RecordMode == ddns.RecordModeIPv6 || rec.RecordMode == ddns.RecordModeDual {
+				if err := provider.DeleteRecord(ctx, ddns.DeleteRequest{Zone: rec.Zone, Domain: rec.Domain, RecordType: "AAAA", RemoteID: rec.RemoteV6ID}); err != nil {
+					if remoteWarning != "" {
+						remoteWarning += "; " + err.Error()
+					} else {
+						remoteWarning = err.Error()
 					}
 				}
 			}
@@ -736,6 +841,9 @@ func (a *App) syncDDNSRecordByID(recordID uint) {
 }
 
 func (a *App) syncDDNSRecord(ctx context.Context, recordID uint, force bool) (model.DDNSRecord, error) {
+	unlock := a.lockDDNSRecord(recordID)
+	defer unlock()
+
 	var rec model.DDNSRecord
 	if err := a.db.First(&rec, recordID).Error; err != nil {
 		return rec, errors.New("DDNS 记录不存在")
@@ -758,7 +866,7 @@ func (a *App) syncDDNSRecord(ctx context.Context, recordID uint, force bool) (mo
 	wantV4 := rec.RecordMode == ddns.RecordModeIPv4 || rec.RecordMode == ddns.RecordModeDual
 	wantV6 := rec.RecordMode == ddns.RecordModeIPv6 || rec.RecordMode == ddns.RecordModeDual
 
-	if (wantV4 && !hasV4) && (!wantV6 || !hasV6) {
+	if (!wantV4 || !hasV4) && (!wantV6 || !hasV6) {
 		msg := "服务器暂无可用的公网 IP，等待 Agent 上报"
 		if rec.RecordMode == ddns.RecordModeIPv6 {
 			msg = "服务器暂无可用的公网 IPv6，等待 Agent 上报"
@@ -871,8 +979,12 @@ func (a *App) markDDNSError(rec *model.DDNSRecord, srv *model.Server, err error)
 	rec.Status = ddns.StatusError
 	rec.LastError = err.Error()
 	_ = a.db.Model(&model.DDNSRecord{}).Where("id = ?", rec.ID).Updates(map[string]any{
-		"status":     ddns.StatusError,
-		"last_error": err.Error(),
+		"last_ipv4":    rec.LastIPv4,
+		"last_ipv6":    rec.LastIPv6,
+		"remote_v4_id": rec.RemoteV4ID,
+		"remote_v6_id": rec.RemoteV6ID,
+		"status":       ddns.StatusError,
+		"last_error":   err.Error(),
 	}).Error
 	recordPanelEvent(a.db, model.PanelEvent{
 		Level:    panelEventLevelError,

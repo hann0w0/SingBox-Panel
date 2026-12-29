@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,24 +25,27 @@ type huaweicloudProvider struct {
 	client    *http.Client
 }
 
-func newHuaweiCloudProvider(creds Credentials, client *http.Client) (*huaweicloudProvider, error) {
+func newHuaweiCloudProvider(creds Credentials, client *http.Client, allowHTTP bool) (*huaweicloudProvider, error) {
 	ak := strings.TrimSpace(creds.AccessKey)
 	sk := strings.TrimSpace(creds.Secret)
 	if ak == "" || sk == "" {
 		return nil, fmt.Errorf("华为云 DNS Access Key (AK) 和 Secret Key (SK) 不能为空")
 	}
+	region := strings.TrimSpace(creds.Region)
+	if err := validateRegion(region); err != nil {
+		return nil, fmt.Errorf("无效的华为云区域: %w", err)
+	}
 	ep := strings.TrimRight(strings.TrimSpace(creds.Endpoint), "/")
 	if ep == "" {
-		region := strings.TrimSpace(creds.Region)
 		if region != "" {
-			ep = fmt.Sprintf("https://dns.%s.myhuaweicloud.com", region)
+			ep = fmt.Sprintf("https://dns.%s.myhuaweicloud.com", strings.ToLower(region))
 		} else {
 			ep = defaultHuaweiCloudEndpoint
 		}
 	}
-	parsed, err := url.Parse(ep)
-	if err != nil || parsed.Host == "" {
-		return nil, fmt.Errorf("无效的华为云 DNS 端点地址")
+	parsed, err := validateEndpointURL(ep, allowHTTP)
+	if err != nil {
+		return nil, fmt.Errorf("无效的华为云 DNS 端点地址: %w", err)
 	}
 	return &huaweicloudProvider{
 		accessKey: ak,
@@ -129,7 +133,7 @@ func (p *huaweicloudProvider) do(ctx context.Context, method, path string, query
 		if err := json.Unmarshal(data, &errCheck); err == nil && (errCheck.Code != "" || errCheck.Message != "") {
 			return fmt.Errorf("华为云 DNS 错误 [%s]: %s", errCheck.Code, errCheck.Message)
 		}
-		return fmt.Errorf("华为云 DNS HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return fmt.Errorf("华为云 DNS HTTP %d: %s", resp.StatusCode, truncateErrBody(data, maxDDNSErrorBodyBytes))
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -145,36 +149,56 @@ func (p *huaweicloudProvider) Validate(ctx context.Context) error {
 }
 
 func (p *huaweicloudProvider) ListZones(ctx context.Context) ([]Zone, error) {
-	var resp struct {
-		Zones []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"zones"`
-	}
-	if err := p.do(ctx, http.MethodGet, "/v2/zones", map[string]string{"type": "public", "limit": "100"}, nil, &resp); err != nil {
-		return nil, err
-	}
-	zones := make([]Zone, 0, len(resp.Zones))
-	for _, z := range resp.Zones {
-		zones = append(zones, Zone{ID: z.ID, Name: NormalizeDomain(z.Name)})
+	const pageLimit = 100
+	var zones []Zone
+	for page := 0; page < 20; page++ {
+		var resp struct {
+			Zones []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"zones"`
+		}
+		q := map[string]string{"type": "public", "limit": strconv.Itoa(pageLimit)}
+		if page > 0 {
+			q["offset"] = strconv.Itoa(page * pageLimit)
+		}
+		if err := p.do(ctx, http.MethodGet, "/v2/zones", q, nil, &resp); err != nil {
+			return nil, err
+		}
+		for _, z := range resp.Zones {
+			zones = append(zones, Zone{ID: z.ID, Name: NormalizeDomain(z.Name)})
+		}
+		if len(resp.Zones) < pageLimit {
+			break
+		}
 	}
 	return zones, nil
 }
 
 func (p *huaweicloudProvider) findZoneID(ctx context.Context, zone string) (string, error) {
 	z := NormalizeDomain(zone)
-	var resp struct {
-		Zones []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"zones"`
-	}
-	if err := p.do(ctx, http.MethodGet, "/v2/zones", map[string]string{"type": "public", "name": z}, nil, &resp); err != nil {
-		return "", err
-	}
-	for _, item := range resp.Zones {
-		if NormalizeDomain(item.Name) == z {
-			return item.ID, nil
+	const pageLimit = 100
+	for page := 0; page < 20; page++ {
+		var resp struct {
+			Zones []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"zones"`
+		}
+		q := map[string]string{"type": "public", "name": z, "search_mode": "equal", "limit": strconv.Itoa(pageLimit)}
+		if page > 0 {
+			q["offset"] = strconv.Itoa(page * pageLimit)
+		}
+		if err := p.do(ctx, http.MethodGet, "/v2/zones", q, nil, &resp); err != nil {
+			return "", err
+		}
+		for _, item := range resp.Zones {
+			if NormalizeDomain(item.Name) == z {
+				return item.ID, nil
+			}
+		}
+		if len(resp.Zones) < pageLimit {
+			break
 		}
 	}
 	return "", fmt.Errorf("华为云 DNS 中未找到主域名 %q", z)
@@ -203,23 +227,48 @@ func (p *huaweicloudProvider) UpsertRecord(ctx context.Context, req UpsertReques
 		ttl = 300
 	}
 
-	var listResp struct {
-		Recordsets []hwRecordset `json:"recordsets"`
-	}
 	path := fmt.Sprintf("/v2/zones/%s/recordsets", url.PathEscape(zoneID))
-	if err := p.do(ctx, http.MethodGet, path, map[string]string{"name": fqdn, "type": req.RecordType}, nil, &listResp); err != nil {
-		return RecordResult{}, err
-	}
-	for _, rs := range listResp.Recordsets {
-		if !strings.EqualFold(rs.Name, fqdn) || !strings.EqualFold(rs.Type, req.RecordType) {
-			continue
+	var matched *hwRecordset
+	const pageLimit = 100
+	for page := 0; page < 20; page++ {
+		var listResp struct {
+			Recordsets []hwRecordset `json:"recordsets"`
 		}
+		q := map[string]string{"name": fqdn, "type": req.RecordType, "search_mode": "equal", "limit": strconv.Itoa(pageLimit)}
+		if page > 0 {
+			q["offset"] = strconv.Itoa(page * pageLimit)
+		}
+		if err := p.do(ctx, http.MethodGet, path, q, nil, &listResp); err != nil {
+			return RecordResult{}, err
+		}
+		for i := range listResp.Recordsets {
+			rs := listResp.Recordsets[i]
+			if !strings.EqualFold(rs.Name, fqdn) || !strings.EqualFold(rs.Type, req.RecordType) {
+				continue
+			}
+			if req.RemoteID != "" && rs.ID == req.RemoteID {
+				matched = &rs
+				break
+			}
+			if matched == nil {
+				copied := rs
+				matched = &copied
+			}
+		}
+		if (matched != nil && (req.RemoteID == "" || matched.ID == req.RemoteID)) || len(listResp.Recordsets) < pageLimit {
+			break
+		}
+	}
+	if matched != nil {
+		rs := *matched
 		if len(rs.Records) == 1 && strings.EqualFold(rs.Records[0], req.Value) && (req.TTL <= 0 || rs.TTL == ttl) {
 			return RecordResult{RemoteID: rs.ID, Changed: false}, nil
 		}
 		var updResp hwRecordset
 		updPath := fmt.Sprintf("/v2/zones/%s/recordsets/%s", url.PathEscape(zoneID), url.PathEscape(rs.ID))
 		if err := p.do(ctx, http.MethodPut, updPath, nil, map[string]any{
+			"name":    fqdn,
+			"type":    req.RecordType,
 			"ttl":     ttl,
 			"records": []string{req.Value},
 		}, &updResp); err != nil {
@@ -256,16 +305,26 @@ func (p *huaweicloudProvider) DeleteRecord(ctx context.Context, req DeleteReques
 	recordID := strings.TrimSpace(req.RemoteID)
 	if recordID == "" {
 		fqdn := NormalizeDomain(req.Domain) + "."
-		var listResp struct {
-			Recordsets []hwRecordset `json:"recordsets"`
-		}
 		path := fmt.Sprintf("/v2/zones/%s/recordsets", url.PathEscape(zoneID))
-		if err := p.do(ctx, http.MethodGet, path, map[string]string{"name": fqdn, "type": req.RecordType}, nil, &listResp); err != nil {
-			return err
-		}
-		for _, rs := range listResp.Recordsets {
-			if strings.EqualFold(rs.Name, fqdn) && strings.EqualFold(rs.Type, req.RecordType) {
-				recordID = rs.ID
+		const pageLimit = 100
+		for page := 0; page < 20 && recordID == ""; page++ {
+			var listResp struct {
+				Recordsets []hwRecordset `json:"recordsets"`
+			}
+			q := map[string]string{"name": fqdn, "type": req.RecordType, "search_mode": "equal", "limit": strconv.Itoa(pageLimit)}
+			if page > 0 {
+				q["offset"] = strconv.Itoa(page * pageLimit)
+			}
+			if err := p.do(ctx, http.MethodGet, path, q, nil, &listResp); err != nil {
+				return err
+			}
+			for _, rs := range listResp.Recordsets {
+				if strings.EqualFold(rs.Name, fqdn) && strings.EqualFold(rs.Type, req.RecordType) {
+					recordID = rs.ID
+					break
+				}
+			}
+			if len(listResp.Recordsets) < pageLimit {
 				break
 			}
 		}
@@ -274,5 +333,9 @@ func (p *huaweicloudProvider) DeleteRecord(ctx context.Context, req DeleteReques
 		}
 	}
 	delPath := fmt.Sprintf("/v2/zones/%s/recordsets/%s", url.PathEscape(zoneID), url.PathEscape(recordID))
-	return p.do(ctx, http.MethodDelete, delPath, nil, nil, nil)
+	err = p.do(ctx, http.MethodDelete, delPath, nil, nil, nil)
+	if err != nil && (strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "DNS.0312")) {
+		return nil
+	}
+	return err
 }

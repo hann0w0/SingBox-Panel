@@ -258,3 +258,62 @@ func TestNotificationEngineTrafficAlertsServerAndUser(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+func TestNotificationEngineRetriesAfterTransientDeliveryFailure(t *testing.T) {
+	db := testDB(t)
+	var mu sync.Mutex
+	attempts := 0
+	wh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attempts++
+		cur := attempts
+		mu.Unlock()
+		if cur == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer wh.Close()
+
+	settings := defaultNotificationSettings()
+	settings.Enabled = true
+	settings.WebhookEnabled = true
+	settings.WebhookURL = wh.URL
+	settings.OfflineGraceMinutes = 0
+	settings.LatencyDownEnabled = false
+	settings.TrafficAlertEnabled = false
+
+	app := &App{
+		cfg:              config.PanelConfig{JWTSecret: "retry-test-secret-0123456789abcdef"},
+		db:               db,
+		notifyHTTPClient: wh.Client(),
+	}
+	if err := app.saveNotificationSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	engine := newNotificationEngine(app)
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	engine.startedAt = now
+	engine.nowFn = func() time.Time { return now }
+
+	lastSeen := now.Add(-time.Minute)
+	srv := model.Server{Name: "Retry-Node", AgentToken: "tok-retry", Online: false, LastSeen: &lastSeen}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	engine.OnServerOffline(srv.ID)
+
+	// Tick 1 fails with 502 -> must NOT mark offlineAlerted.
+	engine.tick(context.Background())
+	// Tick 2 succeeds with 200 -> marks offlineAlerted.
+	engine.tick(context.Background())
+	// Tick 3 -> already alerted, must NOT send a third time.
+	engine.tick(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("expected 2 delivery attempts (1 failed retry + 1 succeeded), got %d", attempts)
+	}
+}

@@ -67,6 +67,9 @@ type App struct {
 	notificationSettingsMu sync.Mutex
 	notifyHTTPClient       *http.Client
 	notifier               *notificationEngine
+	ddnsHTTPClient         *http.Client
+	ddnsRecordLocksInitMu  sync.Mutex
+	ddnsRecordLocks        *keyedMutex[uint]
 
 	agentInstallMu       sync.Mutex
 	agentInstallCodes    map[string]agentInstallCode
@@ -140,6 +143,7 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 		logStreamActive:      make(map[uint]bool),
 		serverOperations:     newKeyedMutex[uint](),
 		agentAuthLocks:       newKeyedMutex[uint](),
+		ddnsRecordLocks:      newKeyedMutex[uint](),
 	}
 	// The orchestrator resolves node-imported outbounds against the live panel
 	// state (source inbound, external node, or their removal).

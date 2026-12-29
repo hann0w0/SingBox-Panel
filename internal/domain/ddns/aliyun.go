@@ -28,7 +28,7 @@ type aliyunProvider struct {
 	client          *http.Client
 }
 
-func newAliyunProvider(creds Credentials, client *http.Client) (*aliyunProvider, error) {
+func newAliyunProvider(creds Credentials, client *http.Client, allowHTTP bool) (*aliyunProvider, error) {
 	ak := strings.TrimSpace(creds.AccessKeyID)
 	sk := strings.TrimSpace(creds.AccessKeySecret)
 	if ak == "" || sk == "" {
@@ -38,9 +38,9 @@ func newAliyunProvider(creds Credentials, client *http.Client) (*aliyunProvider,
 	if ep == "" {
 		ep = defaultAliyunEndpoint
 	}
-	parsed, err := url.Parse(ep)
-	if err != nil || parsed.Host == "" {
-		return nil, fmt.Errorf("无效的阿里云 DNS 端点地址")
+	parsed, err := validateEndpointURL(ep, allowHTTP)
+	if err != nil {
+		return nil, fmt.Errorf("无效的阿里云 DNS 端点地址: %w", err)
 	}
 	return &aliyunProvider{
 		accessKeyID:     ak,
@@ -150,7 +150,7 @@ func (p *aliyunProvider) call(ctx context.Context, action string, params map[str
 		return fmt.Errorf("阿里云 DNS 错误 [%s]: %s", errCheck.Code, errCheck.Message)
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("阿里云 DNS HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return fmt.Errorf("阿里云 DNS HTTP %d: %s", resp.StatusCode, truncateErrBody(data, maxDDNSErrorBodyBytes))
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -166,20 +166,29 @@ func (p *aliyunProvider) Validate(ctx context.Context) error {
 }
 
 func (p *aliyunProvider) ListZones(ctx context.Context) ([]Zone, error) {
-	var resp struct {
-		Domains struct {
-			Domain []struct {
-				DomainId   string `json:"DomainId"`
-				DomainName string `json:"DomainName"`
-			} `json:"Domain"`
-		} `json:"Domains"`
-	}
-	if err := p.call(ctx, "DescribeDomains", map[string]string{"PageSize": "100"}, &resp); err != nil {
-		return nil, err
-	}
-	zones := make([]Zone, 0, len(resp.Domains.Domain))
-	for _, d := range resp.Domains.Domain {
-		zones = append(zones, Zone{ID: d.DomainId, Name: NormalizeDomain(d.DomainName)})
+	const pageSize = 100
+	var zones []Zone
+	for page := 1; page <= 20; page++ {
+		var resp struct {
+			Domains struct {
+				Domain []struct {
+					DomainId   string `json:"DomainId"`
+					DomainName string `json:"DomainName"`
+				} `json:"Domain"`
+			} `json:"Domains"`
+		}
+		if err := p.call(ctx, "DescribeDomains", map[string]string{
+			"PageNumber": strconv.Itoa(page),
+			"PageSize":   strconv.Itoa(pageSize),
+		}, &resp); err != nil {
+			return nil, err
+		}
+		for _, d := range resp.Domains.Domain {
+			zones = append(zones, Zone{ID: d.DomainId, Name: NormalizeDomain(d.DomainName)})
+		}
+		if len(resp.Domains.Domain) < pageSize {
+			break
+		}
 	}
 	return zones, nil
 }
@@ -194,30 +203,51 @@ func (p *aliyunProvider) UpsertRecord(ctx context.Context, req UpsertRequest) (R
 		ttl = 600
 	}
 
-	var listResp struct {
-		DomainRecords struct {
-			Record []struct {
-				RecordId string `json:"RecordId"`
-				RR       string `json:"RR"`
-				Type     string `json:"Type"`
-				Value    string `json:"Value"`
-				TTL      int    `json:"TTL"`
-			} `json:"Record"`
-		} `json:"DomainRecords"`
+	type aliRecord struct {
+		RecordId string `json:"RecordId"`
+		RR       string `json:"RR"`
+		Type     string `json:"Type"`
+		Value    string `json:"Value"`
+		TTL      int    `json:"TTL"`
 	}
-	if err := p.call(ctx, "DescribeDomainRecords", map[string]string{
-		"DomainName": zone,
-		"RRKeyWord":  sub,
-		"Type":       req.RecordType,
-		"PageSize":   "50",
-	}, &listResp); err != nil {
-		return RecordResult{}, err
-	}
-
-	for _, rec := range listResp.DomainRecords.Record {
-		if !strings.EqualFold(rec.RR, sub) || !strings.EqualFold(rec.Type, req.RecordType) {
-			continue
+	var matched *aliRecord
+	const pageSize = 50
+	for page := 1; page <= 20; page++ {
+		var listResp struct {
+			DomainRecords struct {
+				Record []aliRecord `json:"Record"`
+			} `json:"DomainRecords"`
 		}
+		if err := p.call(ctx, "DescribeDomainRecords", map[string]string{
+			"DomainName": zone,
+			"RRKeyWord":  sub,
+			"Type":       req.RecordType,
+			"SearchMode": "COMBINATION",
+			"PageNumber": strconv.Itoa(page),
+			"PageSize":   strconv.Itoa(pageSize),
+		}, &listResp); err != nil {
+			return RecordResult{}, err
+		}
+		for i := range listResp.DomainRecords.Record {
+			rec := listResp.DomainRecords.Record[i]
+			if !strings.EqualFold(rec.RR, sub) || !strings.EqualFold(rec.Type, req.RecordType) {
+				continue
+			}
+			if req.RemoteID != "" && rec.RecordId == req.RemoteID {
+				matched = &rec
+				break
+			}
+			if matched == nil {
+				copied := rec
+				matched = &copied
+			}
+		}
+		if (matched != nil && (req.RemoteID == "" || matched.RecordId == req.RemoteID)) || len(listResp.DomainRecords.Record) < pageSize {
+			break
+		}
+	}
+	if matched != nil {
+		rec := *matched
 		if strings.EqualFold(rec.Value, req.Value) && (req.TTL <= 0 || rec.TTL == ttl) {
 			return RecordResult{RemoteID: rec.RecordId, Changed: false}, nil
 		}
@@ -262,26 +292,34 @@ func (p *aliyunProvider) DeleteRecord(ctx context.Context, req DeleteRequest) er
 	}
 	recordID := strings.TrimSpace(req.RemoteID)
 	if recordID == "" {
-		var listResp struct {
-			DomainRecords struct {
-				Record []struct {
-					RecordId string `json:"RecordId"`
-					RR       string `json:"RR"`
-					Type     string `json:"Type"`
-				} `json:"Record"`
-			} `json:"DomainRecords"`
-		}
-		if err := p.call(ctx, "DescribeDomainRecords", map[string]string{
-			"DomainName": zone,
-			"RRKeyWord":  sub,
-			"Type":       req.RecordType,
-			"PageSize":   "50",
-		}, &listResp); err != nil {
-			return err
-		}
-		for _, rec := range listResp.DomainRecords.Record {
-			if strings.EqualFold(rec.RR, sub) && strings.EqualFold(rec.Type, req.RecordType) {
-				recordID = rec.RecordId
+		const pageSize = 50
+		for page := 1; page <= 20 && recordID == ""; page++ {
+			var listResp struct {
+				DomainRecords struct {
+					Record []struct {
+						RecordId string `json:"RecordId"`
+						RR       string `json:"RR"`
+						Type     string `json:"Type"`
+					} `json:"Record"`
+				} `json:"DomainRecords"`
+			}
+			if err := p.call(ctx, "DescribeDomainRecords", map[string]string{
+				"DomainName": zone,
+				"RRKeyWord":  sub,
+				"Type":       req.RecordType,
+				"SearchMode": "COMBINATION",
+				"PageNumber": strconv.Itoa(page),
+				"PageSize":   strconv.Itoa(pageSize),
+			}, &listResp); err != nil {
+				return err
+			}
+			for _, rec := range listResp.DomainRecords.Record {
+				if strings.EqualFold(rec.RR, sub) && strings.EqualFold(rec.Type, req.RecordType) {
+					recordID = rec.RecordId
+					break
+				}
+			}
+			if len(listResp.DomainRecords.Record) < pageSize {
 				break
 			}
 		}
@@ -289,5 +327,9 @@ func (p *aliyunProvider) DeleteRecord(ctx context.Context, req DeleteRequest) er
 			return nil
 		}
 	}
-	return p.call(ctx, "DeleteDomainRecord", map[string]string{"RecordId": recordID}, nil)
+	err = p.call(ctx, "DeleteDomainRecord", map[string]string{"RecordId": recordID}, nil)
+	if err != nil && strings.Contains(err.Error(), "EntityNotExist.DomainRecord") {
+		return nil
+	}
+	return err
 }

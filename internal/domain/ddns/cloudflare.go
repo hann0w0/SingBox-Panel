@@ -19,7 +19,7 @@ type cloudflareProvider struct {
 	client   *http.Client
 }
 
-func newCloudflareProvider(creds Credentials, client *http.Client) (*cloudflareProvider, error) {
+func newCloudflareProvider(creds Credentials, client *http.Client, allowHTTP bool) (*cloudflareProvider, error) {
 	token := strings.TrimSpace(creds.APIToken)
 	if token == "" {
 		return nil, fmt.Errorf("Cloudflare API Token 不能为空")
@@ -27,6 +27,9 @@ func newCloudflareProvider(creds Credentials, client *http.Client) (*cloudflareP
 	ep := strings.TrimRight(strings.TrimSpace(creds.Endpoint), "/")
 	if ep == "" {
 		ep = defaultCloudflareEndpoint
+	}
+	if _, err := validateEndpointURL(ep, allowHTTP); err != nil {
+		return nil, fmt.Errorf("无效的 Cloudflare API 端点地址: %w", err)
 	}
 	return &cloudflareProvider{token: token, endpoint: ep, client: client}, nil
 }
@@ -69,10 +72,17 @@ func (p *cloudflareProvider) do(ctx context.Context, method, path string, body a
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
 			if resp.StatusCode >= 400 {
-				return fmt.Errorf("Cloudflare HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+				return fmt.Errorf("Cloudflare HTTP %d: %s", resp.StatusCode, truncateErrBody(data, maxDDNSErrorBodyBytes))
 			}
 			return fmt.Errorf("解析 Cloudflare 响应失败: %w", err)
 		}
+	}
+	if resp.StatusCode >= 400 {
+		var errCheck cfResponse[any]
+		if json.Unmarshal(data, &errCheck) == nil && len(errCheck.Errors) > 0 {
+			return cfError(errCheck.Errors)
+		}
+		return fmt.Errorf("Cloudflare HTTP %d: %s", resp.StatusCode, truncateErrBody(data, maxDDNSErrorBodyBytes))
 	}
 	return nil
 }
@@ -97,19 +107,26 @@ func (p *cloudflareProvider) Validate(ctx context.Context) error {
 }
 
 func (p *cloudflareProvider) ListZones(ctx context.Context) ([]Zone, error) {
-	var resp cfResponse[[]struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}]
-	if err := p.do(ctx, http.MethodGet, "/zones?per_page=50&status=active", nil, &resp); err != nil {
-		return nil, err
-	}
-	if !resp.Success {
-		return nil, cfError(resp.Errors)
-	}
-	zones := make([]Zone, 0, len(resp.Result))
-	for _, z := range resp.Result {
-		zones = append(zones, Zone{ID: z.ID, Name: NormalizeDomain(z.Name)})
+	const perPage = 50
+	var zones []Zone
+	for page := 1; page <= 20; page++ {
+		var resp cfResponse[[]struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}]
+		path := fmt.Sprintf("/zones?per_page=%d&page=%d&status=active", perPage, page)
+		if err := p.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
+			return nil, err
+		}
+		if !resp.Success {
+			return nil, cfError(resp.Errors)
+		}
+		for _, z := range resp.Result {
+			zones = append(zones, Zone{ID: z.ID, Name: NormalizeDomain(z.Name)})
+		}
+		if len(resp.Result) < perPage {
+			break
+		}
 	}
 	return zones, nil
 }
@@ -152,12 +169,13 @@ func (p *cloudflareProvider) UpsertRecord(ctx context.Context, req UpsertRequest
 	}
 	domain := NormalizeDomain(req.Domain)
 	ttl := req.TTL
-	if ttl <= 0 {
-		ttl = 1 // 1 means Auto in Cloudflare
+	if ttl <= 0 || req.Proxied {
+		// Cloudflare forces TTL = 1 (Auto) on proxied records.
+		ttl = 1
 	}
 
 	var listResp cfResponse[[]cfRecord]
-	q := fmt.Sprintf("/zones/%s/dns_records?type=%s&name=%s&per_page=10",
+	q := fmt.Sprintf("/zones/%s/dns_records?type=%s&name=%s&per_page=50",
 		url.PathEscape(zoneID), url.QueryEscape(req.RecordType), url.QueryEscape(domain))
 	if err := p.do(ctx, http.MethodGet, q, nil, &listResp); err != nil {
 		return RecordResult{}, err
@@ -176,7 +194,15 @@ func (p *cloudflareProvider) UpsertRecord(ctx context.Context, req UpsertRequest
 
 	if len(listResp.Result) > 0 {
 		existing := listResp.Result[0]
-		if strings.EqualFold(existing.Content, req.Value) && existing.Proxied == req.Proxied && (req.TTL <= 0 || existing.TTL == ttl) {
+		if req.RemoteID != "" {
+			for _, candidate := range listResp.Result {
+				if candidate.ID == req.RemoteID {
+					existing = candidate
+					break
+				}
+			}
+		}
+		if strings.EqualFold(existing.Content, req.Value) && existing.Proxied == req.Proxied && (req.TTL <= 0 || req.Proxied || existing.TTL == ttl) {
 			return RecordResult{RemoteID: existing.ID, Changed: false}, nil
 		}
 		var updateResp cfResponse[cfRecord]
@@ -230,9 +256,17 @@ func (p *cloudflareProvider) DeleteRecord(ctx context.Context, req DeleteRequest
 	var delResp cfResponse[map[string]any]
 	u := fmt.Sprintf("/zones/%s/dns_records/%s", url.PathEscape(zoneID), url.PathEscape(recordID))
 	if err := p.do(ctx, http.MethodDelete, u, nil, &delResp); err != nil {
+		if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "[81044]") {
+			return nil
+		}
 		return err
 	}
 	if !delResp.Success {
+		for _, e := range delResp.Errors {
+			if e.Code == 81044 {
+				return nil
+			}
+		}
 		return cfError(delResp.Errors)
 	}
 	return nil

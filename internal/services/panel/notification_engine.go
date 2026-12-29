@@ -240,9 +240,14 @@ func (e *notificationEngine) savePersistedState(snapshot map[string]bool) {
 	}).Create(&row).Error
 }
 
-func (e *notificationEngine) dispatch(ctx context.Context, settings notificationSettings, msg notificationMessage) {
+type pendingNotification struct {
+	msg    notificationMessage
+	commit func()
+}
+
+func (e *notificationEngine) dispatch(ctx context.Context, settings notificationSettings, msg notificationMessage) bool {
 	if e == nil || e.app == nil {
-		return
+		return false
 	}
 	if err := e.app.deliverNotification(ctx, settings, msg); err != nil {
 		log.Printf("notifications: deliver %s (%s): %v", msg.Event, msg.Title, err)
@@ -254,7 +259,9 @@ func (e *notificationEngine) dispatch(ctx context.Context, settings notification
 			Message:  "通知发送失败",
 			Error:    err.Error(),
 		})
+		return false
 	}
+	return true
 }
 
 func (e *notificationEngine) tick(ctx context.Context) {
@@ -267,41 +274,54 @@ func (e *notificationEngine) tick(ctx context.Context) {
 		return
 	}
 	if !settings.Enabled || !settings.hasAnyChannel() {
+		e.clearLatencyTracking()
 		return
 	}
 	now := e.now()
 	offlineGrace := time.Duration(settings.OfflineGraceMinutes) * time.Minute
 	latencyGrace := time.Duration(settings.LatencyGraceMinutes) * time.Minute
 
-	var messages []notificationMessage
+	var items []pendingNotification
 	if settings.ServerOfflineEnabled {
-		messages = append(messages, e.checkOfflineServers(now, offlineGrace, settings.NotifyRecovery)...)
+		items = append(items, e.checkOfflineServers(now, offlineGrace, settings.NotifyRecovery)...)
 	}
 	if settings.LatencyDownEnabled && e.app.hostMonitorEnabled() {
-		messages = append(messages, e.checkLatencyFailures(now, latencyGrace)...)
+		items = append(items, e.checkLatencyFailures(now, latencyGrace)...)
+	} else {
+		e.clearLatencyTracking()
 	}
 	if settings.TrafficAlertEnabled {
-		messages = append(messages, e.checkTrafficAlerts(now, settings.TrafficThresholdPercent)...)
+		items = append(items, e.checkTrafficAlerts(now, settings.TrafficThresholdPercent)...)
 	}
 
-	for _, msg := range messages {
+	for _, item := range items {
 		if ctx.Err() != nil {
 			return
 		}
 		sendCtx, cancel := context.WithTimeout(ctx, notificationHTTPTimeout)
-		e.dispatch(sendCtx, settings, msg)
+		ok := e.dispatch(sendCtx, settings, item.msg)
 		cancel()
+		if ok && item.commit != nil {
+			item.commit()
+		}
 	}
 }
 
-func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Duration, notifyRecovery bool) []notificationMessage {
+func (e *notificationEngine) clearLatencyTracking() {
+	e.mu.Lock()
+	clear(e.latencyFailSince)
+	clear(e.latencyAlerted)
+	e.mu.Unlock()
+}
+
+func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Duration, notifyRecovery bool) []pendingNotification {
 	var servers []model.Server
 	if err := e.app.db.Select("id", "name", "address", "online", "last_seen").Find(&servers).Error; err != nil {
 		log.Printf("notifications: list servers: %v", err)
 		return nil
 	}
 	existing := make(map[uint]bool, len(servers))
-	var out []notificationMessage
+	var out []pendingNotification
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -321,7 +341,7 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 					if srv.Address != "" {
 						lines = append([]string{"🌐 地址：" + srv.Address}, lines...)
 					}
-					out = append(out, notificationMessage{
+					out = append(out, pendingNotification{msg: notificationMessage{
 						Event:     "server.online",
 						Severity:  "info",
 						Title:     "离线恢复",
@@ -334,7 +354,7 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 							"server_name": srv.Name,
 							"address":     srv.Address,
 						},
-					})
+					}})
 				}
 			}
 			continue
@@ -359,7 +379,7 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 		if elapsed < grace {
 			continue
 		}
-		e.offlineAlerted[srv.ID] = true
+		srvID := srv.ID
 		mins := int(elapsed.Minutes())
 		var lines []string
 		if srv.Address != "" {
@@ -370,20 +390,29 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 		} else {
 			lines = append(lines, "⏱️ 持续：刚刚断开")
 		}
-		out = append(out, notificationMessage{
-			Event:     "server.offline",
-			Severity:  "critical",
-			Title:     "离线告警",
-			Message:   strings.Join(lines, "\n"),
-			Target:    srv.Name,
-			Timestamp: now,
-			Details: map[string]any{
-				"scope":         "server",
-				"server_id":     srv.ID,
-				"server_name":   srv.Name,
-				"address":       srv.Address,
-				"offline_since": since.UTC(),
-				"grace_minutes": int(grace.Minutes()),
+		out = append(out, pendingNotification{
+			msg: notificationMessage{
+				Event:     "server.offline",
+				Severity:  "critical",
+				Title:     "离线告警",
+				Message:   strings.Join(lines, "\n"),
+				Target:    srv.Name,
+				Timestamp: now,
+				Details: map[string]any{
+					"scope":         "server",
+					"server_id":     srv.ID,
+					"server_name":   srv.Name,
+					"address":       srv.Address,
+					"offline_since": since.UTC(),
+					"grace_minutes": int(grace.Minutes()),
+				},
+			},
+			commit: func() {
+				e.mu.Lock()
+				if _, stillOffline := e.offlineSince[srvID]; stillOffline {
+					e.offlineAlerted[srvID] = true
+				}
+				e.mu.Unlock()
 			},
 		})
 	}
@@ -402,7 +431,7 @@ func (e *notificationEngine) checkOfflineServers(now time.Time, grace time.Durat
 	return out
 }
 
-func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Duration) []notificationMessage {
+func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Duration) []pendingNotification {
 	e.mu.Lock()
 	hasPending := len(e.latencyFailSince) > 0 || len(e.latencyAlerted) > 0
 	e.mu.Unlock()
@@ -429,7 +458,7 @@ func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Dura
 		taskByID[t.ID] = t
 	}
 
-	var out []notificationMessage
+	var out []pendingNotification
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -448,7 +477,7 @@ func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Dura
 		if elapsed < grace {
 			continue
 		}
-		e.latencyAlerted[key] = true
+		alertKey := key
 		mins := int(elapsed.Minutes())
 		lines := []string{
 			fmt.Sprintf("🎯 任务：%s", task.Name),
@@ -457,23 +486,32 @@ func (e *notificationEngine) checkLatencyFailures(now time.Time, grace time.Dura
 		if mins > 0 {
 			lines = append(lines, fmt.Sprintf("⏱️ 持续：%d 分钟", mins))
 		}
-		out = append(out, notificationMessage{
-			Event:     "latency.unreachable",
-			Severity:  "critical",
-			Title:     "线路告警",
-			Message:   strings.Join(lines, "\n"),
-			Target:    srv.Name,
-			Timestamp: now,
-			Details: map[string]any{
-				"scope":         "server",
-				"server_id":     srv.ID,
-				"server_name":   srv.Name,
-				"task_id":       task.ID,
-				"task_name":     task.Name,
-				"task_type":     task.Type,
-				"target":        task.Target,
-				"failing_since": failSince.UTC(),
-				"grace_minutes": int(grace.Minutes()),
+		out = append(out, pendingNotification{
+			msg: notificationMessage{
+				Event:     "latency.unreachable",
+				Severity:  "critical",
+				Title:     "线路告警",
+				Message:   strings.Join(lines, "\n"),
+				Target:    srv.Name,
+				Timestamp: now,
+				Details: map[string]any{
+					"scope":         "server",
+					"server_id":     srv.ID,
+					"server_name":   srv.Name,
+					"task_id":       task.ID,
+					"task_name":     task.Name,
+					"task_type":     task.Type,
+					"target":        task.Target,
+					"failing_since": failSince.UTC(),
+					"grace_minutes": int(grace.Minutes()),
+				},
+			},
+			commit: func() {
+				e.mu.Lock()
+				if _, stillFailing := e.latencyFailSince[alertKey]; stillFailing {
+					e.latencyAlerted[alertKey] = true
+				}
+				e.mu.Unlock()
 			},
 		})
 	}
@@ -507,7 +545,7 @@ func formatBytesHuman(b uint64) string {
 	}
 }
 
-func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent int) []notificationMessage {
+func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent int) []pendingNotification {
 	if thresholdPercent < 1 || thresholdPercent > 100 {
 		thresholdPercent = defaultTrafficThreshold
 	}
@@ -518,7 +556,11 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 	}
 
 	var servers []model.Server
-	if err := e.app.db.Where("host_traffic_limit > 0").Find(&servers).Error; err != nil {
+	if err := e.app.db.Select(
+		"id", "name", "host_traffic_limit", "host_traffic_reset_day",
+		"host_traffic_reset_hour", "host_traffic_timezone", "host_traffic_calc_mode",
+		"host_traffic_adjust_upload", "host_traffic_adjust_download", "host_traffic_adjust_cycle",
+	).Where("host_traffic_limit > 0").Find(&servers).Error; err != nil {
 		log.Printf("notifications: query servers for traffic alert: %v", err)
 		return nil
 	}
@@ -536,15 +578,18 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 		return nil
 	}
 
-	e.mu.Lock()
-	e.loadPersistedStateLocked()
-	activeKeys := make(map[string]bool)
-	dirty := false
-	var out []notificationMessage
-
-	// 1. Server host traffic limits
+	// Execute all per-server traffic queries OUTSIDE e.mu.Lock().
+	type serverTrafficSample struct {
+		srv        model.Server
+		cycleStart time.Time
+		used       uint64
+		pct        float64
+		key        string
+	}
+	serverSamples := make([]serverTrafficSample, 0, len(servers))
+	allQueriesOK := true
 	for i := range servers {
-		srv := &servers[i]
+		srv := servers[i]
 		resetDay := srv.HostTrafficResetDay
 		if !validTrafficResetDay(resetDay) {
 			resetDay = 1
@@ -557,43 +602,71 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 		cycleStart, _ := trafficCycleBoundsAtHour(now, resetDay, resetHour, srvLoc)
 		cycleUp, cycleDown, qErr := queryHostTrafficCycleTotals(e.app.db, srv.ID, cycleStart, now)
 		if qErr != nil {
+			allQueriesOK = false
 			continue
 		}
-		adjUp, adjDown := effectiveHostTrafficAdjustPair(srv, cycleStart)
+		adjUp, adjDown := effectiveHostTrafficAdjustPair(&srv, cycleStart)
 		effUp := applyHostTrafficAdjust(cycleUp, adjUp)
 		effDown := applyHostTrafficAdjust(cycleDown, adjDown)
 		used := rawHostTrafficUsage(effUp, effDown, normalizeHostTrafficCalcMode(srv.HostTrafficCalcMode))
 		pct := float64(used) * 100 / float64(srv.HostTrafficLimit)
 		key := fmt.Sprintf("server:%d:%s:%d", srv.ID, hostTrafficCycleKey(cycleStart), thresholdPercent)
-		activeKeys[key] = true
-		if pct >= threshold {
-			if !e.trafficAlerted[key] {
-				e.trafficAlerted[key] = true
-				dirty = true
+		serverSamples = append(serverSamples, serverTrafficSample{
+			srv: srv, cycleStart: cycleStart, used: used, pct: pct, key: key,
+		})
+	}
+
+	e.mu.Lock()
+	e.loadPersistedStateLocked()
+	activeKeys := make(map[string]bool)
+	dirty := false
+	var out []pendingNotification
+
+	commitTrafficKey := func(k string) func() {
+		return func() {
+			e.mu.Lock()
+			e.trafficAlerted[k] = true
+			snap := make(map[string]bool, len(e.trafficAlerted))
+			for key, val := range e.trafficAlerted {
+				snap[key] = val
+			}
+			e.mu.Unlock()
+			e.savePersistedState(snap)
+		}
+	}
+
+	// 1. Server host traffic limits
+	for _, sample := range serverSamples {
+		activeKeys[sample.key] = true
+		if sample.pct >= threshold {
+			if !e.trafficAlerted[sample.key] {
 				severity := "warn"
-				if pct >= 100 {
+				if sample.pct >= 100 {
 					severity = "critical"
 				}
-				out = append(out, notificationMessage{
-					Event:     "traffic.server",
-					Severity:  severity,
-					Title:     fmt.Sprintf("流量告警 (%.1f%%)", pct),
-					Message:   fmt.Sprintf("📊 已用：%s / %s\n⚠️ 阈值：%d%%", formatBytesHuman(used), formatBytesHuman(srv.HostTrafficLimit), thresholdPercent),
-					Target:    srv.Name,
-					Timestamp: now,
-					Details: map[string]any{
-						"scope":             "server",
-						"server_id":         srv.ID,
-						"server_name":       srv.Name,
-						"used_bytes":        used,
-						"limit_bytes":       srv.HostTrafficLimit,
-						"usage_percent":     math.Round(pct*10) / 10,
-						"threshold_percent": thresholdPercent,
+				out = append(out, pendingNotification{
+					msg: notificationMessage{
+						Event:     "traffic.server",
+						Severity:  severity,
+						Title:     fmt.Sprintf("流量告警 (%.1f%%)", sample.pct),
+						Message:   fmt.Sprintf("📊 已用：%s / %s\n⚠️ 阈值：%d%%", formatBytesHuman(sample.used), formatBytesHuman(sample.srv.HostTrafficLimit), thresholdPercent),
+						Target:    sample.srv.Name,
+						Timestamp: now,
+						Details: map[string]any{
+							"scope":             "server",
+							"server_id":         sample.srv.ID,
+							"server_name":       sample.srv.Name,
+							"used_bytes":        sample.used,
+							"limit_bytes":       sample.srv.HostTrafficLimit,
+							"usage_percent":     math.Round(sample.pct*10) / 10,
+							"threshold_percent": thresholdPercent,
+						},
 					},
+					commit: commitTrafficKey(sample.key),
 				})
 			}
-		} else if e.trafficAlerted[key] {
-			delete(e.trafficAlerted, key)
+		} else if e.trafficAlerted[sample.key] {
+			delete(e.trafficAlerted, sample.key)
 			dirty = true
 		}
 	}
@@ -617,28 +690,29 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 		activeKeys[key] = true
 		if pct >= threshold {
 			if !e.trafficAlerted[key] {
-				e.trafficAlerted[key] = true
-				dirty = true
 				severity := "warn"
 				if pct >= 100 {
 					severity = "critical"
 				}
-				out = append(out, notificationMessage{
-					Event:     "traffic.user",
-					Severity:  severity,
-					Title:     fmt.Sprintf("流量告警 (%.1f%%)", pct),
-					Message:   fmt.Sprintf("📊 已用：%s / %s\n⚠️ 阈值：%d%%", formatBytesHuman(q.Used), formatBytesHuman(q.Limit), thresholdPercent),
-					Target:    u.Email,
-					Timestamp: now,
-					Details: map[string]any{
-						"scope":             "user",
-						"user_id":           u.ID,
-						"user_email":        u.Email,
-						"used_bytes":        q.Used,
-						"limit_bytes":       q.Limit,
-						"usage_percent":     math.Round(pct*10) / 10,
-						"threshold_percent": thresholdPercent,
+				out = append(out, pendingNotification{
+					msg: notificationMessage{
+						Event:     "traffic.user",
+						Severity:  severity,
+						Title:     fmt.Sprintf("流量告警 (%.1f%%)", pct),
+						Message:   fmt.Sprintf("📊 已用：%s / %s\n⚠️ 阈值：%d%%", formatBytesHuman(q.Used), formatBytesHuman(q.Limit), thresholdPercent),
+						Target:    u.Email,
+						Timestamp: now,
+						Details: map[string]any{
+							"scope":             "user",
+							"user_id":           u.ID,
+							"user_email":        u.Email,
+							"used_bytes":        q.Used,
+							"limit_bytes":       q.Limit,
+							"usage_percent":     math.Round(pct*10) / 10,
+							"threshold_percent": thresholdPercent,
+						},
 					},
+					commit: commitTrafficKey(key),
 				})
 			}
 		} else if e.trafficAlerted[key] {
@@ -647,11 +721,14 @@ func (e *notificationEngine) checkTrafficAlerts(now time.Time, thresholdPercent 
 		}
 	}
 
-	// Prune obsolete cycle keys
-	for k := range e.trafficAlerted {
-		if !activeKeys[k] {
-			delete(e.trafficAlerted, k)
-			dirty = true
+	// Prune obsolete cycle keys only when all server queries succeeded so a
+	// transient DB error never drops persisted dedup keys and causes duplicate alerts.
+	if allQueriesOK {
+		for k := range e.trafficAlerted {
+			if !activeKeys[k] {
+				delete(e.trafficAlerted, k)
+				dirty = true
+			}
 		}
 	}
 	var snapshot map[string]bool

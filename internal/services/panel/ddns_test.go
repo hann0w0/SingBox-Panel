@@ -34,6 +34,7 @@ func TestDDNSSyncDualAndSeparateV4V6AndAddressLink(t *testing.T) {
 		}
 	}))
 	defer cfMock.Close()
+	app.ddnsHTTPClient = cfMock.Client()
 
 	sealed, err := app.encryptDDNSCredentials(ddns.Credentials{APIToken: "tok-1234", Endpoint: cfMock.URL})
 	if err != nil {
@@ -101,5 +102,54 @@ func TestDDNSSyncDualAndSeparateV4V6AndAddressLink(t *testing.T) {
 	creds, err := app.decryptDDNSCredentials(reloaded.CredentialsEnc)
 	if err != nil || creds.APIToken != "tok-1234" {
 		t.Fatalf("decrypt after rotate = %+v, err=%v", creds, err)
+	}
+}
+
+func TestDDNSIPv6OnlyMissingIPv6ReturnsErrorAndBlocksSecretExfil(t *testing.T) {
+	app, r := newNotificationTestApp(t)
+	r.PUT("/ddns/providers/:id", app.updateDDNSProvider)
+	r.POST("/ddns/providers/test", app.testDDNSProviderPayload)
+
+	sealed, err := app.encryptDDNSCredentials(ddns.Credentials{APIToken: "secret-cf-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := model.DDNSProvider{Name: "CF", Type: ddns.ProviderCloudflare, CredentialsEnc: sealed, DefaultZone: "example.com"}
+	if err := app.db.Create(&prov).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Server has only IPv4, no IPv6.
+	srv := model.Server{Name: "V4Only", AgentToken: "tok-v4only", PublicIP: "198.51.100.10"}
+	if err := app.db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	recV6, err := app.createDDNSRecordInternal(ddnsRecordPayload{
+		ServerID: srv.ID, ProviderID: prov.ID, Zone: "example.com", Domain: "v6only.example.com",
+		RecordMode: ddns.RecordModeIPv6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRec, syncErr := app.syncDDNSRecord(context.Background(), recV6.ID, true)
+	if syncErr == nil || !strings.Contains(syncErr.Error(), "IPv6") || gotRec.Status != ddns.StatusPending {
+		t.Fatalf("expected IPv6 missing error + pending status, got rec=%+v err=%v", gotRec, syncErr)
+	}
+
+	// Updating provider endpoint without re-entering secret must be rejected (prevents secret exfiltration).
+	updReq := httptest.NewRequest(http.MethodPut, "/ddns/providers/1", strings.NewReader(`{"name":"CF","type":"cloudflare","credentials":{"endpoint":"https://evil.example"}}`))
+	updReq.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, updReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when changing endpoint without secret, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// SSRF to loopback must be rejected when ddnsHTTPClient is nil (production mode).
+	ssrfReq := httptest.NewRequest(http.MethodPost, "/ddns/providers/test", strings.NewReader(`{"type":"cloudflare","credentials":{"api_token":"tok","endpoint":"https://127.0.0.1:8080"}}`))
+	ssrfReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, ssrfReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for loopback endpoint SSRF, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

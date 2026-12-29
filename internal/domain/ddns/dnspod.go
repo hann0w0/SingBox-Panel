@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +29,7 @@ type dnspodProvider struct {
 	client    *http.Client
 }
 
-func newDNSPodProvider(creds Credentials, client *http.Client) (*dnspodProvider, error) {
+func newDNSPodProvider(creds Credentials, client *http.Client, allowHTTP bool) (*dnspodProvider, error) {
 	sid := strings.TrimSpace(creds.SecretID)
 	skey := strings.TrimSpace(creds.SecretKey)
 	if sid == "" || skey == "" {
@@ -40,9 +39,9 @@ func newDNSPodProvider(creds Credentials, client *http.Client) (*dnspodProvider,
 	if ep == "" {
 		ep = defaultDNSPodEndpoint
 	}
-	parsed, err := url.Parse(ep)
-	if err != nil || parsed.Host == "" {
-		return nil, fmt.Errorf("无效的腾讯云 DNS 端点地址")
+	parsed, err := validateEndpointURL(ep, allowHTTP)
+	if err != nil {
+		return nil, fmt.Errorf("无效的腾讯云 DNS 端点地址: %w", err)
 	}
 	return &dnspodProvider{
 		secretID:  sid,
@@ -105,8 +104,8 @@ func (p *dnspodProvider) call(ctx context.Context, action string, payload any, o
 	if err != nil {
 		return err
 	}
+	req.Host = p.host
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Host", p.host)
 	req.Header.Set("X-TC-Action", action)
 	req.Header.Set("X-TC-Version", dnspodVersion)
 	req.Header.Set("X-TC-Timestamp", ts)
@@ -133,7 +132,7 @@ func (p *dnspodProvider) call(ctx context.Context, action string, payload any, o
 		return fmt.Errorf("腾讯云 DNS 错误 [%s]: %s", errCheck.Response.Error.Code, errCheck.Response.Error.Message)
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("腾讯云 DNS HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return fmt.Errorf("腾讯云 DNS HTTP %d: %s", resp.StatusCode, truncateErrBody(data, maxDDNSErrorBodyBytes))
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -149,20 +148,33 @@ func (p *dnspodProvider) Validate(ctx context.Context) error {
 }
 
 func (p *dnspodProvider) ListZones(ctx context.Context) ([]Zone, error) {
-	var resp struct {
-		Response struct {
-			DomainList []struct {
-				DomainId uint64 `json:"DomainId"`
-				Name     string `json:"Name"`
-			} `json:"DomainList"`
-		} `json:"Response"`
-	}
-	if err := p.call(ctx, "DescribeDomainList", map[string]any{"Limit": 100}, &resp); err != nil {
-		return nil, err
-	}
-	zones := make([]Zone, 0, len(resp.Response.DomainList))
-	for _, d := range resp.Response.DomainList {
-		zones = append(zones, Zone{ID: strconv.FormatUint(d.DomainId, 10), Name: NormalizeDomain(d.Name)})
+	const limit = 100
+	var zones []Zone
+	for page := 0; page < 20; page++ {
+		var resp struct {
+			Response struct {
+				DomainList []struct {
+					DomainId uint64 `json:"DomainId"`
+					Name     string `json:"Name"`
+				} `json:"DomainList"`
+			} `json:"Response"`
+		}
+		payload := map[string]any{"Limit": limit}
+		if page > 0 {
+			payload["Offset"] = page * limit
+		}
+		if err := p.call(ctx, "DescribeDomainList", payload, &resp); err != nil {
+			if strings.Contains(err.Error(), "NoDataOfDomain") {
+				break
+			}
+			return nil, err
+		}
+		for _, d := range resp.Response.DomainList {
+			zones = append(zones, Zone{ID: strconv.FormatUint(d.DomainId, 10), Name: NormalizeDomain(d.Name)})
+		}
+		if len(resp.Response.DomainList) < limit {
+			break
+		}
 	}
 	return zones, nil
 }
@@ -200,6 +212,26 @@ func (p *dnspodProvider) UpsertRecord(ctx context.Context, req UpsertRequest) (R
 
 	if len(listResp.Response.RecordList) > 0 {
 		existing := listResp.Response.RecordList[0]
+		matchedByID := false
+		if req.RemoteID != "" {
+			if wantID, err := strconv.ParseUint(req.RemoteID, 10, 64); err == nil && wantID > 0 {
+				for _, candidate := range listResp.Response.RecordList {
+					if candidate.RecordId == wantID {
+						existing = candidate
+						matchedByID = true
+						break
+					}
+				}
+			}
+		}
+		if !matchedByID {
+			for _, candidate := range listResp.Response.RecordList {
+				if candidate.Line == "默认" || strings.EqualFold(candidate.Line, "default") {
+					existing = candidate
+					break
+				}
+			}
+		}
 		idStr := strconv.FormatUint(existing.RecordId, 10)
 		if strings.EqualFold(existing.Value, req.Value) && (req.TTL <= 0 || existing.TTL == ttl) {
 			return RecordResult{RemoteID: idStr, Changed: false}, nil
@@ -281,8 +313,12 @@ func (p *dnspodProvider) DeleteRecord(ctx context.Context, req DeleteRequest) er
 		}
 		recordID = listResp.Response.RecordList[0].RecordId
 	}
-	return p.call(ctx, "DeleteRecord", map[string]any{
+	err = p.call(ctx, "DeleteRecord", map[string]any{
 		"Domain":   zone,
 		"RecordId": recordID,
 	}, nil)
+	if err != nil && (strings.Contains(err.Error(), "NoDataOfRecord") || strings.Contains(err.Error(), "RecordIdInvalid")) {
+		return nil
+	}
+	return err
 }

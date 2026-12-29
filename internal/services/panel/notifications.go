@@ -15,16 +15,20 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
+
+var errNotificationSettingsCorrupt = errors.New("通知设置数据损坏或无法解密")
 
 const (
 	notificationSettingKey    = "notification_settings"
@@ -247,7 +251,7 @@ func (a *App) loadNotificationSettings() (notificationSettings, error) {
 	}
 	var stored notificationStoredSettings
 	if err := json.Unmarshal([]byte(row.Value), &stored); err != nil {
-		return settings, fmt.Errorf("解析通知设置失败：%w", err)
+		return settings, fmt.Errorf("%w：解析通知设置失败：%v", errNotificationSettingsCorrupt, err)
 	}
 	settings.Enabled = stored.Enabled
 	settings.TelegramEnabled = stored.TelegramEnabled
@@ -277,18 +281,71 @@ func (a *App) loadNotificationSettings() (notificationSettings, error) {
 	if stored.EncryptedTelegramBotToken != "" {
 		token, err := a.decryptNotificationSecret(stored.EncryptedTelegramBotToken)
 		if err != nil {
-			return settings, err
+			return settings, fmt.Errorf("%w：%v", errNotificationSettingsCorrupt, err)
 		}
 		settings.TelegramBotToken = token
 	}
 	if stored.EncryptedWebhookSecret != "" {
 		secret, err := a.decryptNotificationSecret(stored.EncryptedWebhookSecret)
 		if err != nil {
-			return settings, err
+			return settings, fmt.Errorf("%w：%v", errNotificationSettingsCorrupt, err)
 		}
 		settings.WebhookSecret = secret
 	}
 	return settings, nil
+}
+
+// reencryptNotificationSettings re-encrypts Telegram bot token and webhook
+// secret when a backup is restored under a different jwt_secret.
+func (a *App) reencryptNotificationSettings(staged *gorm.DB, fromSecret, toSecret string) (string, error) {
+	if staged == nil || !staged.Migrator().HasTable(&model.Setting{}) {
+		return "", nil
+	}
+	var row model.Setting
+	res := staged.Where("key = ?", notificationSettingKey).Limit(1).Find(&row)
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected == 0 || strings.TrimSpace(row.Value) == "" {
+		return "", nil
+	}
+	var stored notificationStoredSettings
+	if err := json.Unmarshal([]byte(row.Value), &stored); err != nil {
+		return "备份中的通知设置格式异常，请重新配置通知渠道", nil
+	}
+	if stored.EncryptedTelegramBotToken == "" && stored.EncryptedWebhookSecret == "" {
+		return "", nil
+	}
+	fromKey := strings.TrimSpace(fromSecret)
+	toKey := strings.TrimSpace(toSecret)
+	if fromKey == "" {
+		fromKey = toKey
+	}
+	if toKey == "" || (fromKey == toKey && fromSecret != "") {
+		return "", nil
+	}
+	fromApp := &App{cfg: a.cfg, db: staged}
+	fromApp.cfg.JWTSecret = fromKey
+	loaded, err := fromApp.loadNotificationSettings()
+	if err != nil {
+		log.Printf("restore: clear unreadable notification secrets: %v", err)
+		stored.EncryptedTelegramBotToken = ""
+		stored.EncryptedWebhookSecret = ""
+		stored.TelegramEnabled = false
+		if raw, marshalErr := json.Marshal(stored); marshalErr == nil {
+			_ = staged.Model(&model.Setting{}).Where("key = ?", notificationSettingKey).Update("value", string(raw)).Error
+		}
+		return "备份中的通知密钥无法解密，已清除；请重新填写 Telegram Bot Token / Webhook 密钥", nil
+	}
+	if fromKey == toKey {
+		return "", nil
+	}
+	toApp := &App{cfg: a.cfg, db: staged}
+	toApp.cfg.JWTSecret = toKey
+	if err := toApp.saveNotificationSettings(loaded); err != nil {
+		return "", fmt.Errorf("重加密通知密钥失败：%w", err)
+	}
+	return "", nil
 }
 
 func (a *App) saveNotificationSettings(settings notificationSettings) error {
@@ -355,31 +412,41 @@ func applyNotificationSettingsReq(base notificationSettings, req updateNotificat
 	if req.TelegramEnabled != nil {
 		next.TelegramEnabled = *req.TelegramEnabled
 	}
+	telegramBaseChanged := false
+	if req.TelegramAPIBase != nil {
+		nextBase := strings.TrimRight(strings.TrimSpace(*req.TelegramAPIBase), "/")
+		telegramBaseChanged = nextBase != strings.TrimRight(strings.TrimSpace(base.TelegramAPIBase), "/")
+		next.TelegramAPIBase = nextBase
+	}
 	if req.ClearTelegramBotToken {
 		next.TelegramBotToken = ""
-	} else if req.TelegramBotToken != nil {
-		if trimmed := strings.TrimSpace(*req.TelegramBotToken); trimmed != "" {
-			next.TelegramBotToken = trimmed
-		}
+	} else if req.TelegramBotToken != nil && strings.TrimSpace(*req.TelegramBotToken) != "" {
+		next.TelegramBotToken = strings.TrimSpace(*req.TelegramBotToken)
+	} else if telegramBaseChanged {
+		// Changing Telegram API endpoint must never forward a previously stored bot
+		// token to a new destination without explicitly re-entering the token.
+		next.TelegramBotToken = ""
 	}
 	if req.TelegramChatID != nil {
 		next.TelegramChatID = strings.TrimSpace(*req.TelegramChatID)
 	}
-	if req.TelegramAPIBase != nil {
-		next.TelegramAPIBase = strings.TrimRight(strings.TrimSpace(*req.TelegramAPIBase), "/")
-	}
 	if req.WebhookEnabled != nil {
 		next.WebhookEnabled = *req.WebhookEnabled
 	}
+	webhookURLChanged := false
 	if req.WebhookURL != nil {
-		next.WebhookURL = strings.TrimSpace(*req.WebhookURL)
+		nextURL := strings.TrimSpace(*req.WebhookURL)
+		webhookURLChanged = nextURL != strings.TrimSpace(base.WebhookURL)
+		next.WebhookURL = nextURL
 	}
 	if req.ClearWebhookSecret {
 		next.WebhookSecret = ""
-	} else if req.WebhookSecret != nil {
-		if trimmed := strings.TrimSpace(*req.WebhookSecret); trimmed != "" {
-			next.WebhookSecret = trimmed
-		}
+	} else if req.WebhookSecret != nil && strings.TrimSpace(*req.WebhookSecret) != "" {
+		next.WebhookSecret = strings.TrimSpace(*req.WebhookSecret)
+	} else if webhookURLChanged {
+		// Changing Webhook URL must never sign requests to a new host with a
+		// previously stored secret unless explicitly re-entered.
+		next.WebhookSecret = ""
 	}
 	if req.ServerOfflineEnabled != nil {
 		next.ServerOfflineEnabled = *req.ServerOfflineEnabled
@@ -461,7 +528,11 @@ func (a *App) updateNotificationSettings(c *gin.Context) {
 
 	current, err := a.loadNotificationSettings()
 	if err != nil {
-		// Allow overwriting corrupted secret data cleanly if the admin is updating settings.
+		if !errors.Is(err, errNotificationSettingsCorrupt) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		// Allow overwriting corrupted/undecryptable secret data cleanly if the admin is updating settings.
 		current = defaultNotificationSettings()
 	}
 	next, errMsg := applyNotificationSettingsReq(current, req)
@@ -478,15 +549,17 @@ func (a *App) updateNotificationSettings(c *gin.Context) {
 
 func (a *App) testNotification(c *gin.Context) {
 	var req updateNotificationSettingsReq
-	if c.Request.ContentLength != 0 {
-		if !bindJSON(c, &req) {
-			return
-		}
+	if !bindOptionalJSON(c, &req) {
+		return
 	}
 	a.notificationSettingsMu.Lock()
 	current, err := a.loadNotificationSettings()
 	a.notificationSettingsMu.Unlock()
 	if err != nil {
+		if !errors.Is(err, errNotificationSettingsCorrupt) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 		current = defaultNotificationSettings()
 	}
 	candidate, errMsg := applyNotificationSettingsReq(current, req)
@@ -523,7 +596,7 @@ func (a *App) notificationHTTPClient() *http.Client {
 	if a != nil && a.notifyHTTPClient != nil {
 		return a.notifyHTTPClient
 	}
-	return &http.Client{Timeout: notificationHTTPTimeout}
+	return safePublicHTTPClient(notificationHTTPTimeout, false)
 }
 
 func (a *App) deliverNotification(ctx context.Context, settings notificationSettings, msg notificationMessage) error {
@@ -727,12 +800,8 @@ func (a *App) sendWebhookNotification(ctx context.Context, settings notification
 		return sanitizeHTTPError(err)
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		detail := strings.TrimSpace(string(respBody))
-		if detail != "" {
-			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, trimRunes(detail, 200))
-		}
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return nil

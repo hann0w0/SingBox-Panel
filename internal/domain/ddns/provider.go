@@ -4,9 +4,45 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+const maxDDNSErrorBodyBytes = 512
+
+var regionPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`)
+
+func validateRegion(region string) error {
+	if region == "" {
+		return nil
+	}
+	if !regionPattern.MatchString(strings.ToLower(region)) {
+		return fmt.Errorf("无效的区域名称 %q", region)
+	}
+	return nil
+}
+
+func validateEndpointURL(ep string, allowInsecureHTTP bool) (*url.URL, error) {
+	parsed, err := url.Parse(ep)
+	if err != nil || parsed == nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, fmt.Errorf("无效的 DNS API 端点地址")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && !(allowInsecureHTTP && scheme == "http") {
+		return nil, fmt.Errorf("DNS API 端点必须使用 https://")
+	}
+	return parsed, nil
+}
+
+func truncateErrBody(data []byte, limit int) string {
+	s := strings.TrimSpace(string(data))
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	return s[:limit] + "…"
+}
 
 const (
 	ProviderCloudflare  = "cloudflare"
@@ -113,6 +149,13 @@ func NormalizeDomain(raw string) string {
 	return d
 }
 
+func hasEmptyDomainLabel(d string) bool {
+	if d == "" || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") || strings.Contains(d, "..") {
+		return true
+	}
+	return false
+}
+
 // SplitDomain splits a full domain into (subDomain / RR, zone).
 // When domain equals zone, subDomain is "@".
 func SplitDomain(domain, zone string) (subDomain string, rootZone string, err error) {
@@ -120,6 +163,12 @@ func SplitDomain(domain, zone string) (subDomain string, rootZone string, err er
 	z := NormalizeDomain(zone)
 	if d == "" {
 		return "", "", fmt.Errorf("域名不能为空")
+	}
+	if hasEmptyDomainLabel(d) {
+		return "", "", fmt.Errorf("无效域名 %q", domain)
+	}
+	if z != "" && hasEmptyDomainLabel(z) {
+		return "", "", fmt.Errorf("无效主域名 %q", zone)
 	}
 	if z == "" {
 		parts := strings.Split(d, ".")
@@ -137,7 +186,7 @@ func SplitDomain(domain, zone string) (subDomain string, rootZone string, err er
 	}
 	sub := strings.TrimSuffix(d, suffix)
 	if sub == "" {
-		return "@", z, nil
+		return "", "", fmt.Errorf("无效域名 %q", domain)
 	}
 	return sub, z, nil
 }
@@ -163,16 +212,17 @@ func defaultHTTPClient(c *http.Client) *http.Client {
 
 // NewProvider constructs a Provider implementation for the given type.
 func NewProvider(typ string, creds Credentials, client *http.Client) (Provider, error) {
+	allowHTTP := client != nil
 	httpClient := defaultHTTPClient(client)
 	switch strings.ToLower(strings.TrimSpace(typ)) {
 	case ProviderCloudflare:
-		return newCloudflareProvider(creds, httpClient)
+		return newCloudflareProvider(creds, httpClient, allowHTTP)
 	case ProviderDNSPod:
-		return newDNSPodProvider(creds, httpClient)
+		return newDNSPodProvider(creds, httpClient, allowHTTP)
 	case ProviderAliyun:
-		return newAliyunProvider(creds, httpClient)
+		return newAliyunProvider(creds, httpClient, allowHTTP)
 	case ProviderHuaweiCloud:
-		return newHuaweiCloudProvider(creds, httpClient)
+		return newHuaweiCloudProvider(creds, httpClient, allowHTTP)
 	default:
 		return nil, fmt.Errorf("不支持的 DNS 服务商: %s", typ)
 	}

@@ -64,6 +64,9 @@ type App struct {
 	// operations so token rotation cannot overwrite sync metadata (or vice versa).
 	oneDriveSettingsMu     sync.Mutex
 	oneDriveTokenMu        sync.Mutex
+	oneDriveAccessToken    string
+	oneDriveAccessExpiry   time.Time
+	oneDriveAccessKeyHash  string
 	notificationSettingsMu sync.Mutex
 	notifyHTTPClient       *http.Client
 	notifier               *notificationEngine

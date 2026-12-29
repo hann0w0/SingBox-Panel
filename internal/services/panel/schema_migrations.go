@@ -26,6 +26,7 @@ type schemaMigration struct {
 	name    string
 	ddl     func(*gorm.DB) error
 	up      func(*gorm.DB) error
+	postDDL func(*gorm.DB) error
 }
 
 var applicationMigrations = []schemaMigration{
@@ -46,9 +47,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 3,
 		name:    "multi-user credential seeds",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.User{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.User{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.User{}); err != nil {
+					return err
+				}
 			}
 			var users []model.User
 			if err := tx.Where("proxy_token = '' OR proxy_token IS NULL").Find(&users).Error; err != nil {
@@ -96,10 +100,13 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 8,
 		name:    "custom node multi-user + structured nodes",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.CustomNode{}) },
 		up: func(tx *gorm.DB) error {
 			legacyUserID := tx.Migrator().HasColumn(&model.CustomNode{}, "user_id")
-			if err := tx.AutoMigrate(&model.CustomNode{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.CustomNode{}); err != nil {
+					return err
+				}
 			}
 			if !legacyUserID {
 				return nil
@@ -127,9 +134,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 9,
 		name:    "explicit custom node audience",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.CustomNode{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.CustomNode{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.CustomNode{}); err != nil {
+					return err
+				}
 			}
 			var nodes []model.CustomNode
 			if err := tx.Find(&nodes).Error; err != nil {
@@ -164,9 +174,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 12,
 		name:    "subscription node name rewrite rules",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.CustomNodeSubscription{}, &model.CustomNode{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.CustomNodeSubscription{}, &model.CustomNode{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.CustomNodeSubscription{}, &model.CustomNode{}); err != nil {
+					return err
+				}
 			}
 			// Existing managed nodes predate SourceName. Their current display
 			// name is the only trustworthy source value available at migration
@@ -204,9 +217,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 16,
 		name:    "normalized account identifiers",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.User{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.User{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.User{}); err != nil {
+					return err
+				}
 			}
 			var users []model.User
 			if err := tx.Order("id").Find(&users).Error; err != nil {
@@ -255,9 +271,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 19,
 		name:    "stable agent credential normalization",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.Server{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.Server{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.Server{}); err != nil {
+					return err
+				}
 			}
 			var servers []model.Server
 			if err := tx.Select("id", "agent_token").Find(&servers).Error; err != nil {
@@ -316,9 +335,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 22,
 		name:    "traffic hourly rollups, server quotas and usage tracking",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.TrafficHourly{}, &model.SubscriptionFetch{}, &model.User{}, &model.Server{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.TrafficHourly{}, &model.SubscriptionFetch{}, &model.User{}, &model.Server{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.TrafficHourly{}, &model.SubscriptionFetch{}, &model.User{}, &model.Server{}); err != nil {
+					return err
+				}
 			}
 			if err := tx.Model(&model.Server{}).Where("traffic_reset_day IS NULL OR traffic_reset_day < 1 OR traffic_reset_day > 31").
 				Update("traffic_reset_day", 1).Error; err != nil {
@@ -344,6 +366,7 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 25,
 		name:    "persistent proxy traffic identities",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.UserTrafficIdentity{}) },
 		up:      migrateUserTrafficIdentities,
 	},
 	{
@@ -359,14 +382,18 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 28,
 		name:    "persistent inbound traffic tag identities",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.InboundTrafficIdentity{}) },
 		up:      migrateInboundTrafficIdentities,
 	},
 	{
 		version: 29,
 		name:    "managed subscription node enabled preference",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.CustomNode{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.CustomNode{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.CustomNode{}); err != nil {
+					return err
+				}
 			}
 			// Later versions removed the per-node switch entirely, so a fresh
 			// database never creates these columns. Only backfill a database
@@ -402,7 +429,9 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 33,
 		name:    "shared rule sets with per-server assignment",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.ServerRuleSet{}) },
 		up:      migrateSharedRuleSets,
+		postDDL: finalizeSharedRuleSetsMySQLDDL,
 	},
 	{
 		version: 34,
@@ -422,6 +451,7 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 37,
 		name:    "user forward derived nodes",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.UserForward{}) },
 		up:      migrateUserForwards,
 	},
 	{
@@ -491,9 +521,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 45,
 		name:    "traffic report cursor retention timestamp",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.TrafficReportCursor{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.TrafficReportCursor{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.TrafficReportCursor{}); err != nil {
+					return err
+				}
 			}
 			now := time.Now().UTC()
 			return tx.Model(&model.TrafficReportCursor{}).
@@ -533,9 +566,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 50,
 		name:    "host hardware metrics and host traffic tables",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.Server{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.Server{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.Server{}, &model.HostTrafficRecord{}, &model.HostTrafficHourly{}); err != nil {
+					return err
+				}
 			}
 			if err := tx.Model(&model.Server{}).Where("host_traffic_reset_day IS NULL OR host_traffic_reset_day < 1 OR host_traffic_reset_day > 31").
 				Update("host_traffic_reset_day", 1).Error; err != nil {
@@ -573,11 +609,13 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 56,
 		name:    "decoupled user landing nodes",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.UserNode{}, &model.UserForward{}) },
 		up:      migrateUserLandingNodes,
 	},
 	{
 		version: 57,
 		name:    "relational user access grant tables",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.UserServerGrant{}, &model.UserInboundGrant{}, &model.UserCustomNodeGrant{}) },
 		up:      migrateUserAccessGrants,
 	},
 	{
@@ -588,9 +626,12 @@ var applicationMigrations = []schemaMigration{
 	{
 		version: 59,
 		name:    "host traffic reset timezone and hour",
+		ddl:     func(db *gorm.DB) error { return db.AutoMigrate(&model.Server{}) },
 		up: func(tx *gorm.DB) error {
-			if err := tx.AutoMigrate(&model.Server{}); err != nil {
-				return err
+			if tx.Dialector.Name() != "mysql" {
+				if err := tx.AutoMigrate(&model.Server{}); err != nil {
+					return err
+				}
 			}
 			if err := tx.Model(&model.Server{}).Where("host_traffic_timezone IS NULL OR host_traffic_timezone = ''").
 				Update("host_traffic_timezone", "UTC").Error; err != nil {
@@ -748,7 +789,7 @@ func detachUserPrivateOutbounds(tx *gorm.DB) error {
 		}
 		nextTag := row.Tag
 		for suffix := 2; used[nextTag] || builtinOutboundTags[nextTag]; suffix++ {
-			nextTag = fmt.Sprintf("%s-%d", row.Tag, suffix)
+			nextTag = fitTagWithSuffix(row.Tag, fmt.Sprintf("-%d", suffix), 64)
 		}
 		used[nextTag] = true
 		if nextTag != row.Tag {
@@ -773,8 +814,10 @@ func detachUserPrivateOutbounds(tx *gorm.DB) error {
 // derives forwarded nodes from ad-hoc rules, so without this step an existing
 // subscription would silently lose its derived node after upgrading.
 func migrateUserForwards(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.UserForward{}); err != nil {
-		return err
+	if tx.Dialector.Name() != "mysql" {
+		if err := tx.AutoMigrate(&model.UserForward{}); err != nil {
+			return err
+		}
 	}
 	var rules []model.RouteRule
 	if err := tx.Where("outbound NOT IN ?", []string{"direct", "block", "reject", "sniff", "hijack-dns"}).Order("id").Find(&rules).Error; err != nil {
@@ -845,13 +888,76 @@ func migrateUserForwards(tx *gorm.DB) error {
 //
 // On a database that commits DDL implicitly a known idempotent migration is
 // retried instead of failing forever; see migrationReplaySafe.
+func fitTagWithSuffix(base, suffix string, maxBytes int) string {
+	limit := maxBytes - len(suffix)
+	if limit < 0 {
+		limit = 0
+	}
+	if len(base) <= limit {
+		return base + suffix
+	}
+	var out []rune
+	bytes := 0
+	for _, r := range base {
+		n := len(string(r))
+		if bytes+n > limit {
+			break
+		}
+		out = append(out, r)
+		bytes += n
+	}
+	return string(out) + suffix
+}
+
 func runSchemaMigrations(db *gorm.DB, cfg config.DatabaseConfig) error {
+	fileDatabase := strings.EqualFold(cfg.Driver, "sqlite") || cfg.Driver == ""
+	if !fileDatabase {
+		return db.Connection(func(connDB *gorm.DB) error {
+			release, err := acquireMigrationAdvisoryLock(connDB)
+			if err != nil {
+				return err
+			}
+			defer release()
+			return runSchemaMigrationsLocked(connDB, cfg, false)
+		})
+	}
+	return runSchemaMigrationsLocked(db, cfg, true)
+}
+
+func acquireMigrationAdvisoryLock(connDB *gorm.DB) (func(), error) {
+	switch connDB.Dialector.Name() {
+	case "mysql":
+		const lockName = "singbox_panel_schema_migrations"
+		var got *int
+		if err := connDB.Raw("SELECT GET_LOCK(?, 60)", lockName).Scan(&got).Error; err != nil {
+			return nil, fmt.Errorf("acquire mysql migration lock: %w", err)
+		}
+		if got == nil || *got != 1 {
+			return nil, fmt.Errorf("timed out waiting for mysql schema migration lock")
+		}
+		return func() {
+			var released *int
+			_ = connDB.Raw("SELECT RELEASE_LOCK(?)", lockName).Scan(&released).Error
+		}, nil
+	case "postgres":
+		const lockKey int64 = 648921735401
+		if err := connDB.Exec("SELECT pg_advisory_lock(?)", lockKey).Error; err != nil {
+			return nil, fmt.Errorf("acquire postgres migration lock: %w", err)
+		}
+		return func() {
+			_ = connDB.Exec("SELECT pg_advisory_unlock(?)", lockKey).Error
+		}, nil
+	default:
+		return func() {}, nil
+	}
+}
+
+func runSchemaMigrationsLocked(db *gorm.DB, cfg config.DatabaseConfig, fileDatabase bool) error {
 	migrations, err := validateMigrations(applicationMigrations)
 	if err != nil {
 		return err
 	}
 
-	fileDatabase := strings.EqualFold(cfg.Driver, "sqlite") || cfg.Driver == ""
 	applied, hasVersionTable, replay, err := validateSchemaMigrationHistory(db, migrations, !fileDatabase)
 	if err != nil {
 		return err
@@ -908,17 +1014,34 @@ func runSchemaMigrations(db *gorm.DB, cfg config.DatabaseConfig) error {
 				return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
 			}
 		}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if err := migration.up(tx); err != nil {
-				return err
+		if migration.postDDL != nil && db.Dialector.Name() == "mysql" {
+			if err := db.Transaction(func(tx *gorm.DB) error {
+				return migration.up(tx)
+			}); err != nil {
+				return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
 			}
-			return tx.Model(&model.SchemaMigration{}).Where("version = ?", migration.version).Updates(map[string]any{
+			if err := migration.postDDL(db); err != nil {
+				return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
+			}
+			if err := db.Model(&model.SchemaMigration{}).Where("version = ?", migration.version).Updates(map[string]any{
 				"dirty":      false,
 				"applied_at": time.Now().UTC(),
-			}).Error
-		})
-		if err != nil {
-			return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
+			}).Error; err != nil {
+				return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
+			}
+		} else {
+			err := db.Transaction(func(tx *gorm.DB) error {
+				if err := migration.up(tx); err != nil {
+					return err
+				}
+				return tx.Model(&model.SchemaMigration{}).Where("version = ?", migration.version).Updates(map[string]any{
+					"dirty":      false,
+					"applied_at": time.Now().UTC(),
+				}).Error
+			})
+			if err != nil {
+				return fmt.Errorf("schema migration %d (%s): %w", migration.version, migration.name, err)
+			}
 		}
 		log.Printf("database schema migrated to version %d (%s)", migration.version, migration.name)
 	}

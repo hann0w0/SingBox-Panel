@@ -230,6 +230,11 @@ func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeS
 		c.JSON(http.StatusBadRequest, gin.H{"error": "仅 SQLite 部署支持一键恢复"})
 		return
 	}
+	dbPath, err := resolveRestoreTargetPath(dbPath)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "解析数据库目标路径失败：" + err.Error()})
+		return
+	}
 
 	stageDir, err := os.MkdirTemp(filepath.Dir(dbPath), ".restore-")
 	if err != nil {
@@ -355,19 +360,23 @@ func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeS
 		c.JSON(http.StatusBadRequest, gin.H{"error": "恢复 OneDrive 配置失败：" + err.Error()})
 		return
 	}
-	if err := a.reencryptDDNSProviders(staged, importedSecret, runtimeSecret); err != nil {
+	ddnsWarning, err := a.reencryptDDNSProviders(staged, importedSecret, runtimeSecret)
+	if err != nil {
 		if sqlDB, closeErr := staged.DB(); closeErr == nil {
 			_ = sqlDB.Close()
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "重加密 DDNS 凭据失败：" + err.Error()})
 		return
 	}
-	if cloudWarning != "" {
-		if secretWarning != "" {
-			secretWarning += "；"
+	notifWarning, err := a.reencryptNotificationSettings(staged, importedSecret, runtimeSecret)
+	if err != nil {
+		if sqlDB, closeErr := staged.DB(); closeErr == nil {
+			_ = sqlDB.Close()
 		}
-		secretWarning += cloudWarning
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "重加密通知密钥失败：" + err.Error()})
+		return
 	}
+	secretWarning = appendRestoreWarning(secretWarning, cloudWarning, ddnsWarning, notifWarning)
 	if beforeSwitch != nil {
 		if err := staged.Transaction(func(tx *gorm.DB) error {
 			return beforeSwitch(tx, runtimeSecret)
@@ -379,8 +388,9 @@ func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeS
 			return
 		}
 	}
-	if sqlDB, err := staged.DB(); err == nil {
-		_ = sqlDB.Close()
+	if err := finalizeStagedSQLite(staged, stagedDB); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "提交暂存数据库日志失败：" + err.Error()})
+		return
 	}
 
 	// From here on the archive is trusted. Do the destructive work in an order
@@ -446,7 +456,13 @@ func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeS
 
 	// 2) close the live connection pool so no descriptor pins the old inode.
 	if sqlDB, err := a.db.DB(); err == nil {
-		_ = sqlDB.Close()
+		if closeErr := sqlDB.Close(); closeErr != nil {
+			log.Printf("restore: close live db pool: %v", closeErr)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for sqlDB.Stats().OpenConnections > 0 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 
 	// 3) remove stale journals, then move the imported DB into place. Both files
@@ -496,9 +512,7 @@ func (a *App) restoreBackupReaderWithHook(c *gin.Context, src io.Reader, beforeS
 	} else if err == nil {
 		_ = syncParentDirectory(markerPath)
 	}
-	if restoreWarning == "" {
-		restoreWarning = secretWarning
-	}
+	restoreWarning = appendRestoreWarning(secretWarning, restoreWarning)
 	if restoreWarning != "" {
 		c.Header("X-Restore-Warning", restoreWarning)
 	}
@@ -1182,25 +1196,27 @@ func RecoverPendingRestore(cfg config.PanelConfig, cfgPath string) error {
 		// do it loudly rather than silently.
 		log.Printf("pending restore: live database %s is missing; recovering pre-restore snapshot %s and its signing key",
 			dbPath, marker.RollbackPath)
-		if err := restoreRollbackSnapshot(dbPath, cfgPath, marker); err != nil {
+		if err := restoreRollbackSnapshot(cfg, dbPath, cfgPath, marker); err != nil {
 			return fmt.Errorf("live database is missing and the pre-restore snapshot could not be restored: %w", err)
 		}
 	case matches(marker.TargetSHA256):
-		applied, warning := persistRestoredJWTSecret(cfgPath, dbPath, marker.JWTSecret)
-		if !applied {
-			return fmt.Errorf("finish pending restore jwt_secret: %s", warning)
+		if currentEffectiveJWTSecret(cfg, dbPath) != marker.JWTSecret {
+			applied, warning := persistRestoredJWTSecret(cfgPath, dbPath, marker.JWTSecret)
+			if !applied {
+				return fmt.Errorf("finish pending restore jwt_secret: %s", warning)
+			}
 		}
 	case matches(marker.LiveSHA256):
 		// The process stopped before the database switch. Keep the live database
 		// and its current signing key; only discard the unfinished marker.
 	case matches(marker.RollbackSHA256):
-		if err := applyPreviousJWTSecret(cfgPath, dbPath, marker); err != nil {
+		if err := applyPreviousJWTSecret(cfg, cfgPath, dbPath, marker); err != nil {
 			return err
 		}
 	default:
 		log.Printf("pending restore: live database %s matches no recorded state; recovering pre-restore snapshot %s",
 			dbPath, marker.RollbackPath)
-		if err := restoreRollbackSnapshot(dbPath, cfgPath, marker); err != nil {
+		if err := restoreRollbackSnapshot(cfg, dbPath, cfgPath, marker); err != nil {
 			return err
 		}
 	}
@@ -1214,7 +1230,7 @@ func RecoverPendingRestore(cfg config.PanelConfig, cfgPath string) error {
 // database. It proves the snapshot's checksum before writing anything, so an
 // unrelated or truncated file next to the database can never become the live one,
 // and it re-applies the signing key that was live before the restore.
-func restoreRollbackSnapshot(dbPath, cfgPath string, marker pendingRestore) error {
+func restoreRollbackSnapshot(cfg config.PanelConfig, dbPath, cfgPath string, marker pendingRestore) error {
 	if marker.RollbackPath == "" || !strings.HasPrefix(marker.RollbackPath, dbPath+".pre-restore-") {
 		return fmt.Errorf("pending restore marker does not name a rollback snapshot next to %s", dbPath)
 	}
@@ -1228,20 +1244,105 @@ func restoreRollbackSnapshot(dbPath, cfgPath string, marker pendingRestore) erro
 	if err := copyFile(marker.RollbackPath, dbPath); err != nil {
 		return fmt.Errorf("recover rollback snapshot %s: %w", marker.RollbackPath, err)
 	}
-	return applyPreviousJWTSecret(cfgPath, dbPath, marker)
+	return applyPreviousJWTSecret(cfg, cfgPath, dbPath, marker)
 }
 
 // applyPreviousJWTSecret restores the signing key that was in use before the
 // interrupted restore, so the database that is now live keeps the key that
 // encrypted its stored secrets.
-func applyPreviousJWTSecret(cfgPath, dbPath string, marker pendingRestore) error {
+func applyPreviousJWTSecret(cfg config.PanelConfig, cfgPath, dbPath string, marker pendingRestore) error {
 	if marker.PreviousJWTSecret == "" {
+		return nil
+	}
+	if currentEffectiveJWTSecret(cfg, dbPath) == marker.PreviousJWTSecret {
 		return nil
 	}
 	applied, warning := persistRestoredJWTSecret(cfgPath, dbPath, marker.PreviousJWTSecret)
 	if !applied {
 		return fmt.Errorf("restore previous jwt_secret: %s", warning)
 	}
+	return nil
+}
+
+func currentEffectiveJWTSecret(cfg config.PanelConfig, dbPath string) string {
+	for _, name := range []string{"JWT_SECRET", "SINGBOX_PANEL_JWT_SECRET"} {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			return value
+		}
+	}
+	if value := strings.TrimSpace(cfg.JWTSecret); value != "" {
+		return value
+	}
+	if dbPath != "" {
+		if raw, err := os.ReadFile(filepath.Join(filepath.Dir(dbPath), jwtSecretFile)); err == nil {
+			return strings.TrimSpace(string(raw))
+		}
+	}
+	return ""
+}
+
+func appendRestoreWarning(parts ...string) string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "；")
+}
+
+func resolveRestoreTargetPath(dbPath string) (string, error) {
+	info, err := os.Lstat(dbPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return dbPath, nil
+		}
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return dbPath, nil
+	}
+	resolved, err := filepath.EvalSymlinks(dbPath)
+	if err != nil {
+		return "", fmt.Errorf("数据库符号链接 %s 目标不可用: %w", dbPath, err)
+	}
+	return resolved, nil
+}
+
+// finalizeStagedSQLite checkpoints all WAL frames into the main database file,
+// switches out of WAL mode, closes the pool, and verifies no non-empty WAL
+// sidecar remains before hashing or renaming stagedDB into place.
+func finalizeStagedSQLite(staged *gorm.DB, stagedDB string) error {
+	if err := staged.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
+		if sqlDB, dbErr := staged.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return err
+	}
+	if err := staged.Exec("PRAGMA journal_mode=DELETE").Error; err != nil {
+		if sqlDB, dbErr := staged.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return err
+	}
+	sqlDB, err := staged.DB()
+	if err != nil {
+		return err
+	}
+	if err := sqlDB.Close(); err != nil {
+		return err
+	}
+	walPath := stagedDB + "-wal"
+	if info, statErr := os.Stat(walPath); statErr == nil {
+		if info.Size() > 0 {
+			return fmt.Errorf("暂存数据库仍有未合并的 WAL 数据（%d 字节）", info.Size())
+		}
+		_ = os.Remove(walPath)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	_ = os.Remove(stagedDB + "-shm")
 	return nil
 }
 

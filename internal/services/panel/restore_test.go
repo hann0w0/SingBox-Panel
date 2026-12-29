@@ -324,10 +324,10 @@ func TestRestoreRejectsNonSQLiteArchive(t *testing.T) {
 	}
 }
 
-// Restoring an older release's backup is the supported downgrade path. The
-// staged copy is migrated forward, so a schema ledger newer than this binary
-// must be accepted instead of being rejected before the live DB is touched.
-func TestRestoreAcceptsNewerSchemaBackup(t *testing.T) {
+// A backup whose migration ledger contains a schema version unknown to this
+// binary must be rejected before the live DB is touched, because restarting
+// this older binary against that database would fail on startup.
+func TestRestoreRejectsFutureSchemaBackup(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "singbox-panel.db")
 	live := testDBAt(t, dbPath)
@@ -342,10 +342,15 @@ func TestRestoreAcceptsNewerSchemaBackup(t *testing.T) {
 		cfg: config.PanelConfig{Database: config.DatabaseConfig{Driver: "sqlite", DSN: dbPath}},
 		db:  live, version: "v1.0.10",
 	}
-	if w := uploadRestore(t, a, archive); w.Code != http.StatusBadRequest {
-		if strings.Contains(w.Body.String(), "newer than or unknown") || strings.Contains(w.Body.String(), "备份来自更高版本") {
-			t.Fatalf("restore rejected a version-only mismatch: %d %s", w.Code, w.Body.String())
-		}
+	w := uploadRestore(t, a, archive)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body=%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "newer than or unknown") {
+		t.Fatalf("body = %q, want future-schema rejection", w.Body.String())
+	}
+	if err := validateSQLiteFile(dbPath); err != nil {
+		t.Fatalf("live DB was clobbered after rejected future-schema restore: %v", err)
 	}
 }
 
@@ -1040,5 +1045,131 @@ func TestRecoverPendingRestoreSkipsNonSQLiteDrivers(t *testing.T) {
 				t.Fatalf("RecoverPendingRestore(%q) skipped corrupted sqlite marker", driver)
 			}
 		})
+	}
+}
+
+func TestRecoverPendingRestoreSkipsRewriteWhenSecretAlreadyMatchesReadOnlyConfig(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "singbox-panel.db")
+	live := testDBAt(t, dbPath)
+	if sqlDB, err := live.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
+	dbHash, err := hashFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "panel.yaml")
+	if err := os.WriteFile(cfgPath, []byte("jwt_secret: \""+testRestoredJWTSecret+"\"\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cfgPath, 0o600) })
+
+	marker, err := json.Marshal(pendingRestore{
+		Version:           1,
+		TargetSHA256:      dbHash,
+		LiveSHA256:        "old-live-hash",
+		RollbackPath:      dbPath + ".pre-restore-1",
+		RollbackSHA256:    dbHash,
+		JWTSecret:         testRestoredJWTSecret,
+		PreviousJWTSecret: testRestoredJWTSecret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath+restoreMarkerSuffix, marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.PanelConfig{
+		JWTSecret: testRestoredJWTSecret,
+		Database:  config.DatabaseConfig{Driver: "sqlite", DSN: dbPath},
+	}
+	if err := RecoverPendingRestore(cfg, cfgPath); err != nil {
+		t.Fatalf("RecoverPendingRestore failed on read-only panel.yaml with already-matching secret: %v", err)
+	}
+	if _, err := os.Stat(dbPath + restoreMarkerSuffix); !os.IsNotExist(err) {
+		t.Fatalf("marker was not cleaned up: %v", err)
+	}
+}
+
+func TestRestorePreservesSymlinkAndReencryptsNotificationSecrets(t *testing.T) {
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "real")
+	linkDir := filepath.Join(dir, "link")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(linkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realDB := filepath.Join(realDir, "singbox-panel.db")
+	linkDB := filepath.Join(linkDir, "singbox-panel.db")
+	live := testDBAt(t, realDB)
+	if err := os.Symlink(realDB, linkDB); err != nil {
+		t.Fatal(err)
+	}
+
+	archive := makeBackupArchive(t, testRestoredJWTSecret, func(db *gorm.DB) {
+		srcApp := &App{cfg: config.PanelConfig{JWTSecret: testRestoredJWTSecret}, db: db}
+		ns := defaultNotificationSettings()
+		ns.Enabled = true
+		ns.TelegramEnabled = true
+		ns.TelegramBotToken = "123456:restored-bot-token"
+		ns.TelegramChatID = "99999"
+		if err := srcApp.saveNotificationSettings(ns); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// Force runtime key via env so notification secrets must be re-encrypted.
+	t.Setenv("SINGBOX_PANEL_JWT_SECRET", testLiveJWTSecret)
+	a := &App{
+		cfg: config.PanelConfig{
+			JWTSecret: testLiveJWTSecret,
+			Database:  config.DatabaseConfig{Driver: "sqlite", DSN: linkDB},
+		},
+		db:      live,
+		version: "v1.0.30",
+	}
+	w := uploadRestore(t, a, archive)
+	if w.Code != http.StatusOK {
+		t.Fatalf("restore via symlink status = %d body = %s", w.Code, w.Body.String())
+	}
+	info, err := os.Lstat(linkDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("restore replaced database symlink with a regular file")
+	}
+
+	reopened, err := openSQLiteReadOnly(realDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if sqlDB, err := reopened.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}()
+	checkApp := &App{cfg: config.PanelConfig{JWTSecret: testLiveJWTSecret}, db: reopened}
+	ns, err := checkApp.loadNotificationSettings()
+	if err != nil {
+		t.Fatalf("loadNotificationSettings after re-encryption: %v", err)
+	}
+	if ns.TelegramBotToken != "123456:restored-bot-token" {
+		t.Fatalf("TelegramBotToken = %q, want re-encrypted token", ns.TelegramBotToken)
+	}
+}
+
+func TestFitTagWithSuffixCapsUTF8To64Bytes(t *testing.T) {
+	longUTF8 := strings.Repeat("中", 30) // 90 bytes
+	got := fitTagWithSuffix(longUTF8, "-12", 64)
+	if len(got) > 64 {
+		t.Fatalf("len(got) = %d, want <= 64", len(got))
+	}
+	if !strings.HasSuffix(got, "-12") {
+		t.Fatalf("missing suffix: %q", got)
 	}
 }

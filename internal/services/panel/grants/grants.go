@@ -30,8 +30,10 @@ func normalizedIDs(ids []uint) []uint {
 // Migrate creates and idempotently backfills the relational user grant tables
 // from existing User.ServerIDs/InboundIDs and CustomNode audience arrays.
 func Migrate(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.UserServerGrant{}, &model.UserInboundGrant{}, &model.UserCustomNodeGrant{}); err != nil {
-		return err
+	if tx.Dialector.Name() != "mysql" {
+		if err := tx.AutoMigrate(&model.UserServerGrant{}, &model.UserInboundGrant{}, &model.UserCustomNodeGrant{}); err != nil {
+			return err
+		}
 	}
 	var users []model.User
 	if err := tx.Order("id").Find(&users).Error; err != nil {

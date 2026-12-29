@@ -102,22 +102,37 @@ func (a *App) decryptDDNSCredentials(enc string) (ddns.Credentials, error) {
 }
 
 // reencryptDDNSProviders re-encrypts all DDNS provider credentials when a
-// backup is restored under a different jwt_secret.
-func (a *App) reencryptDDNSProviders(staged *gorm.DB, fromSecret, toSecret string) error {
+// backup is restored under a different jwt_secret, or verifies decryptability
+// when the backup omitted jwt_secret. It returns a user-facing warning if any
+// provider credentials could not be decrypted.
+func (a *App) reencryptDDNSProviders(staged *gorm.DB, fromSecret, toSecret string) (string, error) {
 	if staged == nil || !staged.Migrator().HasTable(&model.DDNSProvider{}) {
-		return nil
+		return "", nil
 	}
-	if strings.TrimSpace(fromSecret) == "" || strings.TrimSpace(toSecret) == "" || fromSecret == toSecret {
-		return nil
+	fromKey := strings.TrimSpace(fromSecret)
+	toKey := strings.TrimSpace(toSecret)
+	if toKey == "" {
+		return "", nil
+	}
+	sameExplicitKey := fromKey != "" && fromKey == toKey
+	if sameExplicitKey {
+		return "", nil
 	}
 	var providers []model.DDNSProvider
 	if err := staged.Find(&providers).Error; err != nil {
-		return err
+		return "", err
+	}
+	if len(providers) == 0 {
+		return "", nil
+	}
+	if fromKey == "" {
+		fromKey = toKey
 	}
 	fromApp := &App{cfg: a.cfg}
-	fromApp.cfg.JWTSecret = fromSecret
+	fromApp.cfg.JWTSecret = fromKey
 	toApp := &App{cfg: a.cfg}
-	toApp.cfg.JWTSecret = toSecret
+	toApp.cfg.JWTSecret = toKey
+	unreadable := 0
 	for _, p := range providers {
 		if strings.TrimSpace(p.CredentialsEnc) == "" {
 			continue
@@ -125,17 +140,24 @@ func (a *App) reencryptDDNSProviders(staged *gorm.DB, fromSecret, toSecret strin
 		creds, err := fromApp.decryptDDNSCredentials(p.CredentialsEnc)
 		if err != nil {
 			log.Printf("restore: skip unreadable DDNS provider %d (%s): %v", p.ID, p.Name, err)
+			unreadable++
+			continue
+		}
+		if fromKey == toKey {
 			continue
 		}
 		sealed, err := toApp.encryptDDNSCredentials(creds)
 		if err != nil {
-			return fmt.Errorf("重加密 DDNS 账号 %q 失败: %w", p.Name, err)
+			return "", fmt.Errorf("重加密 DDNS 账号 %q 失败: %w", p.Name, err)
 		}
 		if err := staged.Model(&model.DDNSProvider{}).Where("id = ?", p.ID).Update("credentials_enc", sealed).Error; err != nil {
-			return err
+			return "", err
 		}
 	}
-	return nil
+	if unreadable > 0 {
+		return fmt.Sprintf("备份中有 %d 个 DDNS 账号凭据无法解密，恢复后请重新填写凭据", unreadable), nil
+	}
+	return "", nil
 }
 
 func ddnsCredentialHint(typ string, creds ddns.Credentials) string {

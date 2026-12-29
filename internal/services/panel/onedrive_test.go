@@ -1008,3 +1008,87 @@ func TestOneDriveStreamingHTTPClientReusesSharedTransport(t *testing.T) {
 			t1.MaxIdleConns, t1.MaxIdleConnsPerHost, t1.IdleConnTimeout)
 	}
 }
+
+func TestOneDriveAccessTokenCachingAndTransientPollPreservesSession(t *testing.T) {
+	oldOAuthURL := oneDriveOAuthBaseURL
+	defer func() { oneDriveOAuthBaseURL = oldOAuthURL }()
+
+	tokenCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = r.ParseForm()
+		if r.Form.Get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("temporary outage"))
+			return
+		}
+		tokenCalls++
+		_ = json.NewEncoder(w).Encode(oneDriveTokenResponse{
+			AccessToken:  "cached-access-token",
+			RefreshToken: "ref-1",
+			ExpiresIn:    3600,
+		})
+	}))
+	defer server.Close()
+	oneDriveOAuthBaseURL = server.URL
+
+	db := testDB(t)
+	a := &App{
+		cfg:             config.PanelConfig{JWTSecret: "panel-secret-0123456789abcdef0123"},
+		db:              db,
+		oneDrivePending: map[string]oneDriveDeviceSession{"sess-1": {ClientID: oneDriveOAuthClientID, DeviceCode: "dc", IntervalSeconds: 5, ExpiresAt: time.Now().Add(5 * time.Minute)}},
+	}
+	if err := a.saveOneDriveSettings(oneDriveSettings{ClientID: oneDriveOAuthClientID, RefreshToken: "ref-1", AutoSync: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	tok1, err := a.accessTokenOneDriveContext(context.Background())
+	if err != nil || tok1 != "cached-access-token" {
+		t.Fatalf("first access token = %q, err=%v", tok1, err)
+	}
+	tok2, err := a.accessTokenOneDriveContext(context.Background())
+	if err != nil || tok2 != "cached-access-token" {
+		t.Fatalf("second access token = %q, err=%v", tok2, err)
+	}
+	if tokenCalls != 1 {
+		t.Fatalf("expected cached token reuse (1 OAuth call), got %d", tokenCalls)
+	}
+
+	// Transient 503 during device-code poll must NOT delete the pending session.
+	router := testMaintenanceRouter(a)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/onedrive/auth/sess-1/poll", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("transient poll status = %d, want 502", rec.Code)
+	}
+	a.oneDriveMu.Lock()
+	_, stillPresent := a.oneDrivePending["sess-1"]
+	a.oneDriveMu.Unlock()
+	if !stillPresent {
+		t.Fatal("transient 503 poll deleted pending device-code session")
+	}
+
+	// allowAutomaticInitialOneDriveSync failure must record backoff state.
+	oldGraphURL := oneDriveGraphBaseURL
+	oneDriveGraphBaseURL = server.URL // /me/drive/root returns 500 or 404? Wait: server returns 404 -> let's use failing server!
+	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer failServer.Close()
+	oneDriveGraphBaseURL = failServer.URL
+	defer func() { oneDriveGraphBaseURL = oldGraphURL }()
+
+	if a.allowAutomaticInitialOneDriveSync(context.Background()) {
+		t.Fatal("expected false on OneDrive API failure")
+	}
+	settings, err := a.loadOneDriveSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.FailedAttempts == 0 || settings.LastAttemptAt == nil {
+		t.Fatalf("expected initial sync failure to record backoff, got %+v", settings)
+	}
+}

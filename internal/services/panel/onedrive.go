@@ -561,23 +561,36 @@ func (a *App) pollOneDriveAuth(c *gin.Context) {
 	}
 	token, err := oneDriveTokenRequestContext(c.Request.Context(), values)
 	if err != nil {
-		if strings.Contains(err.Error(), "authorization_pending") || strings.Contains(err.Error(), "授权请求待处理") {
+		switch token.Error {
+		case "authorization_pending":
 			c.JSON(http.StatusAccepted, gin.H{"status": "pending"})
 			return
-		}
-		if strings.Contains(err.Error(), "slow_down") {
+		case "slow_down":
 			a.oneDriveMu.Lock()
-			session.IntervalSeconds += 5
-			a.oneDrivePending[sessionID] = session
+			cur, exists := a.oneDrivePending[sessionID]
+			if exists {
+				cur.IntervalSeconds += 5
+				a.oneDrivePending[sessionID] = cur
+			}
 			a.oneDriveMu.Unlock()
-			c.JSON(http.StatusAccepted, gin.H{"status": "pending", "interval": session.IntervalSeconds})
+			if !exists {
+				c.JSON(http.StatusGone, gin.H{"error": "OneDrive 授权已过期，请重新开始连接"})
+				return
+			}
+			c.JSON(http.StatusAccepted, gin.H{"status": "pending", "interval": cur.IntervalSeconds})
+			return
+		case "expired_token", "access_denied", "authorization_declined", "bad_verification_code", "invalid_grant":
+			a.oneDriveMu.Lock()
+			delete(a.oneDrivePending, sessionID)
+			a.oneDriveMu.Unlock()
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		default:
+			// Transient network or upstream 5xx error: keep the pending session
+			// so the user does not have to restart device-code login.
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 			return
 		}
-		a.oneDriveMu.Lock()
-		delete(a.oneDrivePending, sessionID)
-		a.oneDriveMu.Unlock()
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-		return
 	}
 	if token.RefreshToken == "" {
 		a.oneDriveMu.Lock()
@@ -596,6 +609,7 @@ func (a *App) pollOneDriveAuth(c *gin.Context) {
 		settings.LastError = ""
 		return nil
 	})
+	a.clearOneDriveAccessTokenCache()
 	a.oneDriveMu.Lock()
 	delete(a.oneDrivePending, sessionID)
 	a.oneDriveMu.Unlock()
@@ -604,6 +618,23 @@ func (a *App) pollOneDriveAuth(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "connected"})
+}
+
+const (
+	oneDriveAccessTokenSkew = 2 * time.Minute
+)
+
+func oneDriveTokenKeyHash(clientID, refreshToken string) string {
+	sum := sha256.Sum256([]byte(clientID + "\x00" + refreshToken))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (a *App) clearOneDriveAccessTokenCache() {
+	a.oneDriveTokenMu.Lock()
+	a.oneDriveAccessToken = ""
+	a.oneDriveAccessExpiry = time.Time{}
+	a.oneDriveAccessKeyHash = ""
+	a.oneDriveTokenMu.Unlock()
 }
 
 func (a *App) accessTokenOneDriveContext(ctx context.Context) (string, error) {
@@ -615,10 +646,18 @@ func (a *App) accessTokenOneDriveContext(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if settings.RefreshToken == "" {
+		a.oneDriveAccessToken = ""
+		a.oneDriveAccessExpiry = time.Time{}
+		a.oneDriveAccessKeyHash = ""
 		return "", errors.New("尚未连接 OneDrive")
 	}
 	if settings.ClientID == "" {
 		settings.ClientID = oneDriveOAuthClientID
+	}
+	keyHash := oneDriveTokenKeyHash(settings.ClientID, settings.RefreshToken)
+	now := time.Now()
+	if a.oneDriveAccessToken != "" && a.oneDriveAccessKeyHash == keyHash && now.Add(oneDriveAccessTokenSkew).Before(a.oneDriveAccessExpiry) {
+		return a.oneDriveAccessToken, nil
 	}
 	token, err := oneDriveTokenRequestContext(ctx, url.Values{
 		"grant_type":    {"refresh_token"},
@@ -629,16 +668,27 @@ func (a *App) accessTokenOneDriveContext(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	effectiveRefresh := settings.RefreshToken
 	if err := a.mutateOneDriveSettings(func(current *oneDriveSettings) error {
 		if current.ClientID != settings.ClientID || current.RefreshToken != settings.RefreshToken {
 			return errors.New("OneDrive 授权已更新，请重试当前操作")
 		}
 		if token.RefreshToken != "" {
 			current.RefreshToken = token.RefreshToken
+			effectiveRefresh = token.RefreshToken
 		}
 		return nil
 	}); err != nil {
 		return "", err
+	}
+	if token.ExpiresIn > int(oneDriveAccessTokenSkew/time.Second) {
+		a.oneDriveAccessToken = token.AccessToken
+		a.oneDriveAccessKeyHash = oneDriveTokenKeyHash(settings.ClientID, effectiveRefresh)
+		a.oneDriveAccessExpiry = now.Add(time.Duration(token.ExpiresIn) * time.Second)
+	} else {
+		a.oneDriveAccessToken = ""
+		a.oneDriveAccessKeyHash = ""
+		a.oneDriveAccessExpiry = time.Time{}
 	}
 	return token.AccessToken, nil
 }
@@ -974,6 +1024,7 @@ func (a *App) uploadOneDriveBackupContext(ctx context.Context, archivePath strin
 		}
 		if !expectedStatus {
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 				resp.Body.Close()
 				return fmt.Errorf("OneDrive 上传会话返回了意外状态（HTTP %d）", resp.StatusCode)
 			}
@@ -981,6 +1032,7 @@ func (a *App) uploadOneDriveBackupContext(ctx context.Context, archivePath strin
 			resp.Body.Close()
 			return uploadErr
 		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		offset += int64(read)
 	}
@@ -1326,6 +1378,8 @@ func oneDriveSyncDue(now time.Time, lastSyncAt *time.Time) bool {
 func (a *App) allowAutomaticInitialOneDriveSync(ctx context.Context) bool {
 	files, err := a.listOneDriveBackupsContext(ctx)
 	if err != nil {
+		log.Printf("OneDrive: 检查云端已有备份失败: %v", sanitizeHTTPError(err))
+		a.recordOneDriveSyncFailure(time.Now(), err)
 		return false
 	}
 	if len(files) == 0 {

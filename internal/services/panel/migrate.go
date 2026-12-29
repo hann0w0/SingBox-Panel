@@ -85,10 +85,15 @@ func credentialMissing(typ string, s singbox.InboundSettings) bool {
 // updated before the unique index on rule_sets.tag is created. download_detour
 // stays on the assignment because outbound tags are local to each node.
 func migrateSharedRuleSets(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.ServerRuleSet{}); err != nil {
-		return err
+	if tx.Dialector.Name() != "mysql" {
+		if err := tx.AutoMigrate(&model.ServerRuleSet{}); err != nil {
+			return err
+		}
 	}
 	if !tx.Migrator().HasTable(&model.RuleSet{}) || !tx.Migrator().HasColumn("rule_sets", "server_id") {
+		if tx.Dialector.Name() == "mysql" {
+			return nil
+		}
 		if tx.Migrator().HasTable(&model.RuleSet{}) && tx.Migrator().HasColumn("rule_sets", "download_detour") {
 			if err := dropLegacyRuleSetColumn(tx, "download_detour"); err != nil {
 				return err
@@ -175,6 +180,17 @@ func migrateSharedRuleSets(tx *gorm.DB) error {
 		}
 	}
 
+	if tx.Dialector.Name() == "mysql" {
+		return nil
+	}
+	return finalizeSharedRuleSetsDDL(tx)
+}
+
+func finalizeSharedRuleSetsMySQLDDL(db *gorm.DB) error {
+	return finalizeSharedRuleSetsDDL(db)
+}
+
+func finalizeSharedRuleSetsDDL(tx *gorm.DB) error {
 	if err := tx.AutoMigrate(&model.RuleSet{}, &model.ServerRuleSet{}); err != nil {
 		return err
 	}

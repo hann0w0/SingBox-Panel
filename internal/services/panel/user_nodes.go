@@ -22,8 +22,10 @@ const userNodeTypeLanding = "landing"
 // UserForward rows to their corresponding UserNode IDs. The migration is
 // idempotent and replay-safe.
 func migrateUserLandingNodes(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.UserNode{}, &model.UserForward{}); err != nil {
-		return err
+	if tx.Dialector.Name() != "mysql" {
+		if err := tx.AutoMigrate(&model.UserNode{}, &model.UserForward{}); err != nil {
+			return err
+		}
 	}
 	var legacy []model.Outbound
 	if err := tx.Where("server_id = 0 AND owner_user_id <> 0").Order("id").Find(&legacy).Error; err != nil {

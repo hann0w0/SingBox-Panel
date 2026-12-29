@@ -776,4 +776,10 @@ func TestSwapScriptRegistersExitTrapBeforeInitialSleep(t *testing.T) {
 	if trapIdx < 0 || sleepIdx < 0 || trapIdx > sleepIdx {
 		t.Fatalf("trap finish_update EXIT (at %d) must precede initial sleep 2 (at %d)", trapIdx, sleepIdx)
 	}
+	if !strings.Contains(script, `curl --noproxy '*'`) || !strings.Contains(script, `wget --no-proxy`) {
+		t.Fatal("swap script readiness checks must bypass system proxy")
+	}
+	if !strings.Contains(script, `install -m 0755 "$ROLLBACK/panel" "$BIN.new" && mv -f "$BIN.new" "$BIN"`) {
+		t.Fatal("swap script binary rollback must use atomic install+mv")
+	}
 }

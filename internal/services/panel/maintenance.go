@@ -46,9 +46,16 @@ const (
 // httpGetGitHub issues a GET with our User-Agent and returns the response on a
 // 2xx; the caller closes Body. Centralizes the request boilerplate shared by
 // the release lookup, binary download, and checksum fetch.
-func httpGetGitHub(url string, timeout time.Duration) (*http.Response, error) {
+func httpGetGitHub(rawURL string, timeout time.Duration) (*http.Response, error) {
+	return httpGetGitHubContext(context.Background(), rawURL, timeout)
+}
+
+func httpGetGitHubContext(ctx context.Context, rawURL string, timeout time.Duration) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	client := &http.Client{Timeout: timeout}
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -68,18 +75,27 @@ func httpGetGitHub(url string, timeout time.Duration) (*http.Response, error) {
 // file-backed SQLite deployment — the only kind backup/restore/self-update
 // support. Callers phrase their own user-facing message on false.
 func (a *App) sqliteDBPath() (string, bool) {
-	if d := a.cfg.Database.Driver; d != "" && d != "sqlite" {
+	if d := strings.TrimSpace(a.cfg.Database.Driver); d != "" && !strings.EqualFold(d, "sqlite") {
 		return "", false
 	}
 	p := sqliteFilePath(a.cfg.Database.DSN)
 	return p, p != ""
 }
 
+func (a *App) installDir() string {
+	dbPath, ok := a.sqliteDBPath()
+	if !ok {
+		return ""
+	}
+	return installDirFromDSN(dbPath)
+}
+
 var (
-	panelReleaseTag   string
-	panelReleaseAt    time.Time
-	panelReleaseMutex sync.Mutex
-	panelReleaseURL   = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
+	panelReleaseTag     string
+	panelReleaseAt      time.Time
+	panelReleaseMutex   sync.Mutex
+	panelReleaseFetchMu sync.Mutex
+	panelReleaseURL     = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
 )
 
 const panelUpdateLockLifetime = 30 * time.Minute
@@ -90,7 +106,7 @@ func (a *App) tryMaintenanceLock() bool {
 	if !a.selfUpdating.TryLock() {
 		return false
 	}
-	if installDir := installDirFromDSN(a.cfg.Database.DSN); installDir != "" {
+	if installDir := a.installDir(); installDir != "" {
 		info, err := os.Stat(filepath.Join(installDir, updateSubdir, ".active"))
 		if (err == nil && time.Since(info.ModTime()) <= panelUpdateLockLifetime) ||
 			(err != nil && !errors.Is(err, os.ErrNotExist)) {
@@ -134,12 +150,31 @@ func (a *App) releaseMaintenanceAfterDetachedUpdate(lockPath string) {
 // page loads reuse a short five-minute cache; an explicit refresh bypasses it
 // so a release published after the panel started is visible without a restart.
 func latestPanelRelease(refresh bool) (string, error) {
+	return latestPanelReleaseContext(context.Background(), refresh)
+}
+
+func latestPanelReleaseContext(ctx context.Context, refresh bool) (string, error) {
 	panelReleaseMutex.Lock()
-	defer panelReleaseMutex.Unlock()
 	if !refresh && time.Since(panelReleaseAt) < 5*time.Minute && panelReleaseTag != "" {
-		return panelReleaseTag, nil
+		tag := panelReleaseTag
+		panelReleaseMutex.Unlock()
+		return tag, nil
 	}
-	resp, err := httpGetGitHub(panelReleaseURL, 8*time.Second)
+	panelReleaseMutex.Unlock()
+
+	panelReleaseFetchMu.Lock()
+	defer panelReleaseFetchMu.Unlock()
+
+	panelReleaseMutex.Lock()
+	if !refresh && time.Since(panelReleaseAt) < 5*time.Minute && panelReleaseTag != "" {
+		tag := panelReleaseTag
+		panelReleaseMutex.Unlock()
+		return tag, nil
+	}
+	releaseURL := panelReleaseURL
+	panelReleaseMutex.Unlock()
+
+	resp, err := httpGetGitHubContext(ctx, releaseURL, 8*time.Second)
 	if err != nil {
 		return "", fmt.Errorf("访问 GitHub 失败：%w", err)
 	}
@@ -151,9 +186,11 @@ func latestPanelRelease(refresh bool) (string, error) {
 	if rel.TagName == "" {
 		return "", fmt.Errorf("release 无 tag_name")
 	}
+	panelReleaseMutex.Lock()
 	panelReleaseTag = rel.TagName
 	panelReleaseAt = time.Now()
-	return panelReleaseTag, nil
+	panelReleaseMutex.Unlock()
+	return rel.TagName, nil
 }
 
 // selfUpdateSupported reports whether an in-place binary update is possible on
@@ -174,6 +211,11 @@ func selfUpdateSupported() (bool, string) {
 	}
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false, "未找到 systemd-run"
+	}
+	if _, curlErr := exec.LookPath("curl"); curlErr != nil {
+		if _, wgetErr := exec.LookPath("wget"); wgetErr != nil {
+			return false, "未找到 curl 或 wget，无法验证更新后服务健康状态"
+		}
 	}
 	if _, err := os.Stat(serviceUnitPath); err != nil {
 		return false, "未检测到 singbox-panel systemd 服务单元，请用 install.sh 修复安装"
@@ -218,14 +260,14 @@ func (a *App) maintenanceInfo(c *gin.Context) {
 	if !supported {
 		resp["update_reason"] = reason
 	}
-	if installDir := installDirFromDSN(a.cfg.Database.DSN); installDir != "" {
+	if installDir := a.installDir(); installDir != "" {
 		if operation, err := readPanelUpdateOperation(filepath.Join(installDir, updateSubdir, "result.json")); err == nil {
 			resp["update_operation"] = operation
 		}
 	}
 	// The latest-release lookup is best-effort: a rate-limited or offline API
 	// must not blank out the version card.
-	if latest, err := latestPanelRelease(refresh); err == nil {
+	if latest, err := latestPanelReleaseContext(c.Request.Context(), refresh); err == nil {
 		resp["latest_version"] = latest
 		// A newer release is reported even where in-place update is unsupported;
 		// update_supported decides whether the UI can act on it.
@@ -233,7 +275,7 @@ func (a *App) maintenanceInfo(c *gin.Context) {
 	} else {
 		resp["latest_error"] = err.Error()
 	}
-	if source, err := latestPanelSourceCommit(refresh); err == nil {
+	if source, err := latestPanelSourceCommitContext(c.Request.Context(), refresh); err == nil {
 		resp["latest_source_commit"] = source.Commit
 		if source.Committed != "" {
 			resp["latest_source_committed_at"] = source.Committed
@@ -246,7 +288,7 @@ func (a *App) maintenanceInfo(c *gin.Context) {
 			resp["source_ahead"] = 0
 			resp["source_behind"] = 0
 			resp["source_has_update"] = false
-		} else if status, ahead, behind, err := comparePanelSource(c.Request.Context(), a.commit); err == nil {
+		} else if status, ahead, behind, err := comparePanelSourceCached(c.Request.Context(), a.commit, source.Commit, refresh); err == nil {
 			resp["source_status"] = status
 			resp["source_ahead"] = ahead
 			resp["source_behind"] = behind
@@ -687,6 +729,10 @@ func (a *App) selfUpdate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": reason})
 		return
 	}
+	if _, ok := a.sqliteDBPath(); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "仅文件型 SQLite 部署支持面板内更新"})
+		return
+	}
 
 	var body struct {
 		Version string `json:"version"`
@@ -697,7 +743,7 @@ func (a *App) selfUpdate(c *gin.Context) {
 	}
 	target := strings.TrimSpace(body.Version)
 	if target == "" {
-		latest, err := latestPanelRelease(true)
+		latest, err := latestPanelReleaseContext(c.Request.Context(), true)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 			return
@@ -730,7 +776,7 @@ func (a *App) selfUpdate(c *gin.Context) {
 	base := "https://github.com/" + githubRepo + "/releases/download/" + target
 
 	// Stage and validate the complete release before touching any live file.
-	installDir := installDirFromDSN(a.cfg.Database.DSN)
+	installDir := a.installDir()
 	if installDir == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "数据库必须位于 <安装目录>/data/ 下才能使用面板内更新"})
 		return
@@ -1042,10 +1088,18 @@ func runDatabaseProbe(binary, cfgPath, dbPath, stageDir string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	// Keep any stray temp output inside the staging directory, which the swap
-	// helper already cleans up.
+	// helper already cleans up. Always override SINGBOX_PANEL_DB_DSN with the
+	// resolved absolute dbPath so a relative env value does not break under cmd.Dir.
 	cmd.Dir = stageDir
-	if dbPath != "" && os.Getenv("SINGBOX_PANEL_DB_DSN") == "" {
-		cmd.Env = append(os.Environ(), "SINGBOX_PANEL_DB_DSN="+dbPath)
+	if dbPath != "" {
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, entry := range os.Environ() {
+			if strings.HasPrefix(entry, "SINGBOX_PANEL_DB_DSN=") {
+				continue
+			}
+			env = append(env, entry)
+		}
+		cmd.Env = append(env, "SINGBOX_PANEL_DB_DSN="+dbPath)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1124,7 +1178,7 @@ rollback_update() {
   fi
   rm -f -- "$BIN.new" || ROLLBACK_FAILED=1
   if [ -f "$ROLLBACK/panel" ]; then
-    install -m 0755 "$ROLLBACK/panel" "$BIN" || ROLLBACK_FAILED=1
+    install -m 0755 "$ROLLBACK/panel" "$BIN.new" && mv -f "$BIN.new" "$BIN" || ROLLBACK_FAILED=1
   else
     ROLLBACK_FAILED=1
   fi
@@ -1179,12 +1233,12 @@ fi
 i=0
 while [ "$i" -lt 30 ]; do
   if systemctl is-active --quiet "$SERVICE"; then
-    if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 3 "$READY" >/dev/null 2>&1; then
+    if command -v curl >/dev/null 2>&1 && curl --noproxy '*' -fsS --max-time 3 "$READY" >/dev/null 2>&1; then
       report_result succeeded || exit 1
       rm -rf -- "$STAGE"
       exit 0
     fi
-    if command -v wget >/dev/null 2>&1 && wget -qO- -T 3 "$READY" >/dev/null 2>&1; then
+    if command -v wget >/dev/null 2>&1 && wget --no-proxy -qO- -T 3 "$READY" >/dev/null 2>&1; then
       report_result succeeded || exit 1
       rm -rf -- "$STAGE"
       exit 0

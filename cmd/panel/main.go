@@ -52,16 +52,26 @@ func main() {
 		return
 	}
 
-	cfg, err := loadRuntimeConfig(*cfgPath)
-	if err != nil {
-		log.Fatalf("config: %v", err)
-	}
 	if *checkDB {
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "config: %v\n", err)
+			os.Exit(1)
+		}
+		if err := cfg.Validate(); err != nil {
+			fmt.Fprintf(os.Stderr, "config: security validation: %v\n", err)
+			os.Exit(1)
+		}
 		if err := panel.CheckDatabaseCompatibility(cfg.Database.Driver, cfg.Database.DSN); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
+	}
+
+	cfg, err := loadRuntimeConfig(*cfgPath)
+	if err != nil {
+		log.Fatalf("config: %v", err)
 	}
 
 	if commit == "" {

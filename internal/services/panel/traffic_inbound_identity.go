@@ -70,8 +70,10 @@ func rememberInboundTrafficTag(tx *gorm.DB, inbound *model.Inbound) error {
 }
 
 func migrateInboundTrafficIdentities(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.InboundTrafficIdentity{}); err != nil {
-		return err
+	if tx.Dialector.Name() != "mysql" {
+		if err := tx.AutoMigrate(&model.InboundTrafficIdentity{}); err != nil {
+			return err
+		}
 	}
 	if err := tx.Where("inbound_id NOT IN (?)", tx.Model(&model.Inbound{}).Select("id")).Delete(&model.InboundTrafficIdentity{}).Error; err != nil {
 		return err

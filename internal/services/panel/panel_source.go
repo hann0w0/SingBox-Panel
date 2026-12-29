@@ -19,11 +19,21 @@ var (
 	panelSourceHeadURL    = "https://api.github.com/repos/" + githubRepo + "/commits/main"
 	panelSourceCompareURL = "https://api.github.com/repos/" + githubRepo + "/compare/%s...main"
 	panelSourceMu         sync.Mutex
+	panelSourceFetchMu    sync.Mutex
 	panelSourceCache      panelSourceSnapshot
 	panelSourceCacheAt    time.Time
+	panelCompareMu        sync.Mutex
+	panelCompareCache     = map[string]panelCompareEntry{}
 	commitPattern         = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	sourceResponseMaxSize = int64(1 << 20)
 )
+
+type panelCompareEntry struct {
+	status string
+	ahead  int
+	behind int
+	at     time.Time
+}
 
 type panelSourceSnapshot struct {
 	Commit    string `json:"commit"`
@@ -56,39 +66,89 @@ func normalizeCommitSHA(s string) string {
 // latestPanelSourceCommit returns the current head of main. The cache preserves
 // the last successful snapshot across temporary GitHub failures.
 func latestPanelSourceCommit(refresh bool) (panelSourceSnapshot, error) {
+	return latestPanelSourceCommitContext(context.Background(), refresh)
+}
+
+func latestPanelSourceCommitContext(ctx context.Context, refresh bool) (panelSourceSnapshot, error) {
 	panelSourceMu.Lock()
-	defer panelSourceMu.Unlock()
 	if !refresh && panelSourceCache.Commit != "" && time.Since(panelSourceCacheAt) < panelSourceCacheTTL {
-		return panelSourceCache, nil
+		snap := panelSourceCache
+		panelSourceMu.Unlock()
+		return snap, nil
 	}
-	resp, err := httpGetGitHub(panelSourceHeadURL, 8*time.Second)
+	panelSourceMu.Unlock()
+
+	panelSourceFetchMu.Lock()
+	defer panelSourceFetchMu.Unlock()
+
+	panelSourceMu.Lock()
+	if !refresh && panelSourceCache.Commit != "" && time.Since(panelSourceCacheAt) < panelSourceCacheTTL {
+		snap := panelSourceCache
+		panelSourceMu.Unlock()
+		return snap, nil
+	}
+	headURL := panelSourceHeadURL
+	fallback := panelSourceCache
+	panelSourceMu.Unlock()
+
+	resp, err := httpGetGitHubContext(ctx, headURL, 8*time.Second)
 	if err != nil {
-		if panelSourceCache.Commit != "" {
-			return panelSourceCache, nil
+		if fallback.Commit != "" {
+			return fallback, nil
 		}
 		return panelSourceSnapshot{}, fmt.Errorf("访问 GitHub 源码失败：%w", err)
 	}
 	defer resp.Body.Close()
 	var commit githubSourceCommit
 	if err := json.NewDecoder(io.LimitReader(resp.Body, sourceResponseMaxSize)).Decode(&commit); err != nil {
-		if panelSourceCache.Commit != "" {
-			return panelSourceCache, nil
+		if fallback.Commit != "" {
+			return fallback, nil
 		}
 		return panelSourceSnapshot{}, fmt.Errorf("解析源码提交失败：%w", err)
 	}
 	if !validCommitSHA(commit.SHA) {
-		if panelSourceCache.Commit != "" {
-			return panelSourceCache, nil
+		if fallback.Commit != "" {
+			return fallback, nil
 		}
 		return panelSourceSnapshot{}, fmt.Errorf("源码提交 SHA 无效")
 	}
-	panelSourceCache = panelSourceSnapshot{
+	snap := panelSourceSnapshot{
 		Commit:    strings.ToLower(commit.SHA),
 		Message:   summaryLine(commit.Commit.Message),
 		Committed: commit.Commit.Committer.Date,
 	}
+	panelSourceMu.Lock()
+	panelSourceCache = snap
 	panelSourceCacheAt = time.Now()
-	return panelSourceCache, nil
+	panelSourceMu.Unlock()
+	return snap, nil
+}
+
+func comparePanelSourceCached(ctx context.Context, current, headCommit string, refresh bool) (status string, ahead, behind int, err error) {
+	current = strings.ToLower(strings.TrimSpace(current))
+	headCommit = strings.ToLower(strings.TrimSpace(headCommit))
+	if !validCommitSHA(current) {
+		return "unknown", 0, 0, nil
+	}
+	cacheKey := current + "@" + headCommit + "|" + panelSourceCompareURL
+	if !refresh && headCommit != "" {
+		panelCompareMu.Lock()
+		entry, ok := panelCompareCache[cacheKey]
+		panelCompareMu.Unlock()
+		if ok && time.Since(entry.at) < panelSourceCacheTTL {
+			return entry.status, entry.ahead, entry.behind, nil
+		}
+	}
+	status, ahead, behind, err = comparePanelSource(ctx, current)
+	if err == nil && headCommit != "" {
+		panelCompareMu.Lock()
+		if len(panelCompareCache) > 32 {
+			clear(panelCompareCache)
+		}
+		panelCompareCache[cacheKey] = panelCompareEntry{status: status, ahead: ahead, behind: behind, at: time.Now()}
+		panelCompareMu.Unlock()
+	}
+	return status, ahead, behind, err
 }
 
 // comparePanelSource asks GitHub whether the running commit is behind main.

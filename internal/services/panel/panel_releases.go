@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,10 +27,11 @@ type panelReleaseInfo struct {
 const panelReleaseListTTL = 10 * time.Minute
 
 var (
-	panelReleaseListURL   = "https://api.github.com/repos/" + githubRepo + "/releases?per_page=30"
-	panelReleaseListMu    sync.Mutex
-	panelReleaseListCache []panelReleaseInfo
-	panelReleaseListAt    time.Time
+	panelReleaseListURL     = "https://api.github.com/repos/" + githubRepo + "/releases?per_page=30"
+	panelReleaseListMu      sync.Mutex
+	panelReleaseListFetchMu sync.Mutex
+	panelReleaseListCache   []panelReleaseInfo
+	panelReleaseListAt      time.Time
 )
 
 type githubReleaseDetail struct {
@@ -46,29 +48,49 @@ type githubReleaseDetail struct {
 // installablePanelReleases lists published releases that ship every asset the
 // self-update needs for this architecture, newest first.
 func installablePanelReleases(refresh bool) ([]panelReleaseInfo, error) {
+	return installablePanelReleasesContext(context.Background(), refresh)
+}
+
+func installablePanelReleasesContext(ctx context.Context, refresh bool) ([]panelReleaseInfo, error) {
 	panelReleaseListMu.Lock()
-	defer panelReleaseListMu.Unlock()
 	if !refresh && panelReleaseListCache != nil && time.Since(panelReleaseListAt) < panelReleaseListTTL {
-		return panelReleaseListCache, nil
+		cached := panelReleaseListCache
+		panelReleaseListMu.Unlock()
+		return cached, nil
 	}
-	resp, err := httpGetGitHub(panelReleaseListURL, 8*time.Second)
+	panelReleaseListMu.Unlock()
+
+	panelReleaseListFetchMu.Lock()
+	defer panelReleaseListFetchMu.Unlock()
+
+	panelReleaseListMu.Lock()
+	if !refresh && panelReleaseListCache != nil && time.Since(panelReleaseListAt) < panelReleaseListTTL {
+		cached := panelReleaseListCache
+		panelReleaseListMu.Unlock()
+		return cached, nil
+	}
+	listURL := panelReleaseListURL
+	fallback := panelReleaseListCache
+	panelReleaseListMu.Unlock()
+
+	resp, err := httpGetGitHubContext(ctx, listURL, 8*time.Second)
 	if err != nil {
-		if panelReleaseListCache != nil {
-			return panelReleaseListCache, nil
+		if fallback != nil {
+			return fallback, nil
 		}
 		return nil, fmt.Errorf("访问 GitHub 失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if panelReleaseListCache != nil {
-			return panelReleaseListCache, nil
+		if fallback != nil {
+			return fallback, nil
 		}
 		return nil, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
 	}
 	var releases []githubReleaseDetail
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
-		if panelReleaseListCache != nil {
-			return panelReleaseListCache, nil
+		if fallback != nil {
+			return fallback, nil
 		}
 		return nil, fmt.Errorf("解析 Release 失败：%w", err)
 	}
@@ -92,8 +114,10 @@ func installablePanelReleases(refresh bool) ([]panelReleaseInfo, error) {
 		}
 		list = append(list, panelReleaseInfo{Version: rel.TagName, Name: rel.Name, PublishedAt: rel.PublishedAt, Prerelease: rel.Prerelease})
 	}
+	panelReleaseListMu.Lock()
 	panelReleaseListCache = list
 	panelReleaseListAt = time.Now()
+	panelReleaseListMu.Unlock()
 	return list, nil
 }
 
@@ -101,7 +125,7 @@ func installablePanelReleases(refresh bool) ([]panelReleaseInfo, error) {
 func (a *App) maintenanceReleases(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	refresh := c.Query("refresh") == "1" || strings.EqualFold(c.Query("refresh"), "true")
-	list, err := installablePanelReleases(refresh)
+	list, err := installablePanelReleasesContext(c.Request.Context(), refresh)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return

@@ -85,8 +85,10 @@ func rememberProxyTrafficIdentities(db *gorm.DB, rows []model.UserTrafficIdentit
 // be renamed or reused. There is no expiry: an offline Agent can retain deltas
 // for longer than a short rename grace period, including across panel restarts.
 func migrateUserTrafficIdentities(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.UserTrafficIdentity{}); err != nil {
-		return err
+	if tx.Dialector.Name() != "mysql" {
+		if err := tx.AutoMigrate(&model.UserTrafficIdentity{}); err != nil {
+			return err
+		}
 	}
 	var users []model.User
 	if err := tx.Find(&users).Error; err != nil {

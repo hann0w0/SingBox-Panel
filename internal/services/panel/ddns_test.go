@@ -91,8 +91,8 @@ func TestDDNSSyncDualAndSeparateV4V6AndAddressLink(t *testing.T) {
 
 	// Re-encrypt under a new secret and verify decryption succeeds.
 	newSecret := "rotated-jwt-secret-0123456789abcdef"
-	if err := app.reencryptDDNSProviders(app.db, app.cfg.JWTSecret, newSecret); err != nil {
-		t.Fatalf("reencrypt: %v", err)
+	if warn, err := app.reencryptDDNSProviders(app.db, app.cfg.JWTSecret, newSecret); err != nil || warn != "" {
+		t.Fatalf("reencrypt: warn=%q err=%v", warn, err)
 	}
 	app.cfg.JWTSecret = newSecret
 	var reloaded model.DDNSProvider

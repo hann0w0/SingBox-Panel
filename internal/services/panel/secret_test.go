@@ -114,3 +114,33 @@ func TestResolveJWTSecretParsesFileURIAndInMemoryDSN(t *testing.T) {
 		t.Fatalf(":memory: DSN must not write sidecar into cwd: %v", err)
 	}
 }
+
+func TestResolveJWTSecretRefusesOverwriteOnEmptyOrNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "singbox-panel.db")
+	secretPath := filepath.Join(dir, jwtSecretFile)
+	cfg := config.PanelConfig{
+		Database: config.DatabaseConfig{Driver: "sqlite", DSN: dbPath},
+	}
+
+	if err := os.WriteFile(secretPath, []byte("   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveJWTSecret(cfg); err == nil {
+		t.Fatal("expected error for empty existing .jwt_secret")
+	}
+	raw, err := os.ReadFile(secretPath)
+	if err != nil || string(raw) != "   \n" {
+		t.Fatalf("empty .jwt_secret was overwritten: %q err=%v", string(raw), err)
+	}
+
+	if err := os.Remove(secretPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(secretPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveJWTSecret(cfg); err == nil {
+		t.Fatal("expected error when .jwt_secret is a directory")
+	}
+}

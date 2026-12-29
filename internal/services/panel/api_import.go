@@ -812,14 +812,27 @@ func validateImportedPrivateRouting(db *gorm.DB, serverID uint, p *singbox.Parse
 	if err := db.Where("owner_user_id <> 0").Find(&private).Error; err != nil {
 		return err
 	}
-	privateByTag := make(map[string]model.Outbound, len(private))
+	privateByTag := make(map[string]model.Outbound, len(private)*2)
 	for _, outbound := range private {
 		privateByTag[outbound.Tag] = outbound
+		privateByTag[privateOutboundRuntimeTag(outbound.OwnerUserID, outbound.ID)] = outbound
+	}
+	unknownPrivateRuntime := func(tag string) error {
+		if _, _, ok := parsePrivateOutboundRuntimeTag(tag); ok && privateByTag[tag].OwnerUserID == 0 {
+			return fmt.Errorf("未知的专属出站运行时标签 %q", tag)
+		}
+		return nil
+	}
+	if err := unknownPrivateRuntime(p.Final); err != nil {
+		return err
 	}
 	if _, exists := privateByTag[p.Final]; exists {
 		return fmt.Errorf("专属出站 %q 不能作为默认出站", p.Final)
 	}
 	for _, rule := range p.Rules {
+		if err := unknownPrivateRuntime(rule.Outbound); err != nil {
+			return err
+		}
 		if outbound, exists := privateByTag[rule.Outbound]; exists {
 			if err := validatePrivateRouteScope(db, serverID, outbound, rule.Match); err != nil {
 				return err
@@ -827,6 +840,9 @@ func validateImportedPrivateRouting(db *gorm.DB, serverID uint, p *singbox.Parse
 		}
 	}
 	for _, ruleSet := range p.RuleSets {
+		if err := unknownPrivateRuntime(ruleSet.DownloadDetour); err != nil {
+			return err
+		}
 		if _, exists := privateByTag[ruleSet.DownloadDetour]; exists {
 			return fmt.Errorf("专属出站 %q 不能用于规则集下载", ruleSet.DownloadDetour)
 		}
@@ -849,40 +865,55 @@ func validateImportedPrivateRouting(db *gorm.DB, serverID uint, p *singbox.Parse
 				inverted = true
 			}
 			for _, key := range []string{"final", "default", "default_outbound", "detour", "download_detour"} {
-				if tag, _ := item[key].(string); privateByTag[tag].OwnerUserID != 0 {
-					return fmt.Errorf("专属出站 %q 不能用于 %s", tag, key)
+				if tag, _ := item[key].(string); tag != "" {
+					if err := unknownPrivateRuntime(tag); err != nil {
+						return err
+					}
+					if privateByTag[tag].OwnerUserID != 0 {
+						return fmt.Errorf("专属出站 %q 不能用于 %s", tag, key)
+					}
 				}
 			}
 			if members, ok := item["outbounds"].([]any); ok {
 				for _, member := range members {
-					if tag, _ := member.(string); privateByTag[tag].OwnerUserID != 0 {
-						return fmt.Errorf("专属出站 %q 不能作为出站组成员", tag)
+					if tag, _ := member.(string); tag != "" {
+						if err := unknownPrivateRuntime(tag); err != nil {
+							return err
+						}
+						if privateByTag[tag].OwnerUserID != 0 {
+							return fmt.Errorf("专属出站 %q 不能作为出站组成员", tag)
+						}
 					}
 				}
 			}
-			if tag, _ := item["outbound"].(string); privateByTag[tag].OwnerUserID != 0 {
-				if ruleType, exists := item["type"]; exists && ruleType != "default" {
-					return fmt.Errorf("专属出站 %q 只能由 default 类型的身份规则使用", tag)
+			if tag, _ := item["outbound"].(string); tag != "" {
+				if err := unknownPrivateRuntime(tag); err != nil {
+					return err
 				}
-				if inverted {
-					return fmt.Errorf("专属出站 %q 的身份范围不能取反", tag)
-				}
-				var match singbox.RuleInput
-				for key, field := range map[string]*[]string{"auth_user": &match.AuthUser, "inbound": &match.Inbound} {
-					if text, ok := item[key].(string); ok {
-						*field = []string{text}
-					} else if values, exists := item[key]; exists {
-						encoded, err := json.Marshal(values)
-						if err != nil {
-							return err
-						}
-						if err := json.Unmarshal(encoded, field); err != nil {
-							return err
+				if privateByTag[tag].OwnerUserID != 0 {
+					if ruleType, exists := item["type"]; exists && ruleType != "default" {
+						return fmt.Errorf("专属出站 %q 只能由 default 类型的身份规则使用", tag)
+					}
+					if inverted {
+						return fmt.Errorf("专属出站 %q 的身份范围不能取反", tag)
+					}
+					var match singbox.RuleInput
+					for key, field := range map[string]*[]string{"auth_user": &match.AuthUser, "inbound": &match.Inbound} {
+						if text, ok := item[key].(string); ok {
+							*field = []string{text}
+						} else if values, exists := item[key]; exists {
+							encoded, err := json.Marshal(values)
+							if err != nil {
+								return err
+							}
+							if err := json.Unmarshal(encoded, field); err != nil {
+								return err
+							}
 						}
 					}
-				}
-				if err := validatePrivateRouteScope(db, serverID, privateByTag[tag], match); err != nil {
-					return err
+					if err := validatePrivateRouteScope(db, serverID, privateByTag[tag], match); err != nil {
+						return err
+					}
 				}
 			}
 			for _, child := range item {

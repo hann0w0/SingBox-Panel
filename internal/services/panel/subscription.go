@@ -36,6 +36,7 @@ type node struct {
 	forwardable        bool
 	forwardID          uint
 	outboundTag        string
+	forwardRemark      string
 	bypassServerRoutes bool
 }
 
@@ -273,6 +274,7 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 					}
 				}
 			}
+			landingNames := loadUserLandingDisplayNames(a.db, user.ID)
 			for _, forward := range forwards {
 				ib, ok := inboundByID[forward.InboundID]
 				if !ok {
@@ -308,7 +310,11 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 				if entryName == "" {
 					entryName = formatNodeDisplayName(srv.Name, string(ib.Type))
 				}
-				name := formatForwardDisplayName(entryName, outbound.Tag, forward.Remark)
+				exitLabel := outbound.Tag
+				if label := landingNames[outbound.ID]; label != "" {
+					exitLabel = label
+				}
+				name := formatForwardDisplayName(entryName, exitLabel, forward.Remark)
 				out = append(out, node{
 					orderType:          userNodeTypeForward,
 					orderID:            forward.ID,
@@ -324,7 +330,8 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 					user:               forwardProxyIdentity(user, forward.ID, ib.ID),
 					sniFallback:        sniFallback,
 					forwardID:          forward.ID,
-					outboundTag:        outbound.Tag,
+					outboundTag:        exitLabel,
+					forwardRemark:      forward.Remark,
 					bypassServerRoutes: forward.BypassServerRoutes,
 				})
 			}
@@ -389,9 +396,13 @@ func applyUserNodeOrder(db *gorm.DB, userID uint, nodes []node) {
 	}
 	positions := make(map[string]int, len(rows))
 	customNames := make(map[string]string, len(rows))
-	for i, row := range rows {
+	pos := 0
+	for _, row := range rows {
 		key := row.NodeType + ":" + strconv.FormatUint(uint64(row.NodeID), 10)
-		positions[key] = i
+		if row.SortOrder >= 0 {
+			positions[key] = pos
+			pos++
+		}
 		if custom := strings.TrimSpace(row.CustomName); custom != "" {
 			customNames[key] = custom
 		}
@@ -408,17 +419,17 @@ func applyUserNodeOrder(db *gorm.DB, userID uint, nodes []node) {
 		if nodes[i].orderType == userNodeTypeForward && nodes[i].inboundID != 0 && nodes[i].outboundTag != "" {
 			parentKey := userNodeTypeManaged + ":" + strconv.FormatUint(uint64(nodes[i].inboundID), 10)
 			if parentCustom := customNames[parentKey]; parentCustom != "" {
-				nodes[i].name = formatForwardDisplayName(parentCustom, nodes[i].outboundTag, "")
+				nodes[i].name = formatForwardDisplayName(parentCustom, nodes[i].outboundTag, nodes[i].forwardRemark)
 				if flagRegion := regionFromName(parentCustom); flagRegion != "" {
 					nodes[i].region = flagRegion
 				}
 			}
 		}
 	}
-	unknown := len(rows)
-	if len(nodes) < 2 {
+	if pos == 0 || len(nodes) < 2 {
 		return
 	}
+	unknown := pos
 	sort.SliceStable(nodes, func(i, j int) bool {
 		pi, ok := positions[nodes[i].orderType+":"+strconv.FormatUint(uint64(nodes[i].orderID), 10)]
 		if !ok {

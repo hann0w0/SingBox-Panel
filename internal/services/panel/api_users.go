@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
+	"github.com/hann0w0/singbox-panel/internal/domain/singbox"
 )
 
 var (
@@ -296,9 +298,19 @@ func orderedUserNodeOrder(db *gorm.DB, userID uint, inboundIDs, customNodeIDs []
 	if err := db.Where("user_id = ?", userID).Order("sort_order, id").Find(&saved).Error; err != nil {
 		return nil, err
 	}
+	customNames := make(map[string]string, len(saved))
+	for _, row := range saved {
+		key := row.NodeType + ":" + strconv.FormatUint(uint64(row.NodeID), 10)
+		if name := strings.TrimSpace(row.CustomName); name != "" {
+			customNames[key] = name
+		}
+	}
 	out := make([]userNodeOrderItem, 0, len(canonical))
 	seen := make(map[string]bool, len(canonical))
 	for _, row := range saved {
+		if row.SortOrder < 0 {
+			continue
+		}
 		item := userNodeOrderItem{
 			NodeType:   row.NodeType,
 			NodeID:     row.NodeID,
@@ -311,8 +323,12 @@ func orderedUserNodeOrder(db *gorm.DB, userID uint, inboundIDs, customNodeIDs []
 		out = append(out, item)
 	}
 	for _, item := range canonical {
-		if !seen[userNodeKey(item)] {
-			seen[userNodeKey(item)] = true
+		key := userNodeKey(item)
+		if !seen[key] {
+			seen[key] = true
+			if custom := customNames[key]; custom != "" {
+				item.CustomName = custom
+			}
 			out = append(out, item)
 		}
 	}
@@ -344,7 +360,7 @@ func validateUserNodeOrder(order []userNodeOrderItem, inboundIDs, customNodeIDs 
 }
 
 func saveUserNodeOrder(tx *gorm.DB, userID uint, order []userNodeOrderItem) error {
-	if err := tx.Where("user_id = ?", userID).Delete(&model.UserNodeOrder{}).Error; err != nil {
+	if err := tx.Where("user_id = ? AND node_type IN ?", userID, []string{userNodeTypeManaged, userNodeTypeCustom}).Delete(&model.UserNodeOrder{}).Error; err != nil {
 		return err
 	}
 	if len(order) == 0 {
@@ -1153,12 +1169,37 @@ func (a *App) deleteUser(c *gin.Context) {
 		if err := tx.Where("owner_user_id = ?", id).Find(&owned).Error; err != nil {
 			return err
 		}
+		expectedIdentity := proxyTrafficName(&u)
+		forwardIdentityPrefix := fmt.Sprintf("%s%d:", forwardTrafficNamePrefix, u.ID)
 		for _, outbound := range owned {
+			if builtinOutboundTags[outbound.Tag] {
+				continue
+			}
 			var rules []model.RouteRule
 			if err := tx.Where("outbound = ?", outbound.Tag).Find(&rules).Error; err != nil {
 				return err
 			}
 			for _, rule := range rules {
+				// Never delete shared-outbound admin rules if a tag collision ever existed:
+				// only delete rules explicitly scoped to this user's identity or where no
+				// shared outbound with the same tag exists on that server.
+				var match singbox.RuleInput
+				ownedRule := false
+				if len(rule.Match) > 0 && json.Unmarshal(rule.Match, &match) == nil && len(match.AuthUser) == 1 {
+					au := match.AuthUser[0]
+					ownedRule = au == expectedIdentity || strings.HasPrefix(au, forwardIdentityPrefix)
+				}
+				if !ownedRule {
+					var sharedCount int64
+					if err := tx.Model(&model.Outbound{}).
+						Where("server_id = ? AND owner_user_id = 0 AND tag = ?", rule.ServerID, outbound.Tag).
+						Count(&sharedCount).Error; err != nil {
+						return err
+					}
+					if sharedCount > 0 {
+						continue
+					}
+				}
 				affectedServerIDs = append(affectedServerIDs, rule.ServerID)
 				if err := tx.Delete(&rule).Error; err != nil {
 					return err
@@ -1166,6 +1207,9 @@ func (a *App) deleteUser(c *gin.Context) {
 			}
 		}
 		if err := tx.Where("owner_user_id = ?", id).Delete(&model.Outbound{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&model.UserNode{}).Error; err != nil {
 			return err
 		}
 		for _, outbound := range owned {

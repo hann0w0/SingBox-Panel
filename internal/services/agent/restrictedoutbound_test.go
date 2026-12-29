@@ -407,6 +407,21 @@ func TestRestrictedOutboundRejectsDetourAndDuplicateJSONKeys(t *testing.T) {
 			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"exit.example","transport":{"type":"ws","headers":{"Host":"a.example","host":"b.example"}}}]}`,
 			wantErr: "case-colliding JSON keys",
 		},
+		{
+			name:    "bind_interface rejected",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","server_port":443,"bind_interface":"lo"}]}`,
+			wantErr: "host dialer option",
+		},
+		{
+			name:    "protect_path rejected",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","server_port":443,"protect_path":"/tmp/x.sock"}]}`,
+			wantErr: "host dialer option",
+		},
+		{
+			name:    "tls certificate_path rejected",
+			raw:     `{"outbounds":[{"tag":"private","type":"vless","server":"1.1.1.1","server_port":443,"tls":{"enabled":true,"certificate_path":"/etc/passwd"}}]}`,
+			wantErr: "local path field",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

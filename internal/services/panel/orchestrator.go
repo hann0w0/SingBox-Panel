@@ -528,8 +528,16 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 			ri.Outbound = r.Outbound
 			rules = append(rules, ri)
 		}
-		if srv.FinalOutbound != "" && srv.FinalOutbound != "direct" && !seenTags[srv.FinalOutbound] && !singbox.OverlayHasOutbound(srv.ConfigOverlay, srv.FinalOutbound) {
-			return nil, fmt.Errorf("final references missing outbound %q", srv.FinalOutbound)
+		if srv.FinalOutbound != "" && srv.FinalOutbound != "direct" {
+			if _, isPrivate := privateByTag[srv.FinalOutbound]; isPrivate {
+				return nil, fmt.Errorf("final outbound %q cannot target a private outbound", srv.FinalOutbound)
+			}
+			if _, _, isRuntimePrivate := parsePrivateOutboundRuntimeTag(srv.FinalOutbound); isRuntimePrivate {
+				return nil, fmt.Errorf("final outbound %q cannot target a private outbound", srv.FinalOutbound)
+			}
+			if !seenTags[srv.FinalOutbound] && !singbox.OverlayHasOutbound(srv.ConfigOverlay, srv.FinalOutbound) {
+				return nil, fmt.Errorf("final references missing outbound %q", srv.FinalOutbound)
+			}
 		}
 
 		// Rule-sets.
@@ -1039,7 +1047,7 @@ func (o *Orchestrator) applyConfigCommand(raw []byte) (protocol.ApplyConfigCmd, 
 	var runtimeIDs []uint
 	runtimeTagByID := make(map[uint]string)
 	for _, outbound := range config.Outbounds {
-		if outbound.Tag == "" {
+		if outbound.Tag == "" || builtinOutboundTags[outbound.Tag] {
 			continue
 		}
 		if _, oid, ok := parsePrivateOutboundRuntimeTag(outbound.Tag); ok {

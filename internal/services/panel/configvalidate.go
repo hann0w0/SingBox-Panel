@@ -356,7 +356,15 @@ func (a *App) validateRule(db *gorm.DB, serverID uint, raw json.RawMessage, outb
 	// it must also carry exactly that account's auth_user identity; otherwise
 	// one user's home broadband could be used by other accounts.
 	var privateOutbound model.Outbound
-	privateErr := db.Where("tag = ? AND owner_user_id <> 0", outbound).First(&privateOutbound).Error
+	var privateErr error
+	if ownerUID, oid, isRuntime := parsePrivateOutboundRuntimeTag(outbound); isRuntime {
+		privateErr = db.Where("id = ? AND owner_user_id = ?", oid, ownerUID).First(&privateOutbound).Error
+		if errors.Is(privateErr, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("目标专属出站 %q 不存在", outbound)
+		}
+	} else {
+		privateErr = db.Where("tag = ? AND owner_user_id <> 0", outbound).First(&privateOutbound).Error
+	}
 	if privateErr == nil {
 		if ok {
 			return fmt.Errorf("出站标签 %q 同时属于公共出站和专属出站，请先重命名", outbound)

@@ -34,6 +34,7 @@ func outboundFromClientNode(cn singbox.ClientNode) (outboundReq, error) {
 		return outboundReq{}, fmt.Errorf("无法转换为受支持的出站配置")
 	}
 	o := parsed.Outbounds[0]
+	o.Settings.Raw = nil
 	o.Settings.PacketEncoding = cn.Settings.PacketEncoding
 	settings, err := json.Marshal(outboundStoredSettings{
 		Server: stripIPv6Brackets(strings.TrimSpace(o.Server)), ServerPort: o.ServerPort, UUID: o.UUID,

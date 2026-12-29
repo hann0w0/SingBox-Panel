@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -32,17 +33,21 @@ type UserPrivateOutbound struct {
 	Params map[string]string `json:"params,omitempty"`
 }
 
-func userPrivateOutboundView(row model.Outbound) UserPrivateOutbound {
+func userPrivateOutboundView(row model.Outbound, displayName ...string) UserPrivateOutbound {
 	var st outboundStoredSettings
 	if len(row.Settings) > 0 {
 		_ = json.Unmarshal(row.Settings, &st)
 	}
+	label := row.Tag
+	if len(displayName) > 0 && strings.TrimSpace(displayName[0]) != "" {
+		label = strings.TrimSpace(displayName[0])
+	}
 	view := UserPrivateOutbound{
-		ID: row.ID, Tag: row.Tag, Type: row.Type,
+		ID: row.ID, Tag: label, Type: row.Type,
 		Server: st.Server, Port: st.ServerPort, Remark: row.Remark,
 	}
 	if subNode, ok := userLandingNodeToSubNode(&model.UserNode{
-		ID: row.ID, UserID: row.OwnerUserID, Name: row.Tag, Type: row.Type, Settings: row.Settings, Remark: row.Remark,
+		ID: row.ID, LegacyOutboundID: row.ID, UserID: row.OwnerUserID, Name: label, Type: row.Type, Settings: row.Settings, Remark: row.Remark,
 	}); ok {
 		if link, err := singbox.BuildShareLink(subNode.clientNode()); err == nil {
 			view.Link = link
@@ -50,6 +55,23 @@ func userPrivateOutboundView(row model.Outbound) UserPrivateOutbound {
 		view.Params = nodeParams(subNode)
 	}
 	return view
+}
+
+func loadUserLandingDisplayNames(db *gorm.DB, userID uint) map[uint]string {
+	names := make(map[uint]string)
+	if db == nil || userID == 0 {
+		return names
+	}
+	var rows []model.UserNode
+	if err := db.Select("legacy_outbound_id", "name").Where("user_id = ? AND legacy_outbound_id <> 0", userID).Find(&rows).Error; err != nil {
+		return names
+	}
+	for _, row := range rows {
+		if strings.TrimSpace(row.Name) != "" {
+			names[row.LegacyOutboundID] = row.Name
+		}
+	}
+	return names
 }
 
 type UserInboundOption struct {
@@ -127,9 +149,10 @@ func (a *App) listUserOutbounds(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取专属出站失败"})
 		return
 	}
+	displayNames := loadUserLandingDisplayNames(a.db, u.ID)
 	out := make([]UserPrivateOutbound, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, userPrivateOutboundView(row))
+		out = append(out, userPrivateOutboundView(row, displayNames[row.ID]))
 	}
 	c.JSON(http.StatusOK, gin.H{"outbounds": out})
 }
@@ -326,8 +349,13 @@ func (a *App) importUserOutbound(c *gin.Context) {
 		if existingCount+int64(len(prepared)) > maxUserPrivateOutbounds {
 			return fmt.Errorf("专属出站数量不能超过 %d 个", maxUserPrivateOutbounds)
 		}
+		usedTags, err := loadUsedOutboundTags(tx)
+		if err != nil {
+			statusCode = http.StatusInternalServerError
+			return err
+		}
 		for _, body := range prepared {
-			tag, err := availablePrivateOutboundTag(tx, body.Tag)
+			tag, err := allocatePrivateOutboundTag(usedTags, body.Tag)
 			if err != nil {
 				return err
 			}
@@ -367,6 +395,12 @@ func (a *App) previewUserOutbound(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
 		return
 	}
+	if wait := a.allowUserOutboundImport(u.ID, time.Now()); wait > 0 {
+		secs := max(1, int(wait.Seconds()))
+		c.Header("Retry-After", strconv.Itoa(secs))
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "导入请求过于频繁，请稍后再试"})
+		return
+	}
 	c.Header("Cache-Control", "no-store")
 	var req struct {
 		URI string `json:"uri"`
@@ -395,7 +429,10 @@ func (a *App) previewUserOutbound(c *gin.Context) {
 	body, err := outboundFromClientNode(client)
 	if err == nil {
 		body.Settings = normalizeOutboundSettingsJSON(body.Settings)
-		body.Tag, err = availablePrivateOutboundTag(a.db, body.Tag)
+		body.Tag = trimRunes(strings.TrimSpace(body.Tag), 64)
+		if builtinOutboundTags[body.Tag] {
+			err = fmt.Errorf("%s 是内置标签，不能作为专属出站名称", body.Tag)
+		}
 	}
 	if err == nil {
 		err = a.validatePrivateOutbound(c.Request.Context(), body.Tag, body.Type, body.Settings)
@@ -410,6 +447,21 @@ func (a *App) previewUserOutbound(c *gin.Context) {
 // createUserOutbound creates a manual credential-only private exit owned by the
 // signed-in account, sharing the same protocol and SSRF constraints as imports.
 func (a *App) createUserOutbound(c *gin.Context) {
+	var preUser model.User
+	if err := a.db.First(&preUser, currentUID(c)).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	if !userActive(&preUser) || !preUser.ForwardingEnabled {
+		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
+		return
+	}
+	if wait := a.allowUserOutboundImport(preUser.ID, time.Now()); wait > 0 {
+		secs := max(1, int(wait.Seconds()))
+		c.Header("Retry-After", strconv.Itoa(secs))
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "操作过于频繁，请稍后再试"})
+		return
+	}
 	var req userOutboundReq
 	if !bindJSON(c, &req) {
 		return
@@ -542,7 +594,9 @@ func (a *App) availablePrivateOutboundTag(tag string) (string, error) {
 
 func overlayOutboundTagExistsAnywhere(db *gorm.DB, tag string) (bool, error) {
 	var servers []model.Server
-	if err := db.Select("id", "config_overlay").Where("config_overlay IS NOT NULL AND config_overlay <> ''").Find(&servers).Error; err != nil {
+	if err := db.Select("id", "config_overlay").
+		Where("config_overlay IS NOT NULL AND config_overlay <> '' AND config_overlay <> 'null'").
+		Find(&servers).Error; err != nil {
 		return false, err
 	}
 	for i := range servers {
@@ -551,6 +605,72 @@ func overlayOutboundTagExistsAnywhere(db *gorm.DB, tag string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func loadUsedOutboundTags(db *gorm.DB) (map[string]bool, error) {
+	used := make(map[string]bool)
+	var tags []string
+	if err := db.Model(&model.Outbound{}).Pluck("tag", &tags).Error; err != nil {
+		return nil, err
+	}
+	for _, tag := range tags {
+		used[tag] = true
+	}
+	var servers []model.Server
+	if err := db.Select("id", "config_overlay").
+		Where("config_overlay IS NOT NULL AND config_overlay <> '' AND config_overlay <> 'null'").
+		Find(&servers).Error; err != nil {
+		return nil, err
+	}
+	for i := range servers {
+		var overlay struct {
+			Preserved map[string]json.RawMessage `json:"preserved"`
+		}
+		if len(servers[i].ConfigOverlay) == 0 || json.Unmarshal(servers[i].ConfigOverlay, &overlay) != nil {
+			continue
+		}
+		rawOutbounds, ok := overlay.Preserved["outbounds"]
+		if !ok || len(rawOutbounds) == 0 {
+			continue
+		}
+		var outbounds []struct {
+			Tag string `json:"tag"`
+		}
+		if json.Unmarshal(rawOutbounds, &outbounds) == nil {
+			for _, ob := range outbounds {
+				if ob.Tag != "" {
+					used[ob.Tag] = true
+				}
+			}
+		}
+	}
+	return used, nil
+}
+
+func allocatePrivateOutboundTag(used map[string]bool, tag string) (string, error) {
+	if strings.TrimSpace(tag) == "" {
+		return "", fmt.Errorf("出站名称必填")
+	}
+	if builtinOutboundTags[tag] {
+		return "", fmt.Errorf("%s 是内置标签，不能作为专属出站名称", tag)
+	}
+	base := trimRunes(tag, 64)
+	candidate := base
+	for suffix := 2; suffix < 100; suffix++ {
+		if !used[candidate] && !builtinOutboundTags[candidate] {
+			used[candidate] = true
+			return candidate, nil
+		}
+		candidate = fmt.Sprintf("%s-%d", trimRunes(base, 58), suffix)
+	}
+	for attempt := 0; attempt < 16; attempt++ {
+		candidate = fmt.Sprintf("%s-%s", trimRunes(base, 56), randHex(3))
+		if !used[candidate] && !builtinOutboundTags[candidate] {
+			used[candidate] = true
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("专属出站名称重复过多，请更换名称")
 }
 
 func availablePrivateOutboundTag(db *gorm.DB, tag string) (string, error) {
@@ -606,12 +726,23 @@ func (a *App) validatePrivateOutboundWithValidator(ctx context.Context, hostVali
 	if err := validateTag(tag); err != nil {
 		return err
 	}
+	if utf8.RuneCountInString(tag) > 64 {
+		return fmt.Errorf("出站名称不能超过 64 个字符")
+	}
 	if !supportedOutboundTypes[typ] || typ == "direct" {
 		return fmt.Errorf("unsupported outbound type: %s", typ)
 	}
 	var st outboundStoredSettings
 	if len(raw) == 0 || json.Unmarshal(raw, &st) != nil {
 		return fmt.Errorf("出站参数不是合法 JSON")
+	}
+	if len(st.Settings.Raw) > 0 {
+		return fmt.Errorf("专属出站不支持自定义原始参数")
+	}
+	if st.Settings.TLS.CertificatePath != "" || st.Settings.TLS.KeyPath != "" ||
+		st.Settings.TLS.Certificate != "" || st.Settings.TLS.Key != "" ||
+		st.Settings.TLS.ACMEDomain != "" || st.Settings.TLS.SelfSigned {
+		return fmt.Errorf("专属出站不支持服务端 TLS 证书或本地路径参数")
 	}
 	if strings.TrimSpace(st.Server) == "" || st.ServerPort < 1 || st.ServerPort > 65535 {
 		return fmt.Errorf("落地服务器和 1-65535 端口必填")
@@ -755,9 +886,14 @@ func (a *App) writeForwardsForUser(c *gin.Context, u *model.User) {
 	for _, inbound := range inbounds {
 		inboundsByID[inbound.ID] = inbound
 	}
+	landingNames := loadUserLandingDisplayNames(a.db, u.ID)
 	outboundTags := make(map[uint]string, len(outbounds))
 	for _, outbound := range outbounds {
-		outboundTags[outbound.ID] = outbound.Tag
+		if label := landingNames[outbound.ID]; label != "" {
+			outboundTags[outbound.ID] = label
+		} else {
+			outboundTags[outbound.ID] = outbound.Tag
+		}
 	}
 	forwards := make([]UserForward, 0)
 	for _, row := range rows {
@@ -1182,7 +1318,13 @@ func (a *App) createAdminUserOutbound(c *gin.Context) {
 	if req.Remark != nil {
 		ob.Remark = *req.Remark
 	}
-	if err := a.db.Create(ob).Error; err != nil {
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(ob).Error; err != nil {
+			return err
+		}
+		_, err := syncUserNodeFromOutbound(tx, ob)
+		return err
+	}); err != nil {
 		log.Printf("create admin user outbound: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建专属出站失败"})
 		return
@@ -1195,48 +1337,55 @@ func (a *App) deleteAdminUserOutbound(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a.userAccessMu.Lock()
-	defer a.userAccessMu.Unlock()
 	oid, ok := uintParam(c, "outboundID")
 	if !ok {
 		return
 	}
+	a.userAccessMu.Lock()
 	var ob model.Outbound
 	if err := a.db.Where("id = ? AND owner_user_id = ?", oid, uid).First(&ob).Error; err != nil {
+		a.userAccessMu.Unlock()
 		c.JSON(http.StatusNotFound, gin.H{"error": "outbound not found"})
 		return
 	}
 	var owner model.User
 	if err := a.db.Select("id", "server_ids").First(&owner, uid).Error; err != nil {
+		a.userAccessMu.Unlock()
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 	serverIDs := owner.ServerIDs
 	var using int64
 	if err := a.db.Model(&model.UserForward{}).Where("outbound_id = ?", ob.ID).Count(&using).Error; err != nil {
+		a.userAccessMu.Unlock()
 		log.Printf("check admin user outbound forward refs: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除专属出站失败"})
 		return
 	}
 	if using > 0 {
+		a.userAccessMu.Unlock()
 		c.JSON(http.StatusConflict, gin.H{"error": "该专属出站仍被转发节点使用，请先删除相关转发"})
 		return
 	}
 	if err := a.db.Model(&model.RouteRule{}).Where("outbound = ?", ob.Tag).Count(&using).Error; err != nil {
+		a.userAccessMu.Unlock()
 		log.Printf("check admin user outbound route refs: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除专属出站失败"})
 		return
 	}
 	if using > 0 {
+		a.userAccessMu.Unlock()
 		c.JSON(http.StatusConflict, gin.H{"error": "该专属出站仍被分流规则使用，请先删除相关规则"})
 		return
 	}
-	if err := a.db.Transaction(func(tx *gorm.DB) error {
+	err := a.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ?", ob.ID).Delete(&model.Outbound{}).Error; err != nil {
 			return err
 		}
-		return nil
-	}); err != nil {
+		return deleteUserNodeByLegacyOutbound(tx, ob.ID)
+	})
+	a.userAccessMu.Unlock()
+	if err != nil {
 		log.Printf("delete admin user outbound: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除专属出站失败"})
 		return

@@ -133,8 +133,17 @@ func pinRestrictedOutbound(ctx context.Context, raw json.RawMessage, tag string,
 		return nil, fmt.Errorf("restricted outbound %q has invalid settings: %w", tag, err)
 	}
 	for k := range outbound {
-		if strings.EqualFold(k, "detour") {
+		switch strings.ToLower(k) {
+		case "detour":
 			return nil, fmt.Errorf("restricted outbound %q cannot specify detour", tag)
+		case "bind_interface", "inet4_bind_address", "inet6_bind_address", "routing_mark",
+			"reuse_addr", "protect_path", "domain_resolver", "domain_strategy", "bind_address_no_port":
+			return nil, fmt.Errorf("restricted outbound %q cannot specify host dialer option %q", tag, k)
+		}
+	}
+	if rawTLS, ok := outbound["tls"]; ok && len(rawTLS) > 0 {
+		if err := rejectRestrictedLocalPaths(rawTLS, tag); err != nil {
+			return nil, err
 		}
 	}
 	var typ, server string
@@ -412,4 +421,37 @@ func canonicalFoldKey(s string) string {
 		b.WriteRune(minR)
 	}
 	return b.String()
+}
+
+func rejectRestrictedLocalPaths(raw json.RawMessage, tag string) error {
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return fmt.Errorf("restricted outbound %q has invalid tls settings: %w", tag, err)
+	}
+	var walk func(v any, depth int) error
+	walk = func(v any, depth int) error {
+		if depth > maxRestrictedJSONDepth {
+			return fmt.Errorf("restricted outbound %q tls nesting exceeds maximum depth", tag)
+		}
+		switch node := v.(type) {
+		case map[string]any:
+			for k, child := range node {
+				lk := strings.ToLower(k)
+				if strings.HasSuffix(lk, "_path") || lk == "certificate_provider" {
+					return fmt.Errorf("restricted outbound %q cannot specify local path field %q", tag, k)
+				}
+				if err := walk(child, depth+1); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, child := range node {
+				if err := walk(child, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(parsed, 0)
 }

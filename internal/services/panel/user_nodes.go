@@ -2,9 +2,11 @@ package panel
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -137,9 +139,13 @@ func userLandingNodeToSubNode(row *model.UserNode) (node, bool) {
 	if stored.Username != "" && st.Username == "" {
 		st.Username = stored.Username
 	}
+	orderID := row.ID
+	if row.LegacyOutboundID != 0 {
+		orderID = row.LegacyOutboundID
+	}
 	return node{
 		orderType: userNodeTypeLanding,
-		orderID:   row.ID,
+		orderID:   orderID,
 		name:      row.Name,
 		server:    stored.Server,
 		port:      stored.ServerPort,
@@ -163,8 +169,20 @@ func (a *App) updateUserLandingNodeSubscription(c *gin.Context) {
 		return
 	}
 	uid := currentUID(c)
+	var u model.User
+	if err := a.db.First(&u, uid).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	if !userActive(&u) || !u.ForwardingEnabled {
+		c.JSON(http.StatusForbidden, gin.H{"error": "账号不可用或尚未开启转发权限"})
+		return
+	}
 	var row model.UserNode
-	err := a.db.Where("(id = ? OR legacy_outbound_id = ?) AND user_id = ?", id, id, uid).First(&row).Error
+	err := a.db.Where("legacy_outbound_id = ? AND user_id = ?", id, uid).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = a.db.Where("id = ? AND legacy_outbound_id = 0 AND user_id = ?", id, uid).First(&row).Error
+	}
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "落地节点不存在"})
 		return
@@ -177,10 +195,10 @@ func (a *App) updateUserLandingNodeSubscription(c *gin.Context) {
 }
 
 // renameUserNode updates a user's personal display name for any node in their
-// unified node list: landing nodes update their Outbound.Tag + UserNode.Name
-// (isolated runtime tags mean no server config push is required), while
-// managed/forward/custom nodes persist UserNodeOrder.CustomName so subscriptions
-// immediately reflect the new name.
+// unified node list: landing nodes update only UserNode.Name (leaving
+// Outbound.Tag immutable so server configs, routing references, and restricted
+// outbound tags can never collide), while managed/forward/custom nodes persist
+// UserNodeOrder.CustomName without altering saved sort positions.
 func (a *App) renameUserNode(c *gin.Context) {
 	var req struct {
 		ID   string `json:"id"`
@@ -197,7 +215,11 @@ func (a *App) renameUserNode(c *gin.Context) {
 	}
 	nodeID := uint(parsedID)
 	name := strings.TrimSpace(req.Name)
-	if len([]rune(name)) > 128 {
+	if strings.ContainsAny(name, "\r\n\t") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "节点名称不能包含换行或制表符"})
+		return
+	}
+	if utf8.RuneCountInString(name) > 128 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "节点名称不能超过 128 个字符"})
 		return
 	}
@@ -214,21 +236,46 @@ func (a *App) renameUserNode(c *gin.Context) {
 	}
 
 	if nodeType == userNodeTypeLanding {
+		if !u.ForwardingEnabled {
+			c.JSON(http.StatusForbidden, gin.H{"error": "账号尚未开启转发权限"})
+			return
+		}
 		if name == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "落地节点名称不能为空"})
 			return
 		}
+		if utf8.RuneCountInString(name) > 64 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "落地节点名称不能超过 64 个字符"})
+			return
+		}
+		a.userAccessMu.Lock()
+		defer a.userAccessMu.Unlock()
 		var ob model.Outbound
-		if err := a.db.Where("id = ? AND owner_user_id = ? AND server_id = 0", nodeID, u.ID).First(&ob).Error; err != nil {
+		obErr := a.db.Where("id = ? AND owner_user_id = ? AND server_id = 0", nodeID, u.ID).First(&ob).Error
+		if obErr == nil {
+			if err := a.db.Transaction(func(tx *gorm.DB) error {
+				nodeRowID, err := syncUserNodeFromOutbound(tx, &ob)
+				if err != nil {
+					return err
+				}
+				return tx.Model(&model.UserNode{}).Where("id = ? AND user_id = ?", nodeRowID, u.ID).Update("name", name).Error
+			}); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "更新落地节点名称失败"})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"ok": true, "id": req.ID, "name": name})
+			return
+		}
+		if !errors.Is(obErr, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取落地节点失败"})
+			return
+		}
+		var standalone model.UserNode
+		if err := a.db.Where("id = ? AND legacy_outbound_id = 0 AND user_id = ?", nodeID, u.ID).First(&standalone).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "落地节点不存在"})
 			return
 		}
-		if err := a.db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&ob).Update("tag", name).Error; err != nil {
-				return err
-			}
-			return tx.Model(&model.UserNode{}).Where("legacy_outbound_id = ? AND user_id = ?", ob.ID, u.ID).Update("name", name).Error
-		}); err != nil {
+		if err := a.db.Model(&standalone).Update("name", name).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新落地节点名称失败"})
 			return
 		}
@@ -260,13 +307,13 @@ func (a *App) renameUserNode(c *gin.Context) {
 		return
 	}
 
-	var maxSort int
-	_ = a.db.Model(&model.UserNodeOrder{}).Where("user_id = ?", u.ID).Select("COALESCE(MAX(sort_order), -1)").Scan(&maxSort).Error
+	// SortOrder = -1 records a display-name override without forcing an explicit
+	// sort position ahead of canonical nodes; an existing row keeps its SortOrder.
 	row := model.UserNodeOrder{
 		UserID:     u.ID,
 		NodeType:   nodeType,
 		NodeID:     nodeID,
-		SortOrder:  maxSort + 1,
+		SortOrder:  -1,
 		CustomName: name,
 	}
 	if err := a.db.Clauses(clause.OnConflict{

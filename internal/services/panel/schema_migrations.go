@@ -913,12 +913,15 @@ func runSchemaMigrations(db *gorm.DB, cfg config.DatabaseConfig) error {
 	fileDatabase := strings.EqualFold(cfg.Driver, "sqlite") || cfg.Driver == ""
 	if !fileDatabase {
 		return db.Connection(func(connDB *gorm.DB) error {
-			release, err := acquireMigrationAdvisoryLock(connDB)
+			// db.Connection returns a session with clone=0; wrap with NewDB so
+			// queries never leak Statement.Table/Model into subsequent calls.
+			pinned := connDB.Session(&gorm.Session{NewDB: true})
+			release, err := acquireMigrationAdvisoryLock(pinned)
 			if err != nil {
 				return err
 			}
 			defer release()
-			return runSchemaMigrationsLocked(connDB, cfg, false)
+			return runSchemaMigrationsLocked(pinned, cfg, false)
 		})
 	}
 	return runSchemaMigrationsLocked(db, cfg, true)

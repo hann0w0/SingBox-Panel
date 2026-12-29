@@ -298,7 +298,11 @@ func (cfg PanelConfig) TrustedProxyPrefixes() ([]netip.Prefix, error) {
 			if err != nil {
 				return nil, fmt.Errorf("trusted_proxies entry %q is not a valid CIDR: %w", raw, err)
 			}
-			prefixes = append(prefixes, prefix.Masked())
+			prefix = prefix.Masked()
+			if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
+			}
+			prefixes = append(prefixes, prefix)
 			continue
 		}
 		addr, err := netip.ParseAddr(raw)
@@ -330,6 +334,9 @@ func (cfg PanelConfig) Validate() error {
 	if _, err := cfg.TrustedProxyPrefixes(); err != nil {
 		return err
 	}
+	if err := validateSubscriptionPathPrefix(cfg.Subscription.PathPrefix); err != nil {
+		return err
+	}
 	env := strings.ToLower(strings.TrimSpace(cfg.Environment))
 	if env == "" {
 		env = "production"
@@ -352,6 +359,31 @@ func (cfg PanelConfig) Validate() error {
 	}
 	if env != "development" && u.Scheme != "https" {
 		return fmt.Errorf("production base_url must use HTTPS; set SINGBOX_PANEL_ENV=development only for local HTTP testing")
+	}
+	return nil
+}
+
+func validateSubscriptionPathPrefix(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, " \t\r\n?#\\") {
+		return fmt.Errorf("subscription.path_prefix %q must not contain whitespace, query, fragment, or backslash", raw)
+	}
+	if !strings.HasPrefix(raw, "/") || raw == "/" || strings.Contains(raw, "//") {
+		return fmt.Errorf("subscription.path_prefix %q must start with '/' and be a non-root clean path", raw)
+	}
+	trimmed := strings.TrimRight(raw, "/")
+	if trimmed == "" || trimmed == "/api" {
+		return fmt.Errorf("subscription.path_prefix %q collides with reserved root/API path", raw)
+	}
+	for _, reserved := range []string{
+		"/api/admin", "/api/auth", "/api/user", "/api/agent",
+		"/api/health", "/api/ready", "/assets", "/logos",
+	} {
+		if trimmed == reserved || strings.HasPrefix(trimmed, reserved+"/") {
+			return fmt.Errorf("subscription.path_prefix %q collides with reserved path %s", raw, reserved)
+		}
 	}
 	return nil
 }

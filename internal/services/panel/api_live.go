@@ -193,9 +193,6 @@ func (a *App) handleTrafficSSE(c *gin.Context) {
 
 	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteDeadline))
 	if len(backlog) > 0 {
-		if !a.auth.sessionActive(ctx, claims) {
-			return
-		}
 		// Send initial backlog so the chart isn't empty on connect.
 		for _, evt := range backlog {
 			if _, err := io.WriteString(c.Writer, logUsers.event(ctx, evt).SSE()); err != nil {

@@ -24,9 +24,10 @@ import (
 // Failures grow an exponential cooldown, capped at maxBackoff, and reset both
 // on success and after failDecay of quiet.
 type loginGuard struct {
-	mu      sync.Mutex
-	entries map[string]*guardEntry
-	nowFn   func() time.Time
+	mu        sync.Mutex
+	entries   map[string]*guardEntry
+	lastSweep time.Time
+	nowFn     func() time.Time
 }
 
 type guardEntry struct {
@@ -41,8 +42,6 @@ const (
 	// Failures for ONE (source address, account) pair before its exponential
 	// backoff is enforced prior to password hashing (fails 6–9 and beyond).
 	pairBackoffFails = freeAttempts + 1
-	// Failures for ONE (source address, account) pair before long-window blocking.
-	pairHardFails = 10
 	// Failures from ONE source address before it is hard-blocked before any
 	// password work. Set high enough that a human mistyping never reaches it;
 	// its only job is to stop a single host burning CPU on bcrypt.
@@ -55,8 +54,9 @@ const (
 	acctSoftBaseDelay = 250 * time.Millisecond
 	acctSoftMaxDelay  = 2 * time.Second
 	// Entries idle for longer than this are dropped.
-	guardTTL        = 30 * time.Minute
-	maxGuardEntries = 8192
+	guardTTL           = 30 * time.Minute
+	guardSweepInterval = time.Minute
+	maxGuardEntries    = 8192
 	// A key with no recent failure starts over, so an old counter cannot keep an
 	// account pinned at the maximum backoff forever.
 	failDecay = 2 * maxBackoff
@@ -180,6 +180,11 @@ func (g *loginGuard) succeed(keys ...string) {
 }
 
 func (g *loginGuard) sweepLocked(now time.Time) {
+	if len(g.entries) <= maxGuardEntries && !g.lastSweep.IsZero() &&
+		!now.Before(g.lastSweep) && now.Sub(g.lastSweep) < guardSweepInterval {
+		return
+	}
+	g.lastSweep = now
 	for k, e := range g.entries {
 		if now.Sub(e.lastFail) > guardTTL {
 			delete(g.entries, k)
@@ -262,6 +267,7 @@ func clientIP(c *gin.Context) string {
 func trustedProxiesMiddleware(prefixes []netip.Prefix) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set("singbox_panel_trusted_proxies", prefixes)
+		c.Set("client_ip", clientIP(c))
 		c.Next()
 	}
 }

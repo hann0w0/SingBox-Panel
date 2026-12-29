@@ -3,17 +3,21 @@ package panel
 import (
 	"bytes"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+
+	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
 
 func TestRequestIDMiddlewareAddsResponseHeader(t *testing.T) {
@@ -197,6 +201,90 @@ func TestSQLiteDatabaseAndJournalsAreOwnerOnly(t *testing.T) {
 		}
 		if got := info.Mode().Perm(); got != 0o600 {
 			t.Fatalf("%s mode = %o, want 600", filepath.Base(path), got)
+		}
+	}
+}
+
+func TestSubscriptionLogSkipperNormalizesSlashesAndNoDirListingFS(t *testing.T) {
+	prefix := "/api/sub/"
+	for _, raw := range []string{"/api/sub//secret-token", "//api/sub/secret-token", "/api//sub/secret-token"} {
+		if !subscriptionRequestPath(raw, prefix) {
+			t.Fatalf("expected %q to be recognized as subscription path", raw)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fsys := noDirListingFS{fs: http.Dir(dir)}
+	if _, err := fsys.Open("/"); !os.IsNotExist(err) {
+		t.Fatalf("expected directory open to return ErrNotExist, got %v", err)
+	}
+	f, err := fsys.Open("/app.js")
+	if err != nil {
+		t.Fatalf("regular file open failed: %v", err)
+	}
+	_ = f.Close()
+}
+
+func TestAuthMiddlewareAndLoginReturn503OnDBFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	passHash, err := hashPassword("Str0ngPass!23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Email: "admin503", Password: passHash, Role: model.RoleAdmin, Enabled: true, SubToken: "s503", ProxyToken: "p503"}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	auth := NewAuth("0123456789abcdef0123456789abcdef", db)
+	tok, err := auth.Issue(&admin, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{db: db, auth: auth, login: newLoginGuard()}
+
+	// Close the DB to simulate a transient outage.
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+
+	r := gin.New()
+	r.GET("/protected", auth.Middleware(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.POST("/login", app.handleLogin)
+
+	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("middleware status on DB failure = %d, want 503", w.Code)
+	}
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"username":"admin503","password":"Str0ngPass!23"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	lw := httptest.NewRecorder()
+	r.ServeHTTP(lw, loginReq)
+	if lw.Code != http.StatusServiceUnavailable {
+		t.Fatalf("login status on DB failure = %d, want 503", lw.Code)
+	}
+	if len(app.login.entries) != 0 {
+		t.Fatalf("DB failure must not record login rate-limit entries: %+v", app.login.entries)
+	}
+}
+
+func TestSpecialUseSubscriptionIPBlocks6to4AndIPv4Compatible(t *testing.T) {
+	for _, raw := range []string{"192.88.99.1", "::192.0.2.1", "::127.0.0.1"} {
+		ip := net.ParseIP(raw)
+		if ip == nil {
+			t.Fatalf("failed to parse %q", raw)
+		}
+		if !isSpecialUseSubscriptionIP(ip) {
+			t.Fatalf("expected %q to be blocked as special-use IP", raw)
 		}
 	}
 }

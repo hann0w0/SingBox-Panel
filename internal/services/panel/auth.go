@@ -150,9 +150,23 @@ func (a *Auth) Middleware() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
+		if a.db == nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "session revoked"})
+			return
+		}
 		var u model.User
-		if a.db == nil || a.db.First(&u, claims.UID).Error != nil || !userActive(&u) ||
-			u.Role != claims.Role || u.TokenVersion != claims.Ver {
+		if err := a.db.WithContext(c.Request.Context()).
+			Select("id", "email", "role", "token_version", "enabled", "expire_at").
+			First(&u, claims.UID).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				log.Printf("auth: verify session user %d: %v", claims.UID, err)
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "service temporarily unavailable"})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "session revoked"})
+			return
+		}
+		if !userActive(&u) || u.Role != claims.Role || u.TokenVersion != claims.Ver {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "session revoked"})
 			return
 		}

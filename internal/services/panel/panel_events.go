@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,11 +50,19 @@ func recordPanelEvent(db *gorm.DB, ev model.PanelEvent) {
 	if ev.CreatedAt.IsZero() {
 		ev.CreatedAt = time.Now()
 	}
-	_ = db.Create(&ev).Error
+	if err := db.Create(&ev).Error; err != nil {
+		log.Printf("panel_events: record %q: %v", ev.Action, err)
+	}
 }
 
 func (a *App) actorLabel(c *gin.Context) string {
-	if c == nil || a == nil || a.db == nil {
+	if c == nil {
+		return "系统"
+	}
+	if name := strings.TrimSpace(c.GetString("username")); name != "" {
+		return name
+	}
+	if a == nil || a.db == nil {
 		return "系统"
 	}
 	uid := currentUID(c)
@@ -121,8 +130,11 @@ func (a *App) listPanelEvents(c *gin.Context) {
 		query = query.Where("category = ?", category)
 	}
 	if q := strings.TrimSpace(c.Query("q")); q != "" {
-		pattern := "%" + q + "%"
-		query = query.Where("action LIKE ? OR target LIKE ? OR message LIKE ? OR error LIKE ? OR actor LIKE ?", pattern, pattern, pattern, pattern, pattern)
+		pattern := "%" + escapeLikePattern(strings.ToLower(q)) + "%"
+		query = query.Where(
+			`LOWER(action) LIKE ? ESCAPE '\' OR LOWER(target) LIKE ? ESCAPE '\' OR LOWER(message) LIKE ? ESCAPE '\' OR LOWER(error) LIKE ? ESCAPE '\' OR LOWER(actor) LIKE ? ESCAPE '\'`,
+			pattern, pattern, pattern, pattern, pattern,
+		)
 	}
 	offset := 0
 	if raw := strings.TrimSpace(c.Query("offset")); raw != "" {
@@ -137,7 +149,7 @@ func (a *App) listPanelEvents(c *gin.Context) {
 	}
 
 	var events []model.PanelEvent
-	if err := query.Order("created_at DESC, id DESC").Offset(offset).Limit(limit + 1).Find(&events).Error; err != nil {
+	if err := query.Order("id DESC").Offset(offset).Limit(limit + 1).Find(&events).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -150,6 +162,11 @@ func (a *App) listPanelEvents(c *gin.Context) {
 		"events":   events,
 		"has_more": hasMore,
 	})
+}
+
+func escapeLikePattern(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }
 
 func (a *App) clearPanelEvents(c *gin.Context) {

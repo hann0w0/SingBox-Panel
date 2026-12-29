@@ -116,3 +116,31 @@ func TestExplicitEmptyTrustedProxiesDisablesDefaultTrust(t *testing.T) {
 		t.Fatalf("explicit empty trusted_proxies = %v, want non-nil empty", prefixes)
 	}
 }
+
+func TestTrustedProxyIPv4MappedCIDRAndSubscriptionPrefixValidation(t *testing.T) {
+	cfg := PanelConfig{
+		Environment:    "production",
+		BaseURL:        "https://panel.example.com",
+		TrustedProxies: []string{"::ffff:127.0.0.0/104"},
+	}
+	prefixes, err := cfg.TrustedProxyPrefixes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prefixes) != 1 || prefixes[0].String() != "127.0.0.0/8" {
+		t.Fatalf("normalized mapped CIDR = %v, want [127.0.0.0/8]", prefixes)
+	}
+
+	for _, bad := range []string{"/", "api/sub", "/api/admin", "/api/admin/sub", "/api", "/sub?foo=1", "/api//sub", "/assets"} {
+		cfg.Subscription.PathPrefix = bad
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("Validate() accepted unsafe subscription.path_prefix %q", bad)
+		}
+	}
+	for _, good := range []string{"", "/api/sub", "/s", "/custom/sub"} {
+		cfg.Subscription.PathPrefix = good
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() rejected valid subscription.path_prefix %q: %v", good, err)
+		}
+	}
+}

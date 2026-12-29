@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	urlpath "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -261,6 +263,7 @@ func (a *App) routes() *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.Recovery(), trustedProxiesMiddleware(a.trustedProxies), requestIDMiddleware(), panelRequestLogger(a.cfg.Subscription.PathPrefix), securityHeadersMiddleware(a.cfg.BaseURL), corsMiddleware(a.cfg.BaseURL, a.cfg.Environment))
 
 	// Public endpoints.
@@ -541,7 +544,7 @@ func (a *App) mountFrontend(r *gin.Engine) {
 		for _, staticDir := range []string{"assets", "logos"} {
 			if info, err := fs.Stat(fsys, staticDir); err == nil && info.IsDir() {
 				if sub, err := fs.Sub(fsys, staticDir); err == nil {
-					r.StaticFS("/"+staticDir, http.FS(sub))
+					r.StaticFS("/"+staticDir, noDirListingFS{fs: http.FS(sub)})
 				}
 			}
 		}
@@ -549,7 +552,7 @@ func (a *App) mountFrontend(r *gin.Engine) {
 		for _, staticDir := range []string{"assets", "logos"} {
 			path := filepath.Join(dir, staticDir)
 			if dirExists(path) {
-				r.Static("/"+staticDir, path)
+				r.StaticFS("/"+staticDir, noDirListingFS{fs: http.Dir(path)})
 			}
 		}
 	}
@@ -803,18 +806,61 @@ func (a *App) allowUserOutboundImport(userID uint, now time.Time) time.Duration 
 	return limiter.allow(userID, now)
 }
 
+type noDirListingFS struct {
+	fs http.FileSystem
+}
+
+func (n noDirListingFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		return nil, os.ErrNotExist
+	}
+	return f, nil
+}
+
 func panelRequestLogger(subscriptionPrefix string) gin.HandlerFunc {
-	prefix := strings.TrimRight(subscriptionPrefix, "/") + "/"
+	prefix := strings.TrimRight(urlpath.Clean("/"+subscriptionPrefix), "/") + "/"
 	return gin.LoggerWithConfig(gin.LoggerConfig{
 		SkipQueryString: true,
 		Skip: func(c *gin.Context) bool {
 			return subscriptionRequestPath(c.Request.URL.Path, prefix)
 		},
+		Formatter: func(param gin.LogFormatterParams) string {
+			ip := param.ClientIP
+			if v, ok := param.Keys["client_ip"].(string); ok && v != "" {
+				ip = v
+			}
+			reqID, _ := param.Keys["request_id"].(string)
+			return fmt.Sprintf("[PANEL] %s | %3d | %13v | %15s | %-7s %q | req_id=%s %s\n",
+				param.TimeStamp.Format("2006/01/02 - 15:04:05"),
+				param.StatusCode,
+				param.Latency,
+				ip,
+				param.Method,
+				param.Path,
+				reqID,
+				param.ErrorMessage,
+			)
+		},
 	})
 }
 
-func subscriptionRequestPath(path, prefix string) bool {
-	return strings.HasPrefix(path, prefix)
+func subscriptionRequestPath(rawPath, prefix string) bool {
+	if rawPath == "" {
+		return false
+	}
+	cleanPrefix := strings.TrimRight(urlpath.Clean("/"+prefix), "/") + "/"
+	cleanPath := urlpath.Clean("/" + rawPath)
+	return strings.HasPrefix(cleanPath, cleanPrefix)
 }
 
 func corsMiddleware(baseURL, environment string) gin.HandlerFunc {

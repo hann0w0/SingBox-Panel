@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -112,14 +114,23 @@ func (a *App) handleLogin(c *gin.Context) {
 
 	// Case-insensitive username match (the stored name preserves its case).
 	var u model.User
-	if err := a.db.Where("email_normalized = ? OR (email_normalized IS NULL AND LOWER(email) = ?)", account, account).First(&u).Error; err != nil {
+	if err := a.db.WithContext(c.Request.Context()).Where("email_normalized = ? OR (email_normalized IS NULL AND LOWER(email) = ?)", account, account).First(&u).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Printf("auth: lookup user failed: %v", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "服务暂时不可用，请稍后重试"})
+			return
+		}
 		// Spend the same time as a real bcrypt compare so a missing account is
 		// not distinguishable from a wrong password by response timing.
-		checkPassword(dummyHash, req.Password)
+		_, _ = checkPasswordContext(c.Request.Context(), dummyHash, req.Password)
 		a.loginFailed(c, ipKey, pairKey, acctKey)
 		return
 	}
-	if !checkPassword(u.Password, req.Password) {
+	ok, err := checkPasswordContext(c.Request.Context(), u.Password, req.Password)
+	if err != nil {
+		return
+	}
+	if !ok {
 		a.loginFailed(c, ipKey, pairKey, acctKey)
 		return
 	}

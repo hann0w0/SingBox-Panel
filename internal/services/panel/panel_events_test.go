@@ -68,8 +68,8 @@ func TestPanelEventsListFilterClearAndPrune(t *testing.T) {
 		t.Fatalf("expected 2 abnormal events after prune, got %d", len(resp.Events))
 	}
 
-	// Search by error keyword.
-	rec = doTestJSON(t, router, http.MethodGet, "/events?q=missing+outbound", nil)
+	// Search by error keyword (case-insensitive) and escape SQL LIKE wildcards.
+	rec = doTestJSON(t, router, http.MethodGet, "/events?q=MISSING+OUTBOUND", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
@@ -79,6 +79,18 @@ func TestPanelEventsListFilterClearAndPrune(t *testing.T) {
 	}
 	if len(resp.Events) != 1 || resp.Events[0].Action != "配置下发失败" {
 		t.Fatalf("expected 1 matching error event, got %+v", resp.Events)
+	}
+
+	rec = doTestJSON(t, router, http.MethodGet, "/events?q=%25", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for wildcard query, got %d", rec.Code)
+	}
+	resp.Events = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Events) != 0 {
+		t.Fatalf("unescaped %% wildcard matched unrelated rows: %+v", resp.Events)
 	}
 
 	// Clear events.

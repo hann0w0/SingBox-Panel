@@ -26,8 +26,10 @@ import (
 func InitDB(cfg config.PanelConfig) (*gorm.DB, error) {
 	var dial gorm.Dialector
 	var sqlitePath string
-	switch cfg.Database.Driver {
+	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
+	switch driver {
 	case "sqlite", "":
+		driver = "sqlite"
 		sqlitePath = sqliteFilePath(cfg.Database.DSN)
 		if sqlitePath != "" {
 			dir := filepath.Dir(sqlitePath)
@@ -40,11 +42,13 @@ func InitDB(cfg config.PanelConfig) (*gorm.DB, error) {
 		dial = sqlite.Open(sqliteDSN(cfg.Database.DSN))
 	case "mysql":
 		dial = mysql.Open(cfg.Database.DSN)
-	case "postgres":
+	case "postgres", "postgresql":
+		driver = "postgres"
 		dial = postgres.Open(cfg.Database.DSN)
 	default:
 		return nil, fmt.Errorf("unsupported db driver %q", cfg.Database.Driver)
 	}
+	cfg.Database.Driver = driver
 
 	db, err := gorm.Open(dial, &gorm.Config{
 		Logger:         newDatabaseLogger(log.New(os.Stdout, "\r\n", log.LstdFlags), gormlogger.Warn),
@@ -53,16 +57,22 @@ func InitDB(cfg config.PanelConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("get database pool: %w", err)
+	}
+	closeOnErr := true
+	defer func() {
+		if closeOnErr {
+			_ = sqlDB.Close()
+		}
+	}()
 	if sqlitePath != "" {
 		if err := protectSQLiteFiles(sqlitePath); err != nil {
 			return nil, fmt.Errorf("protect sqlite database: %w", err)
 		}
 	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		return nil, fmt.Errorf("get database pool: %w", err)
-	}
-	if strings.EqualFold(cfg.Database.Driver, "sqlite") || cfg.Database.Driver == "" {
+	if driver == "sqlite" {
 		// Subscription reconciliation can run in parallel with HTTP writes. WAL
 		// plus a busy timeout prevents transient writer collisions, while a single
 		// pooled connection keeps SQLite transaction ordering deterministic.
@@ -87,6 +97,7 @@ func InitDB(cfg config.PanelConfig) (*gorm.DB, error) {
 			return nil, fmt.Errorf("protect sqlite database journals: %w", err)
 		}
 	}
+	closeOnErr = false
 	return db, nil
 }
 
@@ -188,9 +199,17 @@ var bcryptSem = make(chan struct{}, 8)
 
 // hashPassword bcrypts a plaintext password.
 func hashPassword(plain string) (string, error) {
-	bcryptSem <- struct{}{}
+	return hashPasswordContext(context.Background(), plain)
+}
+
+func hashPasswordContext(ctx context.Context, plain string) (string, error) {
+	select {
+	case bcryptSem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-bcryptSem }()
 	h, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
-	<-bcryptSem
 	return string(h), err
 }
 
@@ -207,19 +226,29 @@ var dummyHash = func() string {
 
 // checkPassword verifies a plaintext password against a bcrypt hash.
 func checkPassword(hash, plain string) bool {
-	bcryptSem <- struct{}{}
-	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain))
-	<-bcryptSem
-	return err == nil
+	ok, _ := checkPasswordContext(context.Background(), hash, plain)
+	return ok
+}
+
+func checkPasswordContext(ctx context.Context, hash, plain string) (bool, error) {
+	select {
+	case bcryptSem <- struct{}{}:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	defer func() { <-bcryptSem }()
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain)) == nil, nil
 }
 
 // touchServerSeen updates a server's online/last-seen bookkeeping.
 func touchServerSeen(db *gorm.DB, serverID uint, online bool) {
 	now := time.Now()
-	db.Model(&model.Server{}).Where("id = ?", serverID).Updates(map[string]any{
+	if err := db.Model(&model.Server{}).Where("id = ?", serverID).Updates(map[string]any{
 		"online":    online,
 		"last_seen": &now,
-	})
+	}).Error; err != nil {
+		log.Printf("server %d: update seen state (online=%t): %v", serverID, online, err)
+	}
 }
 
 // ErrNotFound is returned by store helpers when a row is missing.

@@ -1,6 +1,7 @@
 import { renderHook, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useForegroundInterval } from './useForegroundInterval'
+import { useForegroundQuery } from './useForegroundQuery'
 
 describe('useForegroundInterval', () => {
   const setHidden = (hidden: boolean) => {
@@ -43,5 +44,25 @@ describe('useForegroundInterval', () => {
 
     act(() => { window.dispatchEvent(new Event('online')) })
     expect(cb).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not schedule timers when disabled or intervalMs <= 0', () => {
+    const cb = vi.fn()
+    renderHook(() => useForegroundInterval(cb, 0, true))
+    renderHook(() => useForegroundInterval(cb, 1000, false))
+
+    act(() => { vi.advanceTimersByTime(5000) })
+    act(() => { window.dispatchEvent(new Event('online')) })
+    expect(cb).not.toHaveBeenCalled()
+  })
+
+  it('does not run query or poll in useForegroundQuery when enabled is false', () => {
+    const query = vi.fn().mockResolvedValue('ok')
+    const { result } = renderHook(() => useForegroundQuery(query, 1000, false))
+
+    expect(result.current.loading).toBe(false)
+    act(() => { vi.advanceTimersByTime(5000) })
+    act(() => { window.dispatchEvent(new Event('online')) })
+    expect(query).not.toHaveBeenCalled()
   })
 })

@@ -160,8 +160,11 @@ export default function DomainsPage() {
   const [error, setError] = useState<string | null>(null)
   const [syncingID, setSyncingID] = useState<number | null>(null)
   const [testingID, setTestingID] = useState<number | null>(null)
+  const [togglingIDs, setTogglingIDs] = useState<Set<number>>(() => new Set())
 
   const zonesCacheRef = useRef<Map<number, DDNSZone[]>>(new Map())
+  const createZonesReqRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
+  const editZonesReqRef = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null })
 
   // Provider manager & form dialog state
   const [provListOpen, setProvListOpen] = useState(false)
@@ -228,14 +231,20 @@ export default function DomainsPage() {
   useEffect(() => {
     const controller = new AbortController()
     void loadAll(controller.signal)
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      createZonesReqRef.current.generation += 1
+      createZonesReqRef.current.controller?.abort()
+      editZonesReqRef.current.generation += 1
+      editZonesReqRef.current.controller?.abort()
+    }
   }, [loadAll])
 
-  const loadZonesForProvider = useCallback(async (providerId: number, force = false): Promise<DDNSZone[]> => {
+  const loadZonesForProvider = useCallback(async (providerId: number, force = false, signal?: AbortSignal): Promise<DDNSZone[]> => {
     if (!force && zonesCacheRef.current.has(providerId)) {
       return zonesCacheRef.current.get(providerId) || []
     }
-    const res = await testDDNSProviderByID(providerId)
+    const res = await testDDNSProviderByID(providerId, signal)
     const list = res.zones || []
     zonesCacheRef.current.set(providerId, list)
     return list
@@ -370,14 +379,23 @@ export default function DomainsPage() {
   }
 
   const fetchZonesForCreate = useCallback(async (providerId: number) => {
+    createZonesReqRef.current.controller?.abort()
+    const controller = new AbortController()
+    const generation = ++createZonesReqRef.current.generation
+    createZonesReqRef.current.controller = controller
     try {
-      const zones = await loadZonesForProvider(providerId)
+      const zones = await loadZonesForProvider(providerId, false, controller.signal)
+      if (generation !== createZonesReqRef.current.generation || controller.signal.aborted) return
       setCreateZones(zones)
       if (zones.length > 0) {
         setCreateZone((prev) => prev || zones[0].name)
       }
-    } catch {
+    } catch (e) {
+      if (generation !== createZonesReqRef.current.generation || isCanceledRequest(e)) return
       setCreateZones([])
+      message.error(`加载主域名列表失败：${errMsg(e)}`)
+    } finally {
+      if (createZonesReqRef.current.controller === controller) createZonesReqRef.current.controller = null
     }
   }, [loadZonesForProvider])
 
@@ -440,14 +458,23 @@ export default function DomainsPage() {
   }
 
   const fetchZonesForEdit = useCallback(async (providerId: number) => {
+    editZonesReqRef.current.controller?.abort()
+    const controller = new AbortController()
+    const generation = ++editZonesReqRef.current.generation
+    editZonesReqRef.current.controller = controller
     try {
-      const zones = await loadZonesForProvider(providerId)
+      const zones = await loadZonesForProvider(providerId, false, controller.signal)
+      if (generation !== editZonesReqRef.current.generation || controller.signal.aborted) return
       setEditZones(zones)
       if (zones.length > 0) {
         setEditForm((prev) => (prev.zone ? prev : { ...prev, zone: zones[0].name }))
       }
-    } catch {
+    } catch (e) {
+      if (generation !== editZonesReqRef.current.generation || isCanceledRequest(e)) return
       setEditZones([])
+      message.error(`加载主域名列表失败：${errMsg(e)}`)
+    } finally {
+      if (editZonesReqRef.current.controller === controller) editZonesReqRef.current.controller = null
     }
   }, [loadZonesForProvider])
 
@@ -525,11 +552,19 @@ export default function DomainsPage() {
   }
 
   const toggleRecordEnabled = async (rec: DDNSRecord, enabled: boolean) => {
+    if (togglingIDs.has(rec.id)) return
+    setTogglingIDs((prev) => new Set(prev).add(rec.id))
     try {
       await updateDDNSRecord(rec.id, { enabled })
       await loadAll()
     } catch (e) {
       message.error(errMsg(e))
+    } finally {
+      setTogglingIDs((prev) => {
+        const next = new Set(prev)
+        next.delete(rec.id)
+        return next
+      })
     }
   }
 
@@ -669,6 +704,7 @@ export default function DomainsPage() {
                           <Switch
                             size="sm"
                             checked={rec.enabled}
+                            disabled={togglingIDs.has(rec.id)}
                             aria-label={`启用 ${rec.domain}`}
                             onCheckedChange={(checked) => void toggleRecordEnabled(rec, checked)}
                           />

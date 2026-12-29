@@ -19,6 +19,7 @@ import { errMsg, getServerTraffic, isCanceledRequest } from '../../../lib/api'
 import type { TrafficPoint, TrafficPortSeries, TrafficRange, TrafficSeries } from '../../../lib/types'
 import { formatBytes } from '../../../lib/util'
 import { formatDateTimeHM, formatDateWeekday, formatMonthDay, formatTimeHM, formatTimeHMS } from '../../../lib/time'
+import { useForegroundInterval } from '../../../hooks/useForegroundInterval'
 import { useSSE } from '../../../hooks/useSSE'
 import type { SSEMessage } from '../../../hooks/useSSE'
 import { clientXToViewBoxX, useSvgChartSize } from './svgChart'
@@ -212,10 +213,16 @@ export const TrafficTrend = memo(function TrafficTrend({
         aria-label={mode === 'rate' ? '上传下载实时速度趋势图' : '上传下载历史流量柱状图'}
         onMouseMove={(event) => choosePoint(event.clientX)}
         onMouseLeave={() => setHoveredIndex(null)}
+        onTouchStart={(event) => {
+          const touch = event.touches[0]
+          if (touch) choosePoint(touch.clientX)
+        }}
         onTouchMove={(event) => {
           const touch = event.touches[0]
           if (touch) choosePoint(touch.clientX)
         }}
+        onTouchEnd={() => setHoveredIndex(null)}
+        onTouchCancel={() => setHoveredIndex(null)}
       >
         {chart.gridLines.map(({ key, y: gridY, value }) => (
           <g key={key}>
@@ -387,10 +394,8 @@ const LiveChart = memo(function LiveChart({ serverId, rateStore, onStatus }: {
 
   const { connected } = useSSE(liveUrl, true, onSSEMessage)
 
-  useEffect(() => {
-    const timer = setInterval(() => setClock(performance.now()), 3000)
-    return () => clearInterval(timer)
-  }, [])
+  const tickClock = useCallback(() => setClock(performance.now()), [])
+  useForegroundInterval(tickClock, 3000)
 
   useEffect(() => {
     // SSE heartbeats only prove the browser can reach the panel. Old backlog
@@ -508,9 +513,9 @@ export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverI
     setData(null)
     setLoadError(null)
     void load()
-    const timer = window.setInterval(() => void load(true), 60000)
-    return () => window.clearInterval(timer)
   }, [load])
+  const refreshQuiet = useCallback(() => { void load(true) }, [load])
+  useForegroundInterval(refreshQuiet, 60000)
 
   useEffect(() => () => {
     loadGenerationRef.current += 1

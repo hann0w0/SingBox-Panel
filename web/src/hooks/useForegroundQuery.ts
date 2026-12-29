@@ -2,13 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { errMsg, isCanceledRequest } from '../lib/api'
 import { useForegroundInterval } from './useForegroundInterval'
 
-export function useForegroundQuery<T>(query: (signal: AbortSignal) => Promise<T>, interval: number) {
+export function useForegroundQuery<T>(
+  query: (signal: AbortSignal) => Promise<T>,
+  interval: number,
+  enabled = true,
+) {
   const request = useRef<AbortController | null>(null)
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(enabled)
 
   const refresh = useCallback(async () => {
+    if (!enabled) return
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
@@ -22,16 +27,21 @@ export function useForegroundQuery<T>(query: (signal: AbortSignal) => Promise<T>
     } finally {
       if (!controller.signal.aborted) setLoading(false)
     }
-  }, [query])
+  }, [query, enabled])
 
   useEffect(() => {
+    if (!enabled) {
+      request.current?.abort()
+      setLoading(false)
+      return
+    }
     setData(null)
     setLoading(true)
     setError(null)
     void refresh()
     return () => request.current?.abort()
-  }, [refresh])
-  useForegroundInterval(refresh, interval)
+  }, [refresh, enabled])
+  useForegroundInterval(refresh, interval, enabled)
 
   const replace = (value: T) => {
     request.current?.abort()

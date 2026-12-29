@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SchemaFieldList } from './SchemaFormFields'
 
 describe('SchemaFieldList', () => {
+  afterEach(cleanup)
+
   beforeAll(() => {
     vi.stubGlobal('ResizeObserver', class {
       observe() {}
@@ -44,5 +46,33 @@ describe('SchemaFieldList', () => {
     expect(screen.getByText('TCP + UDP')).toBeTruthy()
     fireEvent.click(screen.getByText('TCP + UDP'))
     expect(onChange).toHaveBeenCalledWith({})
+  })
+
+  it('shows inline error on invalid integer tags and clears error on unmount', () => {
+    const onJsonErrorChange = vi.fn()
+    const { unmount } = render(
+      <SchemaFieldList
+        properties={{
+          ports: {
+            type: 'array',
+            items: { type: 'integer' },
+            'x-ui': { label: '端口列表', widget: 'tags' },
+          },
+        }}
+        value={{}}
+        onChange={() => {}}
+        onJsonErrorChange={onJsonErrorChange}
+      />,
+    )
+
+    const input = screen.getByRole('combobox', { name: '端口列表' })
+    fireEvent.change(input, { target: { value: 'abc' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(screen.getByText('端口列表 仅支持整数')).toBeTruthy()
+    expect(onJsonErrorChange).toHaveBeenLastCalledWith('schema.ports', '端口列表 仅支持整数')
+
+    unmount()
+    expect(onJsonErrorChange).toHaveBeenLastCalledWith('schema.ports', null)
   })
 })

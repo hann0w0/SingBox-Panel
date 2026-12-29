@@ -1869,7 +1869,7 @@ function buildRulePayload(
   }
   for (const row of rows) {
     if (row.field === 'auth_user' && row.list.length) match.auth_user = row.list
-    else if (row.field === 'inbound' && row.list.length) match.inbound = row.list
+    else if (row.field === 'inbound' && row.list.length && act !== 'sniff' && act !== 'hijack-dns') match.inbound = row.list
     else if (row.field === 'rule_set' && row.list.length) {
       match.rule_set = row.list
       if (row.ruleSetSource) match.rule_set_ip_cidr_match_source = true
@@ -2498,7 +2498,23 @@ export function RuleForm({
                       aria-label="规则动作"
                       value={action}
                       options={ACTION_OPTIONS}
-                      onChange={(v) => setField('action', v ?? 'route')}
+                      onChange={(v) => {
+                        const nextAct = v ?? 'route'
+                        if (nextAct === 'sniff' || nextAct === 'hijack-dns') {
+                          const inboundRow = conditions.find((row) => row.field === 'inbound')
+                          if (inboundRow && inboundRow.list.length > 0 && !(Array.isArray(vals.inbound) && vals.inbound.length > 0)) {
+                            setVals((prev) => ({ ...prev, action: nextAct, inbound: inboundRow.list }))
+                            setDirty(true)
+                          } else {
+                            setField('action', nextAct)
+                          }
+                          setConditions((prev) => prev.filter((row) =>
+                            row.field !== 'inbound' && !(nextAct === 'hijack-dns' && row.field === 'protocol'),
+                          ))
+                        } else {
+                          setField('action', nextAct)
+                        }
+                      }}
                     />
                   </FormFieldItem>
                   {action === 'route' && (

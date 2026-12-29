@@ -199,10 +199,16 @@ function LatencyChart({
         aria-label="节点延迟趋势图"
         onMouseMove={(e) => handleMove(e.clientX)}
         onMouseLeave={() => setHoverTime(null)}
+        onTouchStart={(e) => {
+          const touch = e.touches[0]
+          if (touch) handleMove(touch.clientX)
+        }}
         onTouchMove={(e) => {
           const touch = e.touches[0]
           if (touch) handleMove(touch.clientX)
         }}
+        onTouchEnd={() => setHoverTime(null)}
+        onTouchCancel={() => setHoverTime(null)}
       >
         {geom.gridLines.map((g) => (
           <g key={g.key}>
@@ -213,33 +219,38 @@ function LatencyChart({
 
         {geom.parsed.map(({ series: s, pts, style }) => {
           // Split into contiguous non-loss segments so packet loss creates visible gaps.
-          const segments: string[] = []
-          let current: string[] = []
+          // Isolated single-point segments render a dot because SVG <polyline> needs >= 2 points.
+          const segments: { x: number; y: number }[][] = []
+          let current: { x: number; y: number }[] = []
           for (const p of pts) {
             if (p.loss) {
               if (current.length > 0) {
-                segments.push(current.join(' '))
+                segments.push(current)
                 current = []
               }
             } else {
-              current.push(`${geom.x(p.ts)},${geom.y(p.ms)}`)
+              current.push({ x: geom.x(p.ts), y: geom.y(p.ms) })
             }
           }
-          if (current.length > 0) segments.push(current.join(' '))
+          if (current.length > 0) segments.push(current)
           return (
             <g key={s.task_id}>
-              {segments.map((seg, idx) => (
-                <polyline
-                  key={idx}
-                  points={seg}
-                  fill="none"
-                  stroke={style.color}
-                  strokeWidth={1.8}
-                  strokeDasharray={style.dash}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
+              {segments.map((seg, idx) =>
+                seg.length === 1 ? (
+                  <circle key={idx} cx={seg[0].x} cy={seg[0].y} r={2.4} fill={style.color} />
+                ) : (
+                  <polyline
+                    key={idx}
+                    points={seg.map((pt) => `${pt.x},${pt.y}`).join(' ')}
+                    fill="none"
+                    stroke={style.color}
+                    strokeWidth={1.8}
+                    strokeDasharray={style.dash}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ),
+              )}
             </g>
           )
         })}
@@ -377,52 +388,50 @@ export default function LatencyCard({
         </div>
       </div>
 
-      {error ? (
-        <RequestState error={error} loading={false} hasData={false} onRetry={refresh}>{null}</RequestState>
-      ) : loading && series.length === 0 ? (
-        <div className="sh-port-empty">加载中…</div>
-      ) : series.length === 0 ? (
-        <div className="sh-port-empty"><Link className="entity-link" to="/admin/settings">暂未配置延迟监测任务</Link></div>
-      ) : (
-        <>
-          <div className="sh-lat-chips">
-            {series.map((s, idx) => {
-              const style = LINE_PALETTE[idx % LINE_PALETTE.length]
-              const hidden = hiddenTaskIds.has(s.task_id)
-              const isDown = s.sample_count > 0 && s.latest_ms < 0
-              const displayMs = isDown ? -1 : (s.avg_ms > 0 ? s.avg_ms : s.latest_ms)
-              const detailTitle = s.avg_ms > 0
-                ? `${s.name} (${s.type.toUpperCase()} · ${s.target})\n均值 ${formatMs(s.avg_ms)} · 最新 ${formatMs(s.latest_ms)} · 最小 ${formatMs(s.min_ms)} · 最大 ${formatMs(s.max_ms)} · 丢包 ${s.loss_rate.toFixed(1)}%`
-                : `${s.name} (${s.type.toUpperCase()} · ${s.target})`
-              return (
-                <button
-                  key={s.task_id}
-                  type="button"
-                  title={detailTitle}
-                  aria-pressed={!hidden}
-                  className={`sh-lat-chip${hidden ? ' is-hidden' : ''}`}
-                  onClick={() => toggleTask(s.task_id)}
-                >
-                  <i
-                    className="sh-lat-dot"
-                    style={{
-                      background: hidden
-                        ? 'var(--console-faint)'
-                        : isDown
-                          ? 'var(--console-error)'
-                          : style.color,
-                    }}
-                  />
-                  <span className="sh-lat-name">{s.name}</span>
-                  <span className="sh-lat-val">{formatMs(displayMs)}</span>
-                  {s.loss_rate > 0 && <span className="sh-lat-loss">{s.loss_rate.toFixed(1)}%</span>}
-                </button>
-              )
-            })}
-          </div>
-          <LatencyChart series={series} range={range} hiddenTaskIds={hiddenTaskIds} />
-        </>
-      )}
+      <RequestState error={error} loading={loading && series.length === 0} hasData={series.length > 0} onRetry={refresh}>
+        {series.length === 0 ? (
+          <div className="sh-port-empty"><Link className="entity-link" to="/admin/settings">暂未配置延迟监测任务</Link></div>
+        ) : (
+          <>
+            <div className="sh-lat-chips">
+              {series.map((s, idx) => {
+                const style = LINE_PALETTE[idx % LINE_PALETTE.length]
+                const hidden = hiddenTaskIds.has(s.task_id)
+                const isDown = s.sample_count > 0 && s.latest_ms < 0
+                const displayMs = isDown ? -1 : (s.avg_ms > 0 ? s.avg_ms : s.latest_ms)
+                const detailTitle = s.avg_ms > 0
+                  ? `${s.name} (${s.type.toUpperCase()} · ${s.target})\n均值 ${formatMs(s.avg_ms)} · 最新 ${formatMs(s.latest_ms)} · 最小 ${formatMs(s.min_ms)} · 最大 ${formatMs(s.max_ms)} · 丢包 ${s.loss_rate.toFixed(1)}%`
+                  : `${s.name} (${s.type.toUpperCase()} · ${s.target})`
+                return (
+                  <button
+                    key={s.task_id}
+                    type="button"
+                    title={detailTitle}
+                    aria-pressed={!hidden}
+                    className={`sh-lat-chip${hidden ? ' is-hidden' : ''}`}
+                    onClick={() => toggleTask(s.task_id)}
+                  >
+                    <i
+                      className="sh-lat-dot"
+                      style={{
+                        background: hidden
+                          ? 'var(--console-faint)'
+                          : isDown
+                            ? 'var(--console-error)'
+                            : style.color,
+                      }}
+                    />
+                    <span className="sh-lat-name">{s.name}</span>
+                    <span className="sh-lat-val">{formatMs(displayMs)}</span>
+                    {s.loss_rate > 0 && <span className="sh-lat-loss">{s.loss_rate.toFixed(1)}%</span>}
+                  </button>
+                )
+              })}
+            </div>
+            <LatencyChart series={series} range={range} hiddenTaskIds={hiddenTaskIds} />
+          </>
+        )}
+      </RequestState>
     </section>
   )
 }

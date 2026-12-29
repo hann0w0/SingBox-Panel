@@ -156,7 +156,7 @@ export function JsonCodeEditor({
         return
       }
 
-      const blockStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      const blockStart = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1
       const lineEndBreak = text.indexOf('\n', end)
       const blockEnd = lineEndBreak === -1 ? text.length : lineEndBreak
       const blockLines = text.slice(blockStart, blockEnd).split('\n')
@@ -190,7 +190,7 @@ export function JsonCodeEditor({
 
     if (event.key === 'Enter') {
       event.preventDefault()
-      const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      const lineStart = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1
       const beforeCursor = text.slice(lineStart, start)
       const baseIndent = /^[ \t]*/.exec(beforeCursor)?.[0] ?? ''
       const prevChar = beforeCursor.trimEnd().slice(-1)

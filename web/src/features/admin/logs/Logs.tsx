@@ -57,6 +57,18 @@ type ParsedLogLine = {
 
 type LogEntry = ParsedLogLine & { id: number }
 const logEntryKey = (line: LogEntry) => line.id
+const COMPACT_LOG_HEADER = (
+  <div className="lg-thead" aria-hidden="true">
+    <span>时间</span>
+    <span>方向</span>
+    <span>协议</span>
+    <span>标签</span>
+    <span>用户</span>
+    <span>目标</span>
+    <span>报错</span>
+    <span />
+  </div>
+)
 
 function parseLogLine(raw: string): ParsedLogLine {
   let rest = raw.trimEnd()
@@ -773,18 +785,7 @@ export default function Logs({
                 onScroll={handleScroll}
                 role="log"
                 ariaLabel="sing-box 日志内容"
-                header={displayMode === 'compact' ? (
-                  <div className="lg-thead" aria-hidden="true">
-                    <span>时间</span>
-                    <span>方向</span>
-                    <span>协议</span>
-                    <span>标签</span>
-                    <span>用户</span>
-                    <span>目标</span>
-                    <span>报错</span>
-                    <span />
-                  </div>
-                ) : undefined}
+                header={displayMode === 'compact' ? COMPACT_LOG_HEADER : undefined}
                 renderItem={(line) => {
                   const compact = displayMode === 'compact' && line.parsed
                   const componentText = compactComponent(line.component || 'sing-box', line.direction)

@@ -3,9 +3,10 @@ import { Link, useBeforeUnload, useBlocker, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import {
   deleteAdminUserForward, deleteAdminUserOutbound, errMsg,
-  getAdminUserForwards, getAdminUserOutbounds, getUser, resetSub, resetUserTraffic,
+  getAdminUserForwards, getAdminUserOutbounds, getUser, isCanceledRequest, resetSub, resetUserTraffic,
 } from '../../../lib/api'
 import type { AdminPrivateOutbound, SubscriptionSyncResult, UserForward } from '../../../lib/api'
+import { Alert } from '../../../components/ui/alert'
 import { RequestState } from '../../../components/RequestState'
 import { useAuth } from '../../../lib/store'
 import type { User } from '../../../lib/types'
@@ -57,6 +58,7 @@ function Detail({ id }: { id: number }) {
 
   const [outbounds, setOutbounds] = useState<AdminPrivateOutbound[]>([])
   const [forwards, setForwards] = useState<UserForward[]>([])
+  const [fwdError, setFwdError] = useState<string | null>(null)
   const [fwdSeq, setFwdSeq] = useState(0)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
   const [confirmBusy, setConfirmBusy] = useState(false)
@@ -82,6 +84,7 @@ function Detail({ id }: { id: number }) {
   useEffect(() => {
     if (!data) return
     const controller = new AbortController()
+    setFwdError(null)
     Promise.all([
       getAdminUserOutbounds(id, controller.signal),
       getAdminUserForwards(id, controller.signal),
@@ -90,11 +93,11 @@ function Detail({ id }: { id: number }) {
         if (controller.signal.aborted) return
         setOutbounds(obs)
         setForwards(fwds)
+        setFwdError(null)
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setOutbounds([])
-          setForwards([])
+      .catch((cause) => {
+        if (!controller.signal.aborted && !isCanceledRequest(cause)) {
+          setFwdError(errMsg(cause))
         }
       })
     return () => controller.abort()
@@ -216,6 +219,20 @@ function Detail({ id }: { id: number }) {
             </>
           }
         >
+          {fwdError && (
+            <Alert
+              className="mb-3"
+              variant="destructive"
+              showIcon
+              action={
+                <Button type="button" size="sm" variant="ghost" onClick={() => setFwdSeq((n) => n + 1)}>
+                  重试
+                </Button>
+              }
+            >
+              {`转发与私有落地加载失败：${fwdError}`}
+            </Alert>
+          )}
           <UserAccessEditor
             userId={id}
             onStateChange={setDraft}

@@ -1100,8 +1100,8 @@ export const deleteDDNSProvider = (id: number) =>
 export const testDDNSProviderPayload = (body: Pick<DDNSProviderBody, 'type' | 'credentials'>) =>
   http.post<{ ok: boolean; zones: import('./types').DDNSZone[] }>('/api/admin/ddns/providers/test', body).then((r) => r.data)
 
-export const testDDNSProviderByID = (id: number) =>
-  http.post<{ ok: boolean; zones: import('./types').DDNSZone[] }>(`/api/admin/ddns/providers/${id}/test`).then((r) => r.data)
+export const testDDNSProviderByID = (id: number, signal?: AbortSignal) =>
+  http.post<{ ok: boolean; zones: import('./types').DDNSZone[] }>(`/api/admin/ddns/providers/${id}/test`, undefined, { signal }).then((r) => r.data)
 
 export const listDDNSRecords = (serverId?: number, signal?: AbortSignal) =>
   http.get<{ records: import('./types').DDNSRecord[] }>('/api/admin/ddns/records', {

@@ -144,4 +144,21 @@ describe('JsonCodeEditor', () => {
     expect(container.querySelectorAll('.fm-tok-key').length).toBe(0)
     expect(container.querySelectorAll('.fm-code-guide').length).toBe(0)
   })
+
+  it('handles Enter and Shift+Tab at offset 0 even when document starts with a newline', () => {
+    render(<ControlledEditor initial={'\n  "a": 1\n  "b": 2'} />)
+    const textarea = screen.getByRole('textbox', { name: 'config.json' }) as HTMLTextAreaElement
+
+    textarea.setSelectionRange(0, 0)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(textarea.value).toBe('\n\n  "a": 1\n  "b": 2')
+
+    textarea.setSelectionRange(0, 0)
+    fireEvent.keyDown(textarea, { key: 'Tab' })
+    expect(textarea.value).toBe('  \n\n  "a": 1\n  "b": 2')
+
+    textarea.setSelectionRange(0, 0)
+    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true })
+    expect(textarea.value).toBe('\n\n  "a": 1\n  "b": 2')
+  })
 })

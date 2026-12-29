@@ -152,6 +152,51 @@ it('encodes non-Latin1 HTTP password-only auth safely and keeps it when extraRaw
   expect(body.settings.settings?.http_headers?.['Proxy-Authorization']).toMatch(/^Basic /)
 })
 
+it('updates or clears form-derived HTTP Proxy-Authorization while preserving custom auth headers', () => {
+  const initial = buildOutboundBody(null, {
+    type: 'http', tag: 'http-auth', server: 'proxy.example.com', server_port: 8080,
+    username: '', password: 'old-secret',
+  })
+  const prevAuth = initial.settings.settings?.http_headers?.['Proxy-Authorization']
+  expect(prevAuth).toMatch(/^Basic /)
+
+  const existing: Outbound = {
+    id: 9, server_id: 1, tag: 'http-auth', type: 'http', remark: '', sort: 0,
+    settings: initial.settings,
+  }
+
+  // Changing password replaces stale derived Proxy-Authorization
+  const changed = buildOutboundBody(existing, {
+    type: 'http', tag: 'http-auth', server: 'proxy.example.com', server_port: 8080,
+    username: '', password: 'new-secret',
+  })
+  expect(changed.settings.settings?.http_headers?.['Proxy-Authorization']).toMatch(/^Basic /)
+  expect(changed.settings.settings?.http_headers?.['Proxy-Authorization']).not.toBe(prevAuth)
+
+  // Clearing password removes stale derived Proxy-Authorization completely
+  const cleared = buildOutboundBody(existing, {
+    type: 'http', tag: 'http-auth', server: 'proxy.example.com', server_port: 8080,
+    username: '', password: '',
+  })
+  expect(cleared.settings.settings?.http_headers).toBeUndefined()
+
+  // Custom Proxy-Authorization header is preserved when password changes
+  const customExisting: Outbound = {
+    id: 10, server_id: 1, tag: 'http-custom', type: 'http', remark: '', sort: 0,
+    settings: {
+      server: 'proxy.example.com',
+      server_port: 8080,
+      password: 'old-secret',
+      settings: { http_headers: { 'Proxy-Authorization': 'Bearer custom-token' } },
+    },
+  }
+  const kept = buildOutboundBody(customExisting, {
+    type: 'http', tag: 'http-custom', server: 'proxy.example.com', server_port: 8080,
+    username: '', password: 'new-secret',
+  })
+  expect(kept.settings.settings?.http_headers?.['Proxy-Authorization']).toBe('Bearer custom-token')
+})
+
 it('preserves HTTP and gRPC outbound transport fields and drops stale WS keys when switching', () => {
   const httpBody = buildOutboundBody(null, {
     type: 'vless', tag: 'vless-h2', server: 'h2.example.com', server_port: 443,

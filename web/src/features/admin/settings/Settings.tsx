@@ -272,7 +272,13 @@ export default function Settings() {
       const auth = await startOneDriveAuth(controller.signal)
       if (generation !== authGeneration.current) return
       const target = auth.verification_uri_complete || auth.verification_uri
-      if (!URL.canParse(target) || new URL(target).protocol !== 'https:') {
+      let parsedTarget: URL | null = null
+      try {
+        parsedTarget = new URL(target)
+      } catch {
+        parsedTarget = null
+      }
+      if (!parsedTarget || parsedTarget.protocol !== 'https:') {
         throw new Error('OneDrive 授权地址无效')
       }
       setAuthPending(auth)

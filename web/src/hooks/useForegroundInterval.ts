@@ -15,7 +15,7 @@ export function useForegroundInterval(
   cbRef.current = callback
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || intervalMs <= 0) return
     const runIfVisible = () => {
       if (typeof document !== 'undefined' && document.hidden) return
       cbRef.current()

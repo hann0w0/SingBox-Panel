@@ -257,8 +257,10 @@ export default function ServerHost({
     getServerHostTraffic(server.id, '24h', signal), [server.id]), 15000)
   const usage = useForegroundQuery(useCallback((signal: AbortSignal) =>
     getServerTraffic(server.id, usageRange, signal), [server.id, usageRange]), 30000)
-  const ports = useForegroundQuery(useCallback((signal: AbortSignal) =>
-    getServerTraffic(server.id, portRange, signal), [server.id, portRange]), 30000)
+  const separatePortQuery = portRange !== usageRange
+  const separatePorts = useForegroundQuery(useCallback((signal: AbortSignal) =>
+    getServerTraffic(server.id, portRange, signal), [server.id, portRange]), 30000, separatePortQuery)
+  const ports = separatePortQuery ? separatePorts : usage
   const { data: hostData, loading, error } = host
   const usageData = usage.data
   const portData = ports.data
@@ -797,19 +799,19 @@ export default function ServerHost({
                 />
               </div>
             </div>
-            {usage.error ? (
-              <RequestState error={usage.error} loading={false} hasData={false} onRetry={usage.refresh}>{null}</RequestState>
-            ) : usage.loading ? <div className="tr-chart-empty">加载中…</div> : usageData && usageData.points.length > 0 ? (
-              <TrafficTrend
-                points={usageData.points}
-                range={usageRange}
-                stepSeconds={usageData.step_seconds}
-                mode="usage"
-                timezone={usageData.timezone}
-              />
-            ) : (
-              <div className="tr-chart-empty">暂无流量数据</div>
-            )}
+            <RequestState error={usage.error} loading={usage.loading && !usageData} hasData={Boolean(usageData)} onRetry={usage.refresh}>
+              {usageData && usageData.points.length > 0 ? (
+                <TrafficTrend
+                  points={usageData.points}
+                  range={usageRange}
+                  stepSeconds={usageData.step_seconds}
+                  mode="usage"
+                  timezone={usageData.timezone}
+                />
+              ) : (
+                <div className="tr-chart-empty">暂无流量数据</div>
+              )}
+            </RequestState>
           </section>
 
           <section className="sh-card" aria-label="流量详情">
@@ -835,45 +837,45 @@ export default function ServerHost({
                 />
               </div>
             </div>
-            {ports.error ? (
-              <RequestState error={ports.error} loading={false} hasData={false} onRetry={ports.refresh}>{null}</RequestState>
-            ) : ports.loading ? <div className="sh-port-empty">加载中…</div> : detailRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
-              <div className="sh-port-scroll">
-                <table className="sh-port-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: '26%' }}>标签</th>
-                      <th style={{ width: '22%' }}>协议</th>
-                      <th className="is-num" style={{ width: '17%' }}>入站</th>
-                      <th className="is-num" style={{ width: '17%' }}>出站</th>
-                      <th className="is-num" style={{ width: '18%' }}>总和</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detailRows.map((row) => (
-                      <tr key={row.key}>
-                        <td className="sh-port-name" title={row.title}>{row.label}</td>
-                        <td><ProtocolTag type={row.type} /></td>
-                        <td className="is-num">{formatBytes(row.download)}</td>
-                        <td className="is-num is-muted">{formatBytes(row.upload)}</td>
-                        <td className="is-num is-strong">{formatBytes(row.upload + row.download)}</td>
-                      </tr>
-                    ))}
-                    {unattributedUpload + unattributedDownload > 0 && (
+            <RequestState error={ports.error} loading={ports.loading && !portData} hasData={Boolean(portData)} onRetry={ports.refresh}>
+              {detailRows.length > 0 || unattributedUpload + unattributedDownload > 0 ? (
+                <div className="sh-port-scroll">
+                  <table className="sh-port-table">
+                    <thead>
                       <tr>
-                        <td className="is-muted">未归属</td>
-                        <td className="is-muted">—</td>
-                        <td className="is-num">{formatBytes(unattributedDownload)}</td>
-                        <td className="is-num is-muted">{formatBytes(unattributedUpload)}</td>
-                        <td className="is-num is-strong">{formatBytes(unattributedUpload + unattributedDownload)}</td>
+                        <th style={{ width: '26%' }}>标签</th>
+                        <th style={{ width: '22%' }}>协议</th>
+                        <th className="is-num" style={{ width: '17%' }}>入站</th>
+                        <th className="is-num" style={{ width: '17%' }}>出站</th>
+                        <th className="is-num" style={{ width: '18%' }}>总和</th>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="sh-port-empty">暂无流量数据</div>
-            )}
+                    </thead>
+                    <tbody>
+                      {detailRows.map((row) => (
+                        <tr key={row.key}>
+                          <td className="sh-port-name" title={row.title}>{row.label}</td>
+                          <td><ProtocolTag type={row.type} /></td>
+                          <td className="is-num">{formatBytes(row.download)}</td>
+                          <td className="is-num is-muted">{formatBytes(row.upload)}</td>
+                          <td className="is-num is-strong">{formatBytes(row.upload + row.download)}</td>
+                        </tr>
+                      ))}
+                      {unattributedUpload + unattributedDownload > 0 && (
+                        <tr>
+                          <td className="is-muted">未归属</td>
+                          <td className="is-muted">—</td>
+                          <td className="is-num">{formatBytes(unattributedDownload)}</td>
+                          <td className="is-num is-muted">{formatBytes(unattributedUpload)}</td>
+                          <td className="is-num is-strong">{formatBytes(unattributedUpload + unattributedDownload)}</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="sh-port-empty">暂无流量数据</div>
+              )}
+            </RequestState>
           </section>
         </div>
       </RequestState>

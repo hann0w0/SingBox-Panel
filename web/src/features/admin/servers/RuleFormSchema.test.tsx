@@ -588,4 +588,44 @@ describe('RuleForm JSON Schema integration', () => {
     await waitFor(() => expect(listSharedRuleSets).toHaveBeenCalledTimes(1))
     expect(screen.queryByText(/规则集加载失败/)).toBeNull()
   })
+
+  it('migrates inbound condition row and clears stale inbound/protocol rows when switching action to sniff', async () => {
+    const existingRule: RouteRule = {
+      id: 33,
+      server_id: 1,
+      sort: 1,
+      enabled: true,
+      outbound: 'direct',
+      remark: '',
+      match: {
+        action: 'route',
+        inbound: ['vless-in'],
+      },
+    }
+
+    render(
+      <RuleForm
+        serverId={1}
+        rule={existingRule}
+        outboundTags={['direct']}
+        inboundTags={['vless-in', 'vmess-in']}
+        open
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('入站: vless-in')).toBeTruthy()
+
+    // Switch action to sniff: inbound row should migrate into sniff's inbound selector, not stay as hidden condition row
+    fireEvent.click(screen.getByRole('combobox', { name: '规则动作' }))
+    fireEvent.click(await screen.findByRole('option', { name: /协议嗅探/ }))
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(updateRule).toHaveBeenCalledOnce())
+    expect(vi.mocked(updateRule).mock.calls[0][2].match).toMatchObject({
+      action: 'sniff',
+      inbound: ['vless-in'],
+    })
+  })
 })

@@ -63,7 +63,12 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
     user ? (limitBytes > 0 && initialResetDay === 0 ? 'never' : 'monthly') : 'monthly',
   )
   const [trafficResetDay, setTrafficResetDay] = useState(String(initialResetDay > 0 ? initialResetDay : 1))
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({})
+  const [fieldErrors, setFieldErrors] = useState<{
+    email?: string
+    password?: string
+    trafficLimitGB?: string
+    trafficResetDay?: string
+  }>({})
   const [saving, setSaving] = useState(false)
   const [pending, setPending] = useState<Parameters<typeof updateUser>[1] | null>(null)
   const lock = useRef(false)
@@ -95,7 +100,12 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
 
     let body = pending
     if (!body) {
-      const nextErrors: { email?: string; password?: string } = {}
+      const nextErrors: {
+        email?: string
+        password?: string
+        trafficLimitGB?: string
+        trafficResetDay?: string
+      } = {}
       const trimmedEmail = email.trim()
       if (!trimmedEmail) nextErrors.email = '请输入用户名'
       if (!user && !password) {
@@ -105,14 +115,34 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
       } else if (password.length > 72) {
         nextErrors.password = '密码最多 72 位'
       }
+      const trimmedGB = trafficLimitGB.trim()
+      let traffic_limit = 0
+      if (trimmedGB !== '') {
+        const enteredGB = Number(trimmedGB)
+        if (!Number.isFinite(enteredGB) || enteredGB < 0) {
+          nextErrors.trafficLimitGB = '流量限额必须为非负数字'
+        } else {
+          const computed = enteredGB === limitGB ? limitBytes : Math.round(enteredGB * GIB)
+          if (!Number.isSafeInteger(computed) || computed < 0) {
+            nextErrors.trafficLimitGB = '流量限额超出有效范围'
+          } else {
+            traffic_limit = computed
+          }
+        }
+      }
+      let traffic_reset_day = 0
+      if (traffic_limit > 0 && trafficResetMode === 'monthly') {
+        const trimmedDay = trafficResetDay.trim()
+        const parsedDay = Number(trimmedDay)
+        if (!/^\d+$/.test(trimmedDay) || !Number.isInteger(parsedDay) || parsedDay < 1 || parsedDay > 31) {
+          nextErrors.trafficResetDay = '重置日需为 1–31 的整数'
+        } else {
+          traffic_reset_day = parsedDay
+        }
+      }
       setFieldErrors(nextErrors)
       if (Object.keys(nextErrors).length > 0) return
 
-      const enteredGB = Number(trafficLimitGB || 0)
-      const traffic_limit = enteredGB === limitGB ? limitBytes : Math.round(enteredGB * GIB)
-      const traffic_reset_day = traffic_limit > 0 && trafficResetMode === 'monthly'
-        ? Math.min(31, Math.max(1, Math.round(Number(trafficResetDay || 1))))
-        : 0
       body = {
         email: trimmedEmail,
         password: password || undefined,
@@ -165,7 +195,7 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
           </Alert>
         )}
 
-        <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+        <form noValidate className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
           <div className="flex flex-col gap-4" hidden={!!pending}>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ua-email" className="text-[13px] font-medium text-[var(--console-muted)]">用户名</Label>
@@ -238,10 +268,15 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
                   max={31}
                   step={1}
                   disabled={trafficResetMode === 'never'}
+                  aria-invalid={!!fieldErrors.trafficResetDay}
                   className="h-[34px] w-full"
                   value={trafficResetDay}
-                  onChange={(e) => setTrafficResetDay(e.target.value)}
+                  onChange={(e) => {
+                    setTrafficResetDay(e.target.value)
+                    if (fieldErrors.trafficResetDay) setFieldErrors((prev) => ({ ...prev, trafficResetDay: undefined }))
+                  }}
                 />
+                {fieldErrors.trafficResetDay && <span className="text-xs text-[var(--console-error)]">{fieldErrors.trafficResetDay}</span>}
               </div>
             </div>
 
@@ -265,12 +300,17 @@ export function UserAccountDialog({ user, onClose, onSaved }: {
                   id="ua-limit-gb"
                   type="number"
                   min={0}
-                  step={10}
+                  step="any"
                   placeholder="不限"
+                  aria-invalid={!!fieldErrors.trafficLimitGB}
                   className="h-[34px] w-full"
                   value={trafficLimitGB}
-                  onChange={(e) => setTrafficLimitGB(e.target.value)}
+                  onChange={(e) => {
+                    setTrafficLimitGB(e.target.value)
+                    if (fieldErrors.trafficLimitGB) setFieldErrors((prev) => ({ ...prev, trafficLimitGB: undefined }))
+                  }}
                 />
+                {fieldErrors.trafficLimitGB && <span className="text-xs text-[var(--console-error)]">{fieldErrors.trafficLimitGB}</span>}
               </div>
             </div>
           </div>

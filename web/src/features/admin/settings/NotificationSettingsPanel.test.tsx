@@ -116,4 +116,31 @@ describe('NotificationSettingsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(screen.queryByText('load failed')).toBeNull())
   })
+
+  it('disables save and test actions until initial settings load completes', async () => {
+    let resolveLoad!: (cfg: typeof baseConfig) => void
+    vi.mocked(getNotificationSettings).mockReturnValueOnce(new Promise((resolve) => { resolveLoad = resolve }))
+
+    render(<NotificationSettingsPanel />)
+    fireEvent.click(screen.getByText('告警通知'))
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '测试发送' }) as HTMLButtonElement).disabled).toBe(true)
+
+    resolveLoad({ ...baseConfig, webhook_enabled: true, webhook_url: 'https://hooks.example.com/alert' })
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
+      expect((screen.getByRole('button', { name: '测试发送' }) as HTMLButtonElement).disabled).toBe(false)
+    })
+  })
+
+  it('rejects empty numeric inputs on save instead of coercing to zero', async () => {
+    render(<NotificationSettingsPanel />)
+    await waitFor(() => expect(getNotificationSettings).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByText('告警通知'))
+    fireEvent.change(screen.getByLabelText('流量告警阈值'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(updateNotificationSettings).not.toHaveBeenCalled()
+  })
 })

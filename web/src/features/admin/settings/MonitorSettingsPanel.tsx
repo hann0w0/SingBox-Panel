@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Alert } from '../../../components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,6 +52,7 @@ export default function MonitorSettingsPanel() {
   const [tasks, setTasks] = useState<LatencyTask[]>([])
   const [servers, setServers] = useState<Server[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [latencyExpanded, setLatencyExpanded] = useState(false)
 
   const [formOpen, setFormOpen] = useState(false)
@@ -68,6 +70,7 @@ export default function MonitorSettingsPanel() {
   const [enabled, setEnabled] = useState(true)
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
+    setLoadError(null)
     try {
       const [cfg, taskList, serverList] = await Promise.all([
         getMonitorSettings(signal),
@@ -80,9 +83,12 @@ export default function MonitorSettingsPanel() {
       setCachedHostMonitorEnabled(nextEnabled)
       setTasks(taskList)
       setServers(serverList)
+      setLoadError(null)
     } catch (err) {
       if (isCanceledRequest(err)) return
-      message.error(errMsg(err))
+      const msg = errMsg(err)
+      setLoadError(msg)
+      message.error(msg)
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
@@ -217,6 +223,23 @@ export default function MonitorSettingsPanel() {
             />
           </div>
         </div>
+
+        {loadError && (
+          <div className="settings-row">
+            <Alert
+              className="settings-notify-alert"
+              variant="destructive"
+              showIcon
+              action={
+                <Button type="button" size="sm" variant="ghost" onClick={() => void loadAll()}>
+                  重试
+                </Button>
+              }
+            >
+              {loadError}
+            </Alert>
+          </div>
+        )}
 
         {hostEnabled && (
           <>

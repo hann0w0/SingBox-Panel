@@ -127,13 +127,28 @@ export function buildOutboundBody(
     }
     // buildClientOutbound only derives Basic auth when username is nonempty;
     // preserve the password-only form through an explicit header after merging
-    // custom headers so extraRaw.headers cannot wipe it out.
+    // custom headers so extraRaw.headers cannot wipe it out. When an existing
+    // Proxy-Authorization header was derived from a prior password-only value,
+    // update or remove it when the password changes or clears.
     const headers = { ...(inner.http_headers ?? {}) }
-    const hasAuth = Object.keys(headers).some((key) => key.toLowerCase() === 'proxy-authorization')
-    if (!outer.username && outer.password && !hasAuth) {
+    const existingAuthKey = Object.keys(headers).find((key) => key.toLowerCase() === 'proxy-authorization')
+    const prevUsername = sameProtocol ? (outbound?.settings?.username ?? outbound?.settings?.settings?.username ?? '') : ''
+    const prevPassword = sameProtocol ? (outbound?.settings?.password ?? outbound?.settings?.settings?.password ?? '') : ''
+    const prevDerivedAuth = !prevUsername && prevPassword
+      ? 'Basic ' + encodeBase64UTF8(':' + prevPassword)
+      : null
+    const existingAuthVal = existingAuthKey ? headers[existingAuthKey] : undefined
+    const isStaleDerivedAuth = Boolean(existingAuthKey && prevDerivedAuth && existingAuthVal === prevDerivedAuth)
+    if (isStaleDerivedAuth && existingAuthKey) {
+      delete headers[existingAuthKey]
+    }
+    const hasCustomAuth = Object.keys(headers).some((key) => key.toLowerCase() === 'proxy-authorization')
+    if (!outer.username && outer.password && !hasCustomAuth) {
       headers['Proxy-Authorization'] = 'Basic ' + encodeBase64UTF8(':' + outer.password)
       inner.http_headers = headers
-    } else if (Object.keys(headers).length === 0) {
+    } else if (Object.keys(headers).length > 0) {
+      inner.http_headers = headers
+    } else {
       delete inner.http_headers
     }
   }

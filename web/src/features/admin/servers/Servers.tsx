@@ -404,11 +404,17 @@ export default function Servers() {
     if (after) targetIndex += 1
     next.splice(targetIndex, 0, moved)
 
+    const orderedIDs = next.map((s) => s.id)
     setSorting(true)
     try {
-      await updateServerOrder(next.map((s) => s.id))
-      setServers(next)
-      const newPosition = next.findIndex((server) => server.id === moved.id) + 1
+      await updateServerOrder(orderedIDs)
+      const orderRank = new Map(orderedIDs.map((id, idx) => [id, idx]))
+      setServers((prev) => {
+        const copy = [...prev]
+        copy.sort((a, b) => (orderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER))
+        return copy
+      })
+      const newPosition = orderedIDs.indexOf(moved.id) + 1
       setSortAnnouncement(`${moved.name} 已移动到第 ${newPosition} 位`)
       message.success('节点顺序已更新')
     } catch (e) {

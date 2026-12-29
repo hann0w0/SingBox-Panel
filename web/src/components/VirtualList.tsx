@@ -151,9 +151,10 @@ function VirtualListInner<T>(
     return Math.min(items.length, index + overscan)
   }, [estimatedItemHeight, headerHeight, items.length, layout.offsets, overscan, scrollTop, startIndex, viewportHeight])
 
+  const hasHeader = Boolean(header)
   useLayoutEffect(() => {
     const element = headerRef.current
-    if (!element) {
+    if (!hasHeader || !element) {
       setHeaderHeight(0)
       return
     }
@@ -162,7 +163,7 @@ function VirtualListInner<T>(
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     observer?.observe(element)
     return () => observer?.disconnect()
-  }, [header])
+  }, [hasHeader])
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     setScrollTop(event.currentTarget.scrollTop)

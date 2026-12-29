@@ -207,19 +207,31 @@ function SchemaTagsField({
 }) {
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
+  const [tagError, setTagError] = useState<string | null>(null)
+  const onErrorChangeRef = useRef(onErrorChange)
+  onErrorChangeRef.current = onErrorChange
   const values = Array.isArray(current) ? current.map(String) : []
+
+  useEffect(() => () => {
+    onErrorChangeRef.current?.(null)
+  }, [])
+
+  const reportError = (next: string | null) => {
+    setTagError(next)
+    onErrorChangeRef.current?.(next)
+  }
 
   const commit = (nextVals: string[]) => {
     if (isIntArray) {
       const valid = nextVals.every((item) => /^-?\d+$/.test(item.trim()) && Number.isSafeInteger(Number(item)))
       if (!valid) {
-        onErrorChange?.(`${label} 仅支持整数`)
+        reportError(`${label} 仅支持整数`)
         return
       }
-      onErrorChange?.(null)
+      reportError(null)
       onUpdate(nextVals.map(Number))
     } else {
-      onErrorChange?.(null)
+      reportError(null)
       onUpdate(nextVals)
     }
   }
@@ -298,6 +310,7 @@ function SchemaTagsField({
           </PopoverContent>
         )}
       </Popover>
+      {tagError ? <div className="mt-1 text-[12px] text-[var(--console-error)]">{tagError}</div> : null}
     </Field>
   )
 }

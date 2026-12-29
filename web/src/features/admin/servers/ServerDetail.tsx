@@ -778,7 +778,7 @@ export default function ServerDetail() {
   const onToggleRule = async (r: RouteRule, enabled: boolean) => {
     const targetSID = sid
     const key = `rule-toggle-${r.id}`
-    if (currentSIDRef.current !== targetSID || busy === key) return
+    if (currentSIDRef.current !== targetSID || busy !== '') return
     setBusy(key)
     try {
       const saved = await applyWithToast(key, () =>
@@ -792,7 +792,7 @@ export default function ServerDetail() {
       )
       if (saved && currentSIDRef.current === targetSID) void loadCurrentServer()
     } finally {
-      if (currentSIDRef.current === targetSID) setBusy('')
+      if (currentSIDRef.current === targetSID) setBusy((prev) => (prev === key ? '' : prev))
     }
   }
 
@@ -822,34 +822,41 @@ export default function ServerDetail() {
       else message.success(ok)
       void load().catch(() => {})
     } catch (e) {
-      if (currentSIDRef.current === targetSID) message.error(errMsg(e))
+      if (currentSIDRef.current === targetSID && !isCanceledRequest(e)) message.error(errMsg(e))
     } finally {
-      if (currentSIDRef.current === targetSID) setBusy('')
+      if (currentSIDRef.current === targetSID) setBusy((prev) => (prev === label ? '' : prev))
     }
   }
 
   const doInstall = async (v: { channel: string; version: string }) => {
+    const targetSID = sid
     setInstallOpen(false)
     await run('install', async () => {
-      const started = await startSingboxInstallJob({
-        server_ids: [sid],
-        channel: v.channel || 'stable',
-        version: v.version || '',
-        method: 'script',
-      })
-      const finished = await waitForSingboxInstallJob(started)
-      const result = finished.results[0]
-      if (!result || !result.success) {
-        throw new Error(result?.error || 'sing-box 更新失败')
+      const controller = scopedController()
+      try {
+        const started = await startSingboxInstallJob({
+          server_ids: [targetSID],
+          channel: v.channel || 'stable',
+          version: v.version || '',
+          method: 'script',
+        }, controller.signal)
+        const finished = await waitForSingboxInstallJob(started, { signal: controller.signal })
+        if (controller.signal.aborted || currentSIDRef.current !== targetSID) return
+        const result = finished.results[0]
+        if (!result || !result.success) {
+          throw new Error(result?.error || 'sing-box 更新失败')
+        }
+        setInfoDialog({
+          title: '安装输出',
+          content: (
+            <pre className="m-0 max-h-[60vh] overflow-auto rounded-md border border-[var(--console-border)] bg-[var(--console-surface)] p-3 font-mono text-xs whitespace-pre-wrap">
+              {result.output || 'ok'}
+            </pre>
+          ),
+        })
+      } finally {
+        releaseScopedController(controller)
       }
-      setInfoDialog({
-        title: '安装输出',
-        content: (
-          <pre className="m-0 max-h-[60vh] overflow-auto rounded-md border border-[var(--console-border)] bg-[var(--console-surface)] p-3 font-mono text-xs whitespace-pre-wrap">
-            {result.output || 'ok'}
-          </pre>
-        ),
-      })
     }, '安装完成')
   }
 
@@ -1052,6 +1059,7 @@ export default function ServerDetail() {
               return (
                 <TableRow
                   key={ib.id}
+                  data-row-key={ib.id}
                   {...inboundReorder.onRow(index)}
                   className={cn(
                     'border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70',
@@ -1163,6 +1171,7 @@ export default function ServerDetail() {
               return (
                 <TableRow
                   key={o.id}
+                  data-row-key={o.id}
                   {...outboundReorder.onRow(index)}
                   className={cn(
                     'border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70',
@@ -1363,6 +1372,7 @@ export default function ServerDetail() {
                 rules.map((r, index) => (
                   <TableRow
                     key={r.id}
+                    data-row-key={r.id}
                     {...ruleReorder.onRow(index)}
                     className={cn(
                       'border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70',
@@ -1387,7 +1397,7 @@ export default function ServerDetail() {
                       <Switch
                         size="sm"
                         checked={r.enabled}
-                        disabled={busy === `rule-toggle-${r.id}`}
+                        disabled={!!busy || pageLoading}
                         aria-label={`启用 ${ruleLabel(r, index)}`}
                         onCheckedChange={(checked) => void onToggleRule(r, checked)}
                       />
@@ -1412,7 +1422,7 @@ export default function ServerDetail() {
                   <Switch
                     size="sm"
                     checked={r.enabled}
-                    disabled={busy === `rule-toggle-${r.id}`}
+                    disabled={!!busy || pageLoading}
                     aria-label={`启用 ${ruleLabel(r, index)}`}
                     onCheckedChange={(checked) => void onToggleRule(r, checked)}
                   />

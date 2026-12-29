@@ -229,7 +229,7 @@ export const DEFAULT_INBOUND_SCHEMA: JSONSchema = {
     snell: inboundWithListen(true, false, {}),
     socks: inboundWithListen(true, true, {}),
     mixed: inboundWithListen(true, true, {}),
-    http: inboundWithListen(true, false, { realm: { type: 'string', 'x-ui': { label: '认证域', group: '协议参数', order: 1, advanced: true } }, tls: tlsInboundSubSchema(false) }),
+    http: inboundWithListen(true, false, { tls: tlsInboundSubSchema(false) }),
     tun: {
       type: 'object',
       additionalProperties: true,

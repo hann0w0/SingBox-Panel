@@ -40,6 +40,8 @@ const DEFAULT_SETTINGS: NotificationSettings = {
 
 export default function NotificationSettingsPanel() {
   const [saved, setSaved] = useState<NotificationSettings>(DEFAULT_SETTINGS)
+  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -75,14 +77,18 @@ export default function NotificationSettingsPanel() {
   }, [])
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true)
     setLoadError(null)
     try {
       const cfg = await getNotificationSettings(signal)
       if (signal?.aborted) return
       applyFromServer(cfg)
+      setLoaded(true)
     } catch (err) {
       if (isCanceledRequest(err)) return
       setLoadError(errMsg(err))
+    } finally {
+      if (!signal?.aborted) setLoading(false)
     }
   }, [applyFromServer])
 
@@ -93,16 +99,19 @@ export default function NotificationSettingsPanel() {
   }, [load])
 
   const buildPayload = (): { body?: NotificationSettingsBody; error?: string } => {
-    const offlineGrace = Number(offlineGraceMinutes)
-    if (!Number.isFinite(offlineGrace) || !Number.isInteger(offlineGrace) || offlineGrace < 0 || offlineGrace > 1440) {
+    const offlineText = offlineGraceMinutes.trim()
+    const offlineGrace = Number(offlineText)
+    if (!/^\d+$/.test(offlineText) || !Number.isInteger(offlineGrace) || offlineGrace < 0 || offlineGrace > 1440) {
       return { error: '离线告警宽限期需为 0 到 1440 的整数分钟' }
     }
-    const latencyGrace = Number(latencyGraceMinutes)
-    if (!Number.isFinite(latencyGrace) || !Number.isInteger(latencyGrace) || latencyGrace < 0 || latencyGrace > 1440) {
+    const latencyText = latencyGraceMinutes.trim()
+    const latencyGrace = Number(latencyText)
+    if (!/^\d+$/.test(latencyText) || !Number.isInteger(latencyGrace) || latencyGrace < 0 || latencyGrace > 1440) {
       return { error: '线路告警宽限期需为 0 到 1440 的整数分钟' }
     }
-    const threshold = Number(trafficThreshold)
-    if (!Number.isFinite(threshold) || !Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
+    const thresholdText = trafficThreshold.trim()
+    const threshold = Number(thresholdText)
+    if (!/^\d+$/.test(thresholdText) || !Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
       return { error: '流量阈值需为 1 到 100 的整数百分比' }
     }
     if (telegramEnabled) {
@@ -406,7 +415,7 @@ export default function NotificationSettingsPanel() {
                 variant="outline"
                 className="h-[34px] gap-1.5 px-3.5 text-[13px]"
                 loading={testing}
-                disabled={saving || (!telegramEnabled && !webhookEnabled)}
+                disabled={!loaded || loading || saving || (!telegramEnabled && !webhookEnabled)}
                 onClick={() => void onTest()}
               >
                 <Send className="size-3.5" />
@@ -416,7 +425,7 @@ export default function NotificationSettingsPanel() {
                 type="button"
                 className="h-[34px] px-3.5 text-[13px]"
                 loading={saving}
-                disabled={testing}
+                disabled={!loaded || loading || testing}
                 onClick={() => void onSave()}
               >
                 保存

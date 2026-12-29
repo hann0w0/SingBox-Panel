@@ -2,14 +2,15 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getUserSubFetches, getUserTraffic } from '../../../lib/api'
+import { createUser, getUserSubFetches, getUserTraffic } from '../../../lib/api'
 import type { User, UserTrafficRange, UserTrafficSeries } from '../../../lib/types'
-import { SubscriptionHistory } from './UserDialogs'
+import { SubscriptionHistory, UserAccountDialog } from './UserDialogs'
 
 vi.mock('../../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../lib/api')>()
   return {
     ...actual,
+    createUser: vi.fn(),
     getUserTraffic: vi.fn(),
     getUserSubFetches: vi.fn(),
   }
@@ -97,5 +98,45 @@ describe('SubscriptionHistory node traffic range switcher', () => {
     fireEvent.click(within(nodeCard).getByRole('tab', { name: '30天' }))
     await waitFor(() => expect(within(nodeCard).getByText('30.00 MB')).toBeTruthy())
     expect(getUserTraffic).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('UserAccountDialog quota validation', () => {
+  it('validates traffic limit and reset day inline and accepts fractional GB', async () => {
+    const onSaved = vi.fn()
+    const onClose = vi.fn()
+    vi.mocked(createUser).mockResolvedValue({ ...user, email: 'alice' })
+
+    render(<UserAccountDialog onClose={onClose} onSaved={onSaved} />)
+
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'secret123' } })
+    fireEvent.change(screen.getByLabelText('流量限额 (GB)'), { target: { value: '-5' } })
+    fireEvent.click(screen.getByRole('button', { name: '确定' }))
+
+    expect(await screen.findByText('流量限额必须为非负数字')).toBeTruthy()
+    expect(createUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('流量限额 (GB)'), { target: { value: '12.5' } })
+    fireEvent.change(screen.getByLabelText('重置日 (1–31)'), { target: { value: '32' } })
+    fireEvent.click(screen.getByRole('button', { name: '确定' }))
+
+    expect(await screen.findByText('重置日需为 1–31 的整数')).toBeTruthy()
+    expect(createUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('重置日 (1–31)'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: '确定' }))
+
+    await waitFor(() =>
+      expect(createUser).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'alice',
+          traffic_limit: Math.round(12.5 * 1024 ** 3),
+          traffic_reset_day: 15,
+        }),
+      ),
+    )
+    expect(onSaved).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
   })
 })

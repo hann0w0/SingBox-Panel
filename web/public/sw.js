@@ -90,7 +90,7 @@ self.addEventListener('fetch', (event) => {
   }
   // Never cache dynamic endpoints (such as custom subscription paths like /sub/<token>).
   if (STATIC_ASSET_RE.test(url.pathname)) {
-    event.respondWith(staleWhileRevalidate(SHELL_CACHE, request))
+    event.respondWith(staleWhileRevalidate(event, SHELL_CACHE, request))
   }
 })
 
@@ -137,7 +137,7 @@ async function cacheFirst(cacheName, request) {
   }
 }
 
-async function staleWhileRevalidate(cacheName, request) {
+async function staleWhileRevalidate(event, cacheName, request) {
   const cache = await caches.open(cacheName)
   const cached = await cache.match(request)
   const network = fetch(request).then(async (response) => {
@@ -145,9 +145,9 @@ async function staleWhileRevalidate(cacheName, request) {
     return response
   })
   if (cached) {
-    // Refresh in the background; a failed refresh must not reject the response
-    // the page is already getting.
-    network.catch(() => {})
+    // Keep the service worker alive until the background refresh finishes;
+    // a failed refresh must not reject the cached response already served.
+    event.waitUntil(network.catch(() => {}))
     return cached
   }
   try {

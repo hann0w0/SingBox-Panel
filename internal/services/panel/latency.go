@@ -18,7 +18,7 @@ import (
 
 const (
 	latencyRetention      = 31 * 24 * time.Hour
-	maxLatencyQueryRows   = 50000
+	maxLatencyQueryRows   = 300000
 	maxLatencyPoints      = 180
 	hostMonitorSettingKey = "host_monitor_enabled"
 )
@@ -526,7 +526,8 @@ func (a *App) serverLatency(c *gin.Context) {
 		return
 	}
 	var records []model.LatencyRecord
-	if err := a.db.Where("server_id = ? AND task_id IN ? AND sampled_at >= ?", id, taskIDs, since).
+	if err := a.db.Select("task_id", "latency_ms", "loss", "sampled_at").
+		Where("server_id = ? AND task_id IN ? AND sampled_at >= ?", id, taskIDs, since).
 		Order("sampled_at DESC").
 		Limit(maxLatencyQueryRows).
 		Find(&records).Error; err != nil {

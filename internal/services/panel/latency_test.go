@@ -77,6 +77,35 @@ func TestLatencyTasksAndServerLatencyQuery(t *testing.T) {
 	if !s.Points[1].Loss || s.Points[1].LossRate != 100 {
 		t.Fatalf("expected raw loss point to carry loss_rate=100, got %+v", s.Points[1])
 	}
+
+	// Verify occasional 1s TCP retransmit spikes do not inflate headline avg_ms.
+	spikeSamples := make([]protocol.LatencySample, 0, 10)
+	for i := 0; i < 9; i++ {
+		spikeSamples = append(spikeSamples, protocol.LatencySample{
+			TaskID:    created.Task.ID,
+			LatencyMs: 166,
+			Loss:      false,
+			SampledAt: now.Add(-time.Duration(10-i) * time.Minute).Unix(),
+		})
+	}
+	spikeSamples = append(spikeSamples, protocol.LatencySample{
+		TaskID:    created.Task.ID,
+		LatencyMs: 1183,
+		Loss:      false,
+		SampledAt: now.Add(-1 * time.Minute).Unix(),
+	})
+	if _, err := recordLatencySamples(db, srv.ID, spikeSamples, now); err != nil {
+		t.Fatalf("recordLatencySamples spikes: %v", err)
+	}
+	rec3 := httptest.NewRecorder()
+	router.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/servers/%d/latency?range=1h", srv.ID), nil))
+	var resp3 serverLatencyResponse
+	if err := json.Unmarshal(rec3.Body.Bytes(), &resp3); err != nil {
+		t.Fatalf("unmarshal resp3: %v", err)
+	}
+	if resp3.Series[0].AvgMs != 166 {
+		t.Fatalf("expected median avg_ms=166 despite 1183ms spike, got %v", resp3.Series[0].AvgMs)
+	}
 }
 
 func TestDownsampleLatencyPointsPreservesOutagesAndPartialLoss(t *testing.T) {

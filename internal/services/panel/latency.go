@@ -554,38 +554,31 @@ func (a *App) serverLatency(c *gin.Context) {
 			SampleCount: len(recs),
 			Points:      downsampleLatencyPoints(recs, since, now, maxLatencyPoints),
 		}
-		var sum float64
-		var okCount, lossCount int
-		minMs := math.MaxFloat64
-		var maxMs float64
+		okVals := make([]float64, 0, len(recs))
+		var lossCount int
 		for _, r := range recs {
 			if r.Loss || r.LatencyMs < 0 {
 				lossCount++
 				continue
 			}
-			okCount++
-			sum += r.LatencyMs
-			if r.LatencyMs < minMs {
-				minMs = r.LatencyMs
-			}
-			if r.LatencyMs > maxMs {
-				maxMs = r.LatencyMs
-			}
-			s.LatestMs = math.Round(r.LatencyMs*10) / 10
+			okVals = append(okVals, r.LatencyMs)
 		}
 		if len(recs) > 0 {
 			last := recs[len(recs)-1]
 			if last.Loss || last.LatencyMs < 0 {
 				s.LatestMs = -1
 			} else {
-				s.LatestMs = math.Round(last.LatencyMs*10) / 10
+				s.LatestMs = round1(last.LatencyMs)
 			}
 			s.LossRate = math.Round(float64(lossCount)*1000/float64(len(recs))) / 10
 		}
-		if okCount > 0 {
-			s.AvgMs = math.Round(sum/float64(okCount)*10) / 10
-			s.MinMs = math.Round(minMs*10) / 10
-			s.MaxMs = math.Round(maxMs*10) / 10
+		if len(okVals) > 0 {
+			slices.Sort(okVals)
+			// Use median (P50) so occasional 1s TCP SYN retransmit spikes do not
+			// inflate the headline latency above the actual plotted curve.
+			s.AvgMs = round1(sortedPercentile(okVals, 0.5))
+			s.MinMs = round1(okVals[0])
+			s.MaxMs = round1(okVals[len(okVals)-1])
 		}
 		series = append(series, s)
 	}

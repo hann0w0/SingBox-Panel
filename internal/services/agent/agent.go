@@ -90,6 +90,7 @@ func (a *Agent) Run(ctx context.Context) {
 	// Push high-frequency traffic snapshots every 3s, independent of the 10s
 	// heartbeat. This lets the panel capture short-lived rate spikes without
 	// bloating the heartbeat payload.
+	bg.Go(func() { a.traffic.runSpoolWorker(ctx) })
 	bg.Go(func() { a.trafficReportLoop(ctx) })
 	// Push lightweight 1s live metrics (rates + /proc load/memory) for smooth UI
 	// updates. Handled purely in memory on the panel without database writes.
@@ -498,7 +499,7 @@ func (a *Agent) publicAddresses(ctx context.Context, force bool) publicAddresses
 		addresses := detectPublicAddresses(ctx)
 
 		a.addressMu.Lock()
-		if ctx.Err() == nil && (addresses.IPv4 != nil || addresses.IPv6 != nil) {
+		if ctx.Err() == nil && (addressValue(addresses.IPv4) != "" || addressValue(addresses.IPv6) != "") {
 			a.addressCached = addresses
 			a.addressProbeAt = time.Now()
 			a.addressFailureAt = time.Time{}

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -319,6 +320,28 @@ func (s *trafficSampler) accountingSnapshot() *protocol.TrafficSnapshot {
 	return snapshot
 }
 
+func (s *trafficSampler) runSpoolWorker(ctx context.Context) {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.spoolSaveCh = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.spoolSaveCh = nil
+		s.mu.Unlock()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+			if err := s.saveSpool(); err != nil {
+				log.Printf("traffic: checkpoint receipt: %v", err)
+			}
+		}
+	}
+}
+
 func (s *trafficSampler) acknowledgeReport(ack protocol.TrafficAck) {
 	s.mu.Lock()
 	if ack.ServerTime > 0 {
@@ -330,9 +353,16 @@ func (s *trafficSampler) acknowledgeReport(ack protocol.TrafficAck) {
 	if matched {
 		s.report = nil
 	}
+	asyncCh := s.spoolSaveCh
+	spoolPath := s.spoolPath
 	s.mu.Unlock()
-	if matched && s.spoolPath != "" {
-		if err := s.saveSpool(); err != nil {
+	if matched && spoolPath != "" {
+		if asyncCh != nil {
+			select {
+			case asyncCh <- struct{}{}:
+			default:
+			}
+		} else if err := s.saveSpool(); err != nil {
 			log.Printf("traffic: checkpoint receipt: %v", err)
 		}
 	}
@@ -420,15 +450,29 @@ func (s *trafficSampler) saveSpoolToPath(path string) error {
 	}
 	s.mu.Unlock()
 
+	warnPermission := func(op string, err error) {
+		s.mu.Lock()
+		already := s.spoolPermWarned
+		s.spoolPermWarned = true
+		s.mu.Unlock()
+		if !already {
+			log.Printf("traffic: spool %s %q skipped due to permissions (traffic may not survive restart): %v", op, path, err)
+		}
+	}
 	if state.Report == nil && len(state.Buckets) == 0 && state.Endpoint == "" && !state.HostHaveSample {
 		err := os.Remove(path)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if errors.Is(err, os.ErrPermission) {
+			warnPermission("remove", err)
 			return nil
 		}
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		if errors.Is(err, os.ErrPermission) {
+			warnPermission("mkdir", err)
 			return nil
 		}
 		return err
@@ -439,6 +483,7 @@ func (s *trafficSampler) saveSpoolToPath(path string) error {
 	}
 	if err := writeAtomicFile(path, raw, 0o600); err != nil {
 		if errors.Is(err, os.ErrPermission) {
+			warnPermission("write", err)
 			return nil
 		}
 		return err

@@ -122,8 +122,19 @@ rm -f /lib/systemd/system/sing-box.service /lib/systemd/system/sing-box@.service
 if [ -f /etc/init.d/sing-box ] && grep -F "Managed by SingBox Panel" /etc/init.d/sing-box >/dev/null 2>&1; then
   rm -f /etc/init.d/sing-box
 fi
-if [ -f /etc/conf.d/sing-box ] && grep -F "BEGIN Managed by SingBox Panel" /etc/conf.d/sing-box >/dev/null 2>&1; then
-  rm -f /etc/conf.d/sing-box
+if [ -f /etc/conf.d/sing-box ] && grep -F "BEGIN Managed by SingBox Panel log forwarding" /etc/conf.d/sing-box >/dev/null 2>&1; then
+  conf_tmp="$(mktemp /etc/conf.d/.sing-box.XXXXXX)"
+  awk '
+    /^# BEGIN Managed by SingBox Panel log forwarding$/ { skip = 1; next }
+    /^# END Managed by SingBox Panel log forwarding$/ { skip = 0; next }
+    !skip { print }
+  ' /etc/conf.d/sing-box > "$conf_tmp"
+  if grep -q '[^[:space:]]' "$conf_tmp"; then
+    chmod 644 "$conf_tmp"
+    mv -f "$conf_tmp" /etc/conf.d/sing-box
+  else
+    rm -f "$conf_tmp" /etc/conf.d/sing-box
+  fi
 fi
 if [ -d "$backup_root/config" ]; then
   mkdir -p /etc/sing-box

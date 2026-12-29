@@ -167,7 +167,7 @@ func (m openRCServiceManager) waitForConfigStart(ctx context.Context) error {
 func (m openRCServiceManager) LogCommand(lines int, follow bool) (string, []string) {
 	args := []string{"-n", strconv.Itoa(lines)}
 	if follow {
-		args = append(args, "-F")
+		args = append(args, "-f")
 	}
 	args = append(args, openRCLogPath())
 	return "tail", args

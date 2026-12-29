@@ -16,6 +16,22 @@ const maxTrafficTombstones = 4096
 // a UTC hour at local midnight, including half-hour and quarter-hour zones.
 const maxUnassignedTrafficHours = 24
 const maxUnassignedMinutes = maxUnassignedTrafficHours * 60
+const maxTotalUnassignedBuckets = 65536
+
+func (s *trafficSampler) setStatsStreamDisabled(disabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.statsStreamDisabled = disabled
+	if disabled && s.unassignedCount > 0 {
+		for _, entry := range s.ledger {
+			entry.unassigned = nil
+		}
+		for _, entry := range s.tombstones {
+			entry.unassigned = nil
+		}
+		s.unassignedCount = 0
+	}
+}
 
 // ledgerEntry is the accounting state of one sing-box connection. Both the
 // Clash poll and the API connection stream report cumulative per-connection
@@ -128,20 +144,48 @@ func (s *trafficSampler) observeConnection(id, inbound, user string, total [2]ui
 	}
 	effectiveNow := s.effectiveNowLocked(now)
 	if entry.user == "" {
-		if delta[0] != 0 || delta[1] != 0 {
-			if entry.unassigned == nil {
-				entry.unassigned = make(map[int64][2]uint64)
-			}
-			key := effectiveNow.UTC().Truncate(time.Minute).Unix()
-			v := entry.unassigned[key]
-			v[0] += delta[0]
-			v[1] += delta[1]
-			entry.unassigned[key] = v
+		if s.statsStreamDisabled {
+			return
 		}
+		if delta[0] != 0 || delta[1] != 0 {
+			key := effectiveNow.UTC().Truncate(time.Minute).Unix()
+			if entry.unassigned == nil {
+				if s.unassignedCount < maxTotalUnassignedBuckets {
+					entry.unassigned = make(map[int64][2]uint64)
+				}
+			}
+			if entry.unassigned != nil {
+				if _, exists := entry.unassigned[key]; exists || s.unassignedCount < maxTotalUnassignedBuckets {
+					if !exists {
+						s.unassignedCount++
+					}
+					v := entry.unassigned[key]
+					v[0] += delta[0]
+					v[1] += delta[1]
+					entry.unassigned[key] = v
+				} else {
+					entry.userCounted[0] += delta[0]
+					entry.userCounted[1] += delta[1]
+				}
+			} else {
+				entry.userCounted[0] += delta[0]
+				entry.userCounted[1] += delta[1]
+			}
+		}
+		before := len(entry.unassigned)
 		entry.pruneUnassigned(effectiveNow)
+		s.unassignedCount -= before - len(entry.unassigned)
+		if s.unassignedCount < 0 {
+			s.unassignedCount = 0
+		}
 		return
 	}
+	before := len(entry.unassigned)
 	entry.pruneUnassigned(effectiveNow)
+	s.unassignedCount -= before - len(entry.unassigned)
+	if s.unassignedCount < 0 {
+		s.unassignedCount = 0
+	}
 	var userDelta [2]uint64
 	for i := range userDelta {
 		attributed := entry.counted[i] - entry.baseline[i]
@@ -176,6 +220,10 @@ func (s *trafficSampler) observeConnection(id, inbound, user string, total [2]ui
 		remaining[0] -= credit[0]
 		remaining[1] -= credit[1]
 	}
+	s.unassignedCount -= len(entry.unassigned)
+	if s.unassignedCount < 0 {
+		s.unassignedCount = 0
+	}
 	entry.unassigned = nil
 	if remaining[0] != 0 || remaining[1] != 0 {
 		s.addUserBucket(now, key, remaining)
@@ -196,8 +244,21 @@ func (s *trafficSampler) closeConnection(id string) {
 	}
 	s.tombstones[id] = entry
 	for len(s.tombstoneOrder) > maxTrafficTombstones {
-		delete(s.tombstones, s.tombstoneOrder[0])
+		evictedID := s.tombstoneOrder[0]
+		if evicted := s.tombstones[evictedID]; evicted != nil {
+			s.unassignedCount -= len(evicted.unassigned)
+			if s.unassignedCount < 0 {
+				s.unassignedCount = 0
+			}
+		}
+		delete(s.tombstones, evictedID)
+		s.tombstoneOrder[0] = ""
 		s.tombstoneOrder = s.tombstoneOrder[1:]
+	}
+	if cap(s.tombstoneOrder) > 2*maxTrafficTombstones && len(s.tombstoneOrder) <= maxTrafficTombstones {
+		compacted := make([]string, len(s.tombstoneOrder), maxTrafficTombstones)
+		copy(compacted, s.tombstoneOrder)
+		s.tombstoneOrder = compacted
 	}
 }
 

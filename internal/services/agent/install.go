@@ -158,7 +158,9 @@ func (i singboxInstaller) install(ctx context.Context, channel, version, method 
 	if !hadConfig && !wasActive && i.configPath != "" {
 		if _, statErr := os.Stat(i.configPath); statErr == nil {
 			if i.serviceActive != nil && i.serviceActive(ctx) && i.stopService != nil {
-				_ = i.stopService(ctx)
+				if stopErr := i.stopService(ctx); stopErr != nil {
+					return output, fmt.Errorf("stop sing-box service before removing sample config: %w", stopErr)
+				}
 			}
 			if removeErr := os.Remove(i.configPath); removeErr != nil && !os.IsNotExist(removeErr) {
 				return output, fmt.Errorf("remove package sample config: %w", removeErr)
@@ -314,11 +316,33 @@ func (i singboxInstaller) installAPT(ctx context.Context, channel string) (strin
 	return i.run(ctx, "sh", "-c", installAPTScript(channel))
 }
 
-func (i singboxInstaller) installDNF(ctx context.Context, channel string) (string, error) {
-	script := `set -e
-dnf config-manager addrepo --from-repofile=https://sing-box.app/sing-box.repo 2>/dev/null || dnf config-manager --add-repo https://sing-box.app/sing-box.repo
+func installDNFScript(channel string) string {
+	return `set -e
+if ! command -v gpg >/dev/null 2>&1 && ! command -v gpg2 >/dev/null 2>&1; then
+  dnf install -y gnupg2
+fi
+mkdir -p /etc/pki/rpm-gpg
+key_tmp="$(mktemp /etc/pki/rpm-gpg/.RPM-GPG-KEY-sagernet.XXXXXX)"
+trap 'rm -f "$key_tmp"' EXIT
+curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 --connect-timeout 15 --max-time 60 https://sing-box.app/gpg.key -o "$key_tmp"
+` + verifySagerNetAPTGPGKeyScript() + `
+chmod 644 "$key_tmp"
+mv -f "$key_tmp" /etc/pki/rpm-gpg/RPM-GPG-KEY-sagernet
+trap - EXIT
+rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-sagernet
+cat > /etc/yum.repos.d/sagernet.repo <<'EOF'
+[sagernet]
+name=SagerNet sing-box
+baseurl=https://rpm.sagernet.org/$basearch/
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-sagernet
+EOF
 dnf install -y ` + pkgName(channel)
-	return i.run(ctx, "sh", "-c", script)
+}
+
+func (i singboxInstaller) installDNF(ctx context.Context, channel string) (string, error) {
+	return i.run(ctx, "sh", "-c", installDNFScript(channel))
 }
 
 var (

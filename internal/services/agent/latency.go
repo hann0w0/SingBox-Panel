@@ -6,7 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os/exec"
+	"net/netip"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -36,13 +36,15 @@ func newLatencyRunner(report func(samples []protocol.LatencySample)) *latencyRun
 }
 
 func (r *latencyRunner) start(ctx context.Context) {
+	r.syncMu.Lock()
 	r.mu.Lock()
 	r.rootCtx = ctx
 	tasks := append([]protocol.LatencyTaskSpec(nil), r.tasks...)
 	r.mu.Unlock()
 	if len(tasks) > 0 {
-		r.sync(tasks)
+		r.syncLocked(tasks)
 	}
+	r.syncMu.Unlock()
 	<-ctx.Done()
 	r.stop()
 }
@@ -63,6 +65,10 @@ func (r *latencyRunner) stop() {
 func (r *latencyRunner) sync(tasks []protocol.LatencyTaskSpec) {
 	r.syncMu.Lock()
 	defer r.syncMu.Unlock()
+	r.syncLocked(tasks)
+}
+
+func (r *latencyRunner) syncLocked(tasks []protocol.LatencyTaskSpec) {
 	r.mu.Lock()
 	r.tasks = append([]protocol.LatencyTaskSpec(nil), tasks...)
 	rootCtx := r.rootCtx
@@ -151,17 +157,40 @@ func probeLatency(ctx context.Context, kind, target string) (float64, bool) {
 	}
 }
 
-func latencyAddress(ctx context.Context, host string) (string, error) {
+func latencyAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
 	ips, err := resolveRestrictedOutbound(ctx, host)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	for _, ip := range ips {
-		if publicRestrictedOutboundAddress(ip) || (allowLoopbackTargetForTest && ip.IsLoopback()) {
-			return ip.Unmap().String(), nil
+	var v4, v6 []netip.Addr
+	seen := make(map[netip.Addr]struct{}, len(ips))
+	for _, raw := range ips {
+		ip := raw.Unmap()
+		if !publicRestrictedOutboundAddress(ip) && !(allowLoopbackTargetForTest && ip.IsLoopback()) {
+			continue
+		}
+		if _, dup := seen[ip]; dup {
+			continue
+		}
+		seen[ip] = struct{}{}
+		if ip.Is6() {
+			v6 = append(v6, ip)
+		} else {
+			v4 = append(v4, ip)
 		}
 	}
-	return "", errors.New("latency target requires a public address")
+	var ordered []netip.Addr
+	if preferIPv6RestrictedOutbound() {
+		ordered = append(ordered, v6...)
+		ordered = append(ordered, v4...)
+	} else {
+		ordered = append(ordered, v4...)
+		ordered = append(ordered, v6...)
+	}
+	if len(ordered) == 0 {
+		return nil, errors.New("latency target requires a public address")
+	}
+	return ordered, nil
 }
 
 func dialLatency(ctx context.Context, network, address string) (net.Conn, error) {
@@ -169,12 +198,23 @@ func dialLatency(ctx context.Context, network, address string) (net.Conn, error)
 	if err != nil {
 		return nil, err
 	}
-	ip, err := latencyAddress(ctx, host)
+	ips, err := latencyAddresses(ctx, host)
 	if err != nil {
 		return nil, err
 	}
 	dialer := probeDialer()
-	return dialer.DialContext(ctx, network, net.JoinHostPort(ip, port))
+	var lastErr error
+	for _, ip := range ips {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
 }
 
 func probeLatencyTCP(ctx context.Context, target string) (float64, bool) {
@@ -255,24 +295,45 @@ func probeLatencyICMP(ctx context.Context, target string) (float64, bool) {
 	if !isSafeICMPHost(host) {
 		return -1, true
 	}
-	host, err := latencyAddress(ctx, host)
+	ips, err := latencyAddresses(ctx, host)
 	if err != nil {
 		return -1, true
 	}
-	args := []string{"-c", "1", "-W", "3", host}
+	for _, ip := range ips {
+		if ctx.Err() != nil {
+			return -1, true
+		}
+		cmdName, args := icmpPingCommand(ip)
+		start := time.Now()
+		out, runErr := run(ctx, cmdName, args...)
+		if runErr != nil && ip.Is6() && cmdName == "ping" {
+			// BusyBox/Alpine setups often ship ping6 separately when ping lacks -6.
+			start = time.Now()
+			out, runErr = run(ctx, "ping6", "-c", "1", "-W", "3", ip.String())
+		}
+		if runErr != nil {
+			continue
+		}
+		if ms, ok := parsePingTimeMs(out); ok {
+			return ms, false
+		}
+		return float64(time.Since(start).Microseconds()) / 1000.0, false
+	}
+	return -1, true
+}
+
+func icmpPingCommand(ip netip.Addr) (string, []string) {
+	addr := ip.String()
 	if runtime.GOOS == "darwin" {
-		args = []string{"-c", "1", "-t", "3", host}
+		if ip.Is6() {
+			return "ping6", []string{"-c", "1", addr}
+		}
+		return "ping", []string{"-c", "1", "-t", "3", addr}
 	}
-	cmd := exec.CommandContext(ctx, "ping", args...)
-	start := time.Now()
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return -1, true
+	if ip.Is6() {
+		return "ping", []string{"-6", "-c", "1", "-W", "3", addr}
 	}
-	if ms, ok := parsePingTimeMs(string(out)); ok {
-		return ms, false
-	}
-	return float64(time.Since(start).Microseconds()) / 1000.0, false
+	return "ping", []string{"-4", "-c", "1", "-W", "3", addr}
 }
 
 func parsePingTimeMs(output string) (float64, bool) {

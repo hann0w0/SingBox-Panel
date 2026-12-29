@@ -137,14 +137,29 @@ ExecStart=/bin/sh /run/singbox-panel-agent-upgrade.sh
 
 // httpBase converts the panel's websocket URL into an http(s) base URL.
 func httpBase(panelURL string) string {
-	s := panelURL
+	s := strings.TrimSpace(panelURL)
+	if s == "" {
+		return ""
+	}
+	if u, err := url.Parse(s); err == nil && u.Host != "" {
+		switch strings.ToLower(u.Scheme) {
+		case "wss":
+			u.Scheme = "https"
+		case "ws":
+			u.Scheme = "http"
+		}
+		u.Path = strings.TrimSuffix(u.Path, "/api/agent/ws")
+		u.Path = strings.TrimRight(u.Path, "/")
+		return strings.TrimRight(u.String(), "/")
+	}
 	s = strings.TrimSuffix(s, "/api/agent/ws")
 	s = strings.TrimSuffix(s, "/")
-	if strings.HasPrefix(s, "wss://") {
-		return "https://" + strings.TrimPrefix(s, "wss://")
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "wss://") {
+		return "https://" + s[len("wss://"):]
 	}
-	if strings.HasPrefix(s, "ws://") {
-		return "http://" + strings.TrimPrefix(s, "ws://")
+	if strings.HasPrefix(lower, "ws://") {
+		return "http://" + s[len("ws://"):]
 	}
 	return s
 }

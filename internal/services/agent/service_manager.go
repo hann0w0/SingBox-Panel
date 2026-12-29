@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -92,6 +93,15 @@ func commandExists(name string) bool {
 }
 
 func launchOpenRCDetachedShell(ctx context.Context, script, pidFile string) error {
+	// Clean up verified-stale PID files left behind by a reboot or crashed
+	// helper so start-stop-daemon does not refuse to launch the new task.
+	if _, err := os.Stat(pidFile); err == nil {
+		if !pidFileMatchesAt("/proc", pidFile, script, func(pid int) bool {
+			return syscall.Kill(pid, 0) == nil
+		}) {
+			_ = os.Remove(pidFile)
+		}
+	}
 	out, err := run(ctx, openRCStartStopDaemon,
 		"--start", "--background", "--make-pidfile", "--pidfile", pidFile,
 		"--exec", "/bin/sh", "--", script)

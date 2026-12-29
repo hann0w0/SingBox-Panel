@@ -330,6 +330,7 @@ func (st *statsStream) run(ctx context.Context) {
 		}
 		delay := backoff
 		if errors.Is(err, errStatsStreamUnavailable) {
+			st.sampler.setStatsStreamDisabled(true)
 			delay = statsStreamIdleRetry
 		} else if st.now().Sub(started) >= statsStreamStableAfter {
 			backoff = time.Second
@@ -433,6 +434,7 @@ func nonNegative(v int64) uint64 {
 func (s *trafficSampler) applyStreamEvents(session *streamSession, events connectionEvents, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.statsStreamDisabled = false
 	var active map[string]bool
 	if events.Reset {
 		active = make(map[string]bool, len(events.Events))
@@ -481,6 +483,8 @@ func (s *trafficSampler) applyStreamEvents(session *streamSession, events connec
 				s.observeConnection(id, event.Connection.Inbound, event.Connection.User,
 					streamTotals(event.Connection), baseline, now)
 			} else if totals, known := session.totals[id]; known {
+				totals[0] += nonNegative(event.UplinkDelta)
+				totals[1] += nonNegative(event.DownlinkDelta)
 				s.observeConnection(id, "", "", totals, false, now)
 			}
 			delete(session.totals, id)

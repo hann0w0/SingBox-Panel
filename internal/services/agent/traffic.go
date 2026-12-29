@@ -30,9 +30,13 @@ type trafficSampler struct {
 	reportSequence    uint64
 	report            *protocol.TrafficReport
 	clockOffset       time.Duration
-	spoolMu           sync.Mutex
-	spoolPath         string
-	nowFunc           func() time.Time
+	spoolMu             sync.Mutex
+	spoolPath           string
+	spoolSaveCh         chan struct{}
+	spoolPermWarned     bool
+	statsStreamDisabled bool
+	unassignedCount     int
+	nowFunc             func() time.Time
 
 	endpoint     string
 	lastUpload   uint64

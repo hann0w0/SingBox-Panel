@@ -20,7 +20,7 @@ if [ "$SERVICE_MANAGER" = systemd ]; then
 else
   if [ -f /run/singbox-panel-agent-upgrade.pid ]; then
     UPGRADE_PID=$(cat /run/singbox-panel-agent-upgrade.pid 2>/dev/null || true)
-    if [ -n "$UPGRADE_PID" ] && [ -r "/proc/$UPGRADE_PID/cmdline" ] && grep -aq 'singbox-panel-agent-upgrade' "/proc/$UPGRADE_PID/cmdline" 2>/dev/null; then
+    if [ -n "$UPGRADE_PID" ] && [ -r "/proc/$UPGRADE_PID/cmdline" ] && tr '\0' ' ' < "/proc/$UPGRADE_PID/cmdline" 2>/dev/null | grep -q 'singbox-panel-agent-upgrade'; then
       kill "$UPGRADE_PID" >/dev/null 2>&1 || true
     fi
   fi

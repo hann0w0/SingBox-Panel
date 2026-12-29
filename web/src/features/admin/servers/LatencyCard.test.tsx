@@ -76,8 +76,8 @@ it('renders dynamic y-axis, midnight date tick, outage bands, and live SSE updat
   // Midnight tick on 24h view renders MM/DD (12/29) instead of 00:00.
   expect(axisLabels).toContain('12/29')
 
-  // Partial loss renders a bottom loss tick and dual-layer smoke bands render.
-  expect(container.querySelectorAll('.sh-lat-loss-tick').length).toBe(1)
+  // Partial loss renders a subtle dot on the curve and dual-layer smoke bands render.
+  expect(container.querySelectorAll('.sh-lat-partial-dot').length).toBe(1)
   expect(container.querySelectorAll('.sh-lat-smoke-outer').length).toBeGreaterThanOrEqual(1)
   expect(container.querySelectorAll('.sh-lat-smoke-inner').length).toBeGreaterThanOrEqual(1)
 
@@ -103,6 +103,54 @@ it('renders dynamic y-axis, midnight date tick, outage bands, and live SSE updat
     expect(chip.className).toContain('is-down')
     expect(chip.textContent).toContain('断线')
   })
-  expect(container.querySelectorAll('.sh-lat-outage-band').length).toBe(1)
-  expect(container.querySelectorAll('.sh-lat-loss-tick').length).toBe(2)
+  expect(container.querySelectorAll('.sh-lat-outage-bridge').length).toBe(1)
+  expect(container.querySelectorAll('.sh-lat-outage-dot').length).toBe(2)
+})
+
+it('ignores single-sample TCP retransmit max_ms outliers when scaling Y-axis', async () => {
+  const end = Date.parse('2026-12-29T06:38:00.000Z')
+  const start = end - 24 * 3600 * 1000
+  const resp: ServerLatencyResponse = {
+    range: '24h',
+    window_start: new Date(start).toISOString(),
+    window_end: new Date(end).toISOString(),
+    bucket_sec: 480,
+    series: [
+      {
+        task_id: 1,
+        name: '上海电信',
+        type: 'tcp',
+        target: 'sh-ct-v4.ip.zstaticcdn.com:80',
+        interval_sec: 60,
+        latest_ms: 166,
+        avg_ms: 166,
+        min_ms: 162,
+        max_ms: 1183,
+        loss_rate: 1.5,
+        sample_count: 1440,
+        points: [
+          { time: new Date(start + 480_000).toISOString(), latency_ms: 165, min_ms: 162, max_ms: 1183, p25_ms: 163, p75_ms: 166, loss: false, loss_rate: 6.3 },
+          { time: new Date(start + 960_000).toISOString(), latency_ms: 166, min_ms: 162, max_ms: 1180, p25_ms: 164, p75_ms: 167, loss: false, loss_rate: 6.3 },
+        ],
+      },
+    ],
+  }
+
+  vi.mocked(getServerLatency).mockResolvedValue(resp)
+
+  const { container } = render(
+    <MemoryRouter>
+      <LatencyCard serverId={1} liveLatency={null} />
+    </MemoryRouter>,
+  )
+
+  await waitFor(() => {
+    expect(screen.getByText('上海电信')).toBeTruthy()
+  })
+
+  // Y-axis should stay tightly scaled around 140-200 ms, NOT blown up to 2000 ms.
+  const axisLabels = Array.from(container.querySelectorAll('.tr-axis-label')).map((el) => el.textContent)
+  expect(axisLabels).not.toContain('2000 ms')
+  expect(axisLabels).not.toContain('1000 ms')
+  expect(axisLabels).not.toContain('0 ms')
 })

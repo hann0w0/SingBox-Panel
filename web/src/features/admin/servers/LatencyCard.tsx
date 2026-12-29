@@ -53,6 +53,24 @@ function formatTooltipTime(ts: number, spanMs: number): string {
   return formatTimeHM(ts)
 }
 
+function estimateTextPx(text: string): number {
+  let px = 0
+  for (let i = 0; i < text.length; i += 1) {
+    px += text.charCodeAt(i) > 255 ? 12 : 7.2
+  }
+  return Math.ceil(px)
+}
+
+function sortedQuantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0
+  if (sorted.length === 1) return sorted[0]
+  const pos = q * (sorted.length - 1)
+  const lo = Math.floor(pos)
+  const hi = Math.ceil(pos)
+  if (lo === hi) return sorted[lo]
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
+}
+
 // Computes clean rounded Y-axis bounds. When all samples sit comfortably above
 // 0 ms (e.g. 135-220 ms), lifts the baseline to a clean floor (100 ms) so
 // jitter and spikes fill the plot instead of sitting in a thin band at the top.
@@ -197,17 +215,11 @@ function buildRibbonPath(
   return `M${topPts[0]} L${topPts.slice(1).join(' L')} L${botPts.join(' L')} Z`
 }
 
-interface OutageBand {
+interface OutageBridge {
   x1: number
+  y1: number
   x2: number
-  full: boolean
-}
-
-interface LossTick {
-  x: number
-  w: number
-  lossRate: number
-  full: boolean
+  y2: number
 }
 
 function LatencyChart({
@@ -240,11 +252,9 @@ function LatencyChart({
   const hasChart = visibleSeries.some((s) => s.points.length > 0)
   const { width, height } = useSvgChartSize(svgRef, containerRef, 180, hasChart)
 
-  const left = 48
   const right = 10
   const top = 10
   const bottom = 26
-  const chartW = Math.max(1, width - left - right)
   const chartH = Math.max(1, height - top - bottom)
 
   const geom = useMemo(() => {
@@ -281,23 +291,24 @@ function LatencyChart({
       return { series: s, pts, style }
     })
 
+    const fallbackLeft = 48
     let minT = zoomWindow ? zoomWindow[0] : (windowStartMs ?? dataMinT)
     let maxT = zoomWindow ? zoomWindow[1] : (windowEndMs ?? dataMaxT)
     if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
       return {
         parsed: allParsed,
+        left: fallbackLeft,
+        chartW: Math.max(1, width - fallbackLeft - right),
         minT: 0,
         maxT: 1,
         span: 1,
         minMs: 0,
         maxMs: 10,
         bucketMs: 60_000,
-        x: () => left,
+        x: () => fallbackLeft,
         y: () => top + chartH,
         gridLines: [] as { key: number; y: number; label: string }[],
         xTicks: { major: [] as AxisTick[], minorX: [] as number[] },
-        outageBands: [] as OutageBand[],
-        lossTicks: [] as LossTick[],
       }
     }
     if (!zoomWindow) {
@@ -310,25 +321,38 @@ function LatencyChart({
     const defaultBucketMs = Math.max(60_000, span / 180)
     const bucketMs = bucketSec && bucketSec > 0 ? bucketSec * 1000 : defaultBucketMs
 
-    // Filter points to visible window (with 1-bucket margin so edges connect cleanly)
+    // Filter points to visible window (with 1-bucket margin so edges connect cleanly).
+    // Compute robust Y-axis bounds from P25/median/P75 quantiles so single-sample
+    // TCP SYN retransmit spikes (e.g. 1180 ms) do not squash normal 130-170 ms lines.
     const padMs = bucketMs * 1.5
-    let rawMinMs = Infinity
-    let rawMaxMs = 0
+    const lowVals: number[] = []
+    const highVals: number[] = []
     const parsed = allParsed.map(({ series: s, pts, style }) => {
       const inView = zoomWindow
         ? pts.filter((p) => p.ts >= minT - padMs && p.ts <= maxT + padMs)
         : pts
       for (const p of inView) {
         if (!p.loss && p.ms >= 0) {
-          if (p.minMs < rawMinMs) rawMinMs = p.minMs
-          if (p.maxMs > rawMaxMs) rawMaxMs = p.maxMs
+          lowVals.push(p.p25Ms)
+          highVals.push(Math.max(p.ms, p.p75Ms))
         }
       }
       return { series: s, pts: inView, style }
     })
 
-    const { minMs, maxMs, ticks } = niceYAxis(rawMinMs, rawMaxMs)
+    lowVals.sort((a, b) => a - b)
+    highVals.sort((a, b) => a - b)
+    const robustMin = lowVals.length > 0 ? sortedQuantile(lowVals, 0.02) : 0
+    const robustMax = highVals.length > 0 ? sortedQuantile(highVals, 0.98) : 10
+
+    const { minMs, maxMs, ticks } = niceYAxis(robustMin, robustMax)
     const yRange = Math.max(1, maxMs - minMs)
+
+    // Size left margin dynamically from the widest Y-axis label so 4-digit values never clip.
+    const maxLabelPx = ticks.reduce((acc, val) => Math.max(acc, estimateTextPx(`${val} ms`)), 0)
+    const left = Math.max(48, Math.min(72, maxLabelPx + 12))
+    const chartW = Math.max(1, width - left - right)
+
     const x = (ts: number) => left + ((ts - minT) / span) * chartW
     const y = (ms: number) => top + chartH - ((ms - minMs) / yRange) * chartH
 
@@ -340,52 +364,10 @@ function LatencyChart({
 
     const xTicks = buildXAxisTicks(minT, maxT, left, chartW)
 
-    // Outage bands (full loss or >=50% loss) & bottom loss ticks (>0% loss).
-    const slotW = Math.max(2.5, (bucketMs / span) * chartW)
-    const halfSlot = slotW / 2
-    const rawBands: OutageBand[] = []
-    const tickMap = new Map<number, LossTick>()
-
-    for (const { pts } of parsed) {
-      for (const p of pts) {
-        if ((!p.loss && p.lossRate <= 0) || p.ts < minT || p.ts > maxT) continue
-        const cx = x(p.ts)
-        const x1 = Math.max(left, cx - halfSlot)
-        const x2 = Math.min(left + chartW, cx + halfSlot)
-        const full = p.loss || p.lossRate >= 100
-
-        if (full || p.lossRate >= 50) {
-          rawBands.push({ x1, x2: Math.max(x1 + 3, x2), full })
-        }
-
-        const key = Math.round(cx / Math.max(2, slotW * 0.75))
-        const prev = tickMap.get(key)
-        if (!prev || p.lossRate > prev.lossRate) {
-          tickMap.set(key, {
-            x: x1,
-            w: Math.max(2.5, x2 - x1),
-            lossRate: p.lossRate,
-            full,
-          })
-        }
-      }
-    }
-
-    rawBands.sort((a, b) => a.x1 - b.x1)
-    const outageBands: OutageBand[] = []
-    for (const b of rawBands) {
-      const last = outageBands[outageBands.length - 1]
-      if (last && b.x1 <= last.x2 + 1.5 && last.full === b.full) {
-        last.x2 = Math.max(last.x2, b.x2)
-      } else {
-        outageBands.push({ ...b })
-      }
-    }
-
-    const lossTicks = Array.from(tickMap.values()).sort((a, b) => a.x - b.x)
-
     return {
       parsed,
+      left,
+      chartW,
       minT,
       maxT,
       span,
@@ -396,10 +378,11 @@ function LatencyChart({
       y,
       gridLines,
       xTicks,
-      outageBands,
-      lossTicks,
     }
-  }, [visibleSeries, series, windowStartMs, windowEndMs, bucketSec, zoomWindow, chartW, chartH, left, top])
+  }, [visibleSeries, series, windowStartMs, windowEndMs, bucketSec, zoomWindow, width, chartH, right, top])
+
+  const left = geom.left
+  const chartW = geom.chartW
 
   const hasAnyPoints = geom.parsed.some((p) => p.pts.length > 0)
 
@@ -472,10 +455,15 @@ function LatencyChart({
   }
 
   const hoverX = hoverTime !== null ? geom.x(hoverTime) : 0
-  const hasDetailInTooltip = hoveredRows.some(
-    (r) => r.pt && !r.pt.loss && (r.pt.lossRate > 0 || r.pt.maxMs - r.pt.minMs >= 1),
-  )
-  const tooltipW = Math.min(hasDetailInTooltip ? 242 : 190, Math.max(136, width - 12))
+  const maxRowTextPx = hoveredRows.reduce((maxPx, { s, pt }) => {
+    const valStr = !pt
+      ? '—'
+      : pt.loss
+        ? '断线'
+        : `${formatMs(pt.ms)}${pt.maxMs - pt.minMs >= 1 ? ` (${Math.round(pt.minMs)}–${Math.round(pt.maxMs)})` : ''}${pt.lossRate > 0 ? ` · 丢包 ${formatLossRate(pt.lossRate)}` : ''}`
+    return Math.max(maxPx, estimateTextPx(`${s.name}：${valStr}`))
+  }, 100)
+  const tooltipW = Math.min(Math.max(150, maxRowTextPx + 34), Math.max(136, width - 8))
   const tooltipH = 26 + hoveredRows.length * 20
   const tooltipX = hoverX + 12 + tooltipW <= width - 4 ? hoverX + 12 : Math.max(4, hoverX - tooltipW - 12)
   const tooltipY = top + 4
@@ -546,51 +534,50 @@ function LatencyChart({
         ))}
 
         <g clipPath={`url(#${gradPrefix}-clip)`}>
-          {/* Outage bands (full outage or >=50% packet loss) */}
-          {geom.outageBands.map((b, idx) => (
-            <rect
-              key={idx}
-              x={b.x1}
-              y={top}
-              width={Math.max(3, b.x2 - b.x1)}
-              height={chartH}
-              className={`sh-lat-outage-band${b.full ? '' : ' is-partial'}`}
-            />
-          ))}
-
-          {/* Bottom packet loss micro-bars */}
-          {geom.lossTicks.map((t, idx) => {
-            const barH = t.full ? 12 : Math.max(4, Math.round((t.lossRate / 100) * 11))
-            return (
-              <rect
-                key={idx}
-                x={t.x}
-                y={baselineY - barH}
-                width={t.w}
-                height={barH}
-                rx={1}
-                className={`sh-lat-loss-tick${t.full ? ' is-full' : ''}`}
-              />
-            )
-          })}
-
-          {/* SmokePing-style dual-layer jitter bands + crisp median polylines */}
+          {/* SmokePing-style dual-layer jitter bands + median polylines + dashed outage bridges */}
           {geom.parsed.map(({ series: s, pts, style }) => {
             const gapLimit = Math.max(geom.bucketMs * 3, (s.interval_sec || 60) * 3500)
+            const clampY = (ms: number) => Math.max(top, Math.min(baselineY, geom.y(ms)))
             const segments: ParsedPoint[][] = []
+            const bridges: OutageBridge[] = []
             let current: ParsedPoint[] = []
             let prevTs = -Infinity
+            let lossRunStartTs: number | null = null
+            let lossRunEndTs: number | null = null
+            let lastOkPoint: ParsedPoint | null = null
 
             for (const p of pts) {
               if (p.loss) {
                 if (current.length > 0) {
+                  lastOkPoint = current[current.length - 1]
                   segments.push(current)
                   current = []
                 }
+                if (lossRunStartTs === null) lossRunStartTs = p.ts
+                lossRunEndTs = p.ts
                 prevTs = p.ts
                 continue
               }
-              if (current.length > 0 && p.ts - prevTs > gapLimit) {
+              if (lossRunStartTs !== null) {
+                if (lastOkPoint) {
+                  bridges.push({
+                    x1: geom.x(lastOkPoint.ts),
+                    y1: clampY(lastOkPoint.ms),
+                    x2: geom.x(p.ts),
+                    y2: clampY(p.ms),
+                  })
+                } else {
+                  bridges.push({
+                    x1: geom.x(lossRunStartTs),
+                    y1: clampY(p.ms),
+                    x2: geom.x(p.ts),
+                    y2: clampY(p.ms),
+                  })
+                }
+                lossRunStartTs = null
+                lossRunEndTs = null
+              } else if (current.length > 0 && p.ts - prevTs > gapLimit) {
+                lastOkPoint = current[current.length - 1]
                 segments.push(current)
                 current = []
               }
@@ -598,27 +585,53 @@ function LatencyChart({
               prevTs = p.ts
             }
             if (current.length > 0) segments.push(current)
+            // Handle ongoing trailing outage or 100%-loss series.
+            if (lossRunStartTs !== null && lossRunEndTs !== null) {
+              if (lastOkPoint) {
+                bridges.push({
+                  x1: geom.x(lastOkPoint.ts),
+                  y1: clampY(lastOkPoint.ms),
+                  x2: geom.x(lossRunEndTs),
+                  y2: clampY(lastOkPoint.ms),
+                })
+              } else {
+                const midY = top + chartH / 2
+                bridges.push({
+                  x1: geom.x(lossRunStartTs),
+                  y1: midY,
+                  x2: Math.max(geom.x(lossRunStartTs) + 6, geom.x(lossRunEndTs)),
+                  y2: midY,
+                })
+              }
+            }
 
             return (
               <g key={s.task_id}>
                 {segments.map((seg, idx) => {
                   if (seg.length === 1) {
-                    return <circle key={idx} cx={geom.x(seg[0].ts)} cy={geom.y(seg[0].ms)} r={1.8} fill={style.color} />
+                    return <circle key={idx} cx={geom.x(seg[0].ts)} cy={clampY(seg[0].ms)} r={1.8} fill={style.color} />
                   }
                   const hasSmoke = seg.some((p) => p.maxMs - p.minMs >= 0.5)
-                  const linePts = seg.map((p) => `${geom.x(p.ts).toFixed(1)},${geom.y(p.ms).toFixed(1)}`).join(' ')
+                  const linePts = seg.map((p) => `${geom.x(p.ts).toFixed(1)},${clampY(p.ms).toFixed(1)}`).join(' ')
+                  // Clamp outer smoke envelope to non-outlier bounds so rare 1s TCP SYN
+                  // retransmit spikes do not paint a solid curtain across the plot.
+                  const outerSeg = seg.map((p) => ({
+                    ...p,
+                    maxMs: p.maxMs > geom.maxMs ? p.p75Ms : p.maxMs,
+                    minMs: p.minMs < geom.minMs ? p.p25Ms : p.minMs,
+                  }))
                   return (
                     <g key={idx}>
                       {hasSmoke ? (
                         <>
                           <path
-                            d={buildRibbonPath(seg, geom.x, geom.y, 'maxMs', 'minMs')}
+                            d={buildRibbonPath(outerSeg, geom.x, clampY, 'maxMs', 'minMs')}
                             fill={style.color}
                             fillOpacity={isSingleSeries ? 0.14 : 0.09}
                             className="sh-lat-smoke-outer"
                           />
                           <path
-                            d={buildRibbonPath(seg, geom.x, geom.y, 'p75Ms', 'p25Ms')}
+                            d={buildRibbonPath(seg, geom.x, clampY, 'p75Ms', 'p25Ms')}
                             fill={style.color}
                             fillOpacity={isSingleSeries ? 0.24 : 0.16}
                             className="sh-lat-smoke-inner"
@@ -626,7 +639,7 @@ function LatencyChart({
                         </>
                       ) : (
                         <path
-                          d={`M${geom.x(seg[0].ts).toFixed(1)},${baselineY.toFixed(1)} L${seg.map((p) => `${geom.x(p.ts).toFixed(1)},${geom.y(p.ms).toFixed(1)}`).join(' L')} L${geom.x(seg[seg.length - 1].ts).toFixed(1)},${baselineY.toFixed(1)} Z`}
+                          d={`M${geom.x(seg[0].ts).toFixed(1)},${baselineY.toFixed(1)} L${seg.map((p) => `${geom.x(p.ts).toFixed(1)},${clampY(p.ms).toFixed(1)}`).join(' L')} L${geom.x(seg[seg.length - 1].ts).toFixed(1)},${baselineY.toFixed(1)} Z`}
                           fill={`url(#${gradPrefix}-g-${s.task_id})`}
                         />
                       )}
@@ -641,6 +654,34 @@ function LatencyChart({
                     </g>
                   )
                 })}
+
+                {/* Dashed red bridges & endpoint dots across full-loss outages */}
+                {bridges.map((b, idx) => (
+                  <g key={`b-${idx}`}>
+                    <line
+                      x1={b.x1}
+                      y1={b.y1}
+                      x2={b.x2}
+                      y2={b.y2}
+                      className="sh-lat-outage-bridge"
+                    />
+                    <circle cx={b.x1} cy={b.y1} r={2.6} className="sh-lat-outage-dot" />
+                    <circle cx={b.x2} cy={b.y2} r={2.6} className="sh-lat-outage-dot" />
+                  </g>
+                ))}
+
+                {/* Subtle amber micro-dots on the curve for partial packet loss */}
+                {pts.map((p, idx) =>
+                  !p.loss && p.lossRate > 0 ? (
+                    <circle
+                      key={`pl-${idx}`}
+                      cx={geom.x(p.ts)}
+                      cy={clampY(p.ms)}
+                      r={2.1}
+                      className="sh-lat-partial-dot"
+                    />
+                  ) : null,
+                )}
               </g>
             )
           })}
@@ -681,7 +722,7 @@ function LatencyChart({
                 <circle
                   key={s.task_id}
                   cx={geom.x(pt.ts)}
-                  cy={geom.y(pt.ms)}
+                  cy={Math.max(top, Math.min(baselineY, geom.y(pt.ms)))}
                   r={3.2}
                   fill={style.color}
                   stroke="var(--console-container)"

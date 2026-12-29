@@ -445,19 +445,18 @@
   stroke: var(--console-border);
   opacity: 0.85;
 }
-.sh-lat-outage-band {
+.sh-lat-outage-bridge {
+  stroke: var(--console-error);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+  opacity: 0.78;
+}
+.sh-lat-outage-dot {
   fill: var(--console-error);
-  opacity: 0.14;
 }
-.sh-lat-outage-band.is-partial {
-  opacity: 0.08;
-}
-.sh-lat-loss-tick {
-  fill: var(--console-error);
-  opacity: 0.72;
-}
-.sh-lat-loss-tick.is-full {
-  opacity: 0.92;
+.sh-lat-partial-dot {
+  fill: var(--console-warning);
+  opacity: 0.88;
 }
 .sh-lat-tooltip-loss {
   fill: var(--console-error);

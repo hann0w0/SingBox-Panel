@@ -913,7 +913,7 @@ export default function LatencyCard({
               const style = LINE_PALETTE[idx % LINE_PALETTE.length]
               const hidden = hiddenTaskIds.has(s.task_id)
               const isDown = s.sample_count > 0 && s.latest_ms < 0
-              const displayMs = isDown ? -1 : (s.latest_ms >= 0 ? s.latest_ms : s.avg_ms)
+              const displayMs = isDown ? -1 : (s.avg_ms > 0 ? s.avg_ms : s.latest_ms)
               const detailTitle = s.avg_ms > 0
                 ? `${s.name} (${s.type.toUpperCase()} · ${s.target})\n最新 ${formatMs(s.latest_ms)} · 均值 ${formatMs(s.avg_ms)} · 最小 ${formatMs(s.min_ms)} · 最大 ${formatMs(s.max_ms)} · 丢包 ${s.loss_rate.toFixed(1)}%`
                 : `${s.name} (${s.type.toUpperCase()} · ${s.target})`

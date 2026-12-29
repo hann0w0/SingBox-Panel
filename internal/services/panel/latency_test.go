@@ -83,14 +83,14 @@ func TestDownsampleLatencyPointsPreservesOutagesAndPartialLoss(t *testing.T) {
 	until := time.Date(2026, 12, 29, 14, 25, 0, 0, time.UTC)
 	since := until.Add(-24 * time.Hour)
 
-	// 1440 1-minute samples across 24h (720 buckets = 2 min/bucket):
-	// - minute 600 (1 of 2 samples in bucket): partial loss (50%)
-	// - last 5 minutes (1435..1439): full outage right at the trailing edge
+	// 1440 1-minute samples across 24h (180 buckets = 8 min/bucket):
+	// - minutes 600..601 (2 of 8 samples in bucket): partial loss (25%)
+	// - last 8 minutes (1432..1439): full outage right at the trailing edge
 	records := make([]model.LatencyRecord, 0, 1440)
 	for i := 0; i < 1440; i++ {
 		ts := since.Add(time.Duration(i)*time.Minute + 30*time.Second)
-		loss := i == 600 || i >= 1435
-		ms := 150.0
+		loss := (i >= 600 && i <= 601) || i >= 1432
+		ms := 146.0 + float64(i%8)*2 // jitter 146..160 ms within each 8-min bucket
 		if loss {
 			ms = -1
 		}
@@ -106,15 +106,18 @@ func TestDownsampleLatencyPointsPreservesOutagesAndPartialLoss(t *testing.T) {
 		t.Fatalf("expected %d buckets, got %d", maxLatencyPoints, len(pts))
 	}
 
+	// Verify smoke quantiles on a normal bucket.
+	first := pts[0]
+	if first.MinMs != 146 || first.MaxMs != 160 || first.P25Ms >= first.P75Ms || first.LatencyMs != 153 {
+		t.Fatalf("unexpected smoke quantiles on first bucket: %+v", first)
+	}
+
 	var partialFound bool
 	for _, p := range pts {
 		if !p.Loss && p.LossRate > 0 {
 			partialFound = true
-			if p.LossRate != 50 {
-				t.Fatalf("expected partial bucket loss_rate=50, got %+v", p)
-			}
-			if p.LatencyMs != 150 {
-				t.Fatalf("expected partial bucket avg latency=150, got %+v", p)
+			if p.LossRate != 25 {
+				t.Fatalf("expected partial bucket loss_rate=25, got %+v", p)
 			}
 		}
 	}
@@ -124,7 +127,7 @@ func TestDownsampleLatencyPointsPreservesOutagesAndPartialLoss(t *testing.T) {
 
 	last := pts[len(pts)-1]
 	if !last.Loss || last.LossRate != 100 || last.LatencyMs != -1 {
-		t.Fatalf("expected trailing 5-minute outage to produce full loss bucket, got %+v", last)
+		t.Fatalf("expected trailing outage to produce full loss bucket, got %+v", last)
 	}
 	expectedLastTime := records[len(records)-1].SampledAt.UTC()
 	if !last.Time.Equal(expectedLastTime) {

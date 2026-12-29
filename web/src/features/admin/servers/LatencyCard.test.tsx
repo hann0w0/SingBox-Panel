@@ -29,7 +29,7 @@ it('renders dynamic y-axis, midnight date tick, outage bands, and live SSE updat
     range: '24h',
     window_start: new Date(start).toISOString(),
     window_end: new Date(end).toISOString(),
-    bucket_sec: 120,
+    bucket_sec: 480,
     series: [
       {
         task_id: 1,
@@ -44,9 +44,10 @@ it('renders dynamic y-axis, midnight date tick, outage bands, and live SSE updat
         loss_rate: 0.6,
         sample_count: 1440,
         points: [
-          { time: new Date(start + 600_000).toISOString(), latency_ms: 158, loss: false, loss_rate: 0 },
-          { time: new Date(start + 12 * 3600_000).toISOString(), latency_ms: 162, loss: false, loss_rate: 40 },
-          { time: new Date(end - 60_000).toISOString(), latency_ms: 160, loss: false, loss_rate: 0 },
+          { time: new Date(start + 480_000).toISOString(), latency_ms: 158, min_ms: 152, max_ms: 164, p25_ms: 155, p75_ms: 161, loss: false, loss_rate: 0 },
+          { time: new Date(start + 960_000).toISOString(), latency_ms: 160, min_ms: 154, max_ms: 168, p25_ms: 157, p75_ms: 163, loss: false, loss_rate: 0 },
+          { time: new Date(start + 12 * 3600_000).toISOString(), latency_ms: 162, min_ms: 156, max_ms: 170, p25_ms: 159, p75_ms: 166, loss: false, loss_rate: 40 },
+          { time: new Date(end - 60_000).toISOString(), latency_ms: 160, min_ms: 155, max_ms: 165, p25_ms: 158, p75_ms: 162, loss: false, loss_rate: 0 },
         ],
       },
     ],
@@ -75,8 +76,10 @@ it('renders dynamic y-axis, midnight date tick, outage bands, and live SSE updat
   // Midnight tick on 24h view renders MM/DD (12/29) instead of 00:00.
   expect(axisLabels).toContain('12/29')
 
-  // Partial loss renders a bottom loss tick.
+  // Partial loss renders a bottom loss tick and dual-layer smoke bands render.
   expect(container.querySelectorAll('.sh-lat-loss-tick').length).toBe(1)
+  expect(container.querySelectorAll('.sh-lat-smoke-outer').length).toBeGreaterThanOrEqual(1)
+  expect(container.querySelectorAll('.sh-lat-smoke-inner').length).toBeGreaterThanOrEqual(1)
 
   // Live SSE report from agent immediately switches the chip to "断线" and adds an outage band.
   const liveEvt: LiveLatencyEvent = {

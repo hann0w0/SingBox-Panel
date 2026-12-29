@@ -238,6 +238,10 @@ export interface NotificationSettings {
 export interface LatencyPoint {
   time: string
   latency_ms: number
+  min_ms?: number
+  max_ms?: number
+  p25_ms?: number
+  p75_ms?: number
   loss: boolean
   loss_rate?: number
 }

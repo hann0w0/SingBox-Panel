@@ -177,8 +177,24 @@ function buildXAxisTicks(
 interface ParsedPoint {
   ts: number
   ms: number
+  minMs: number
+  maxMs: number
+  p25Ms: number
+  p75Ms: number
   loss: boolean
   lossRate: number
+}
+
+function buildRibbonPath(
+  seg: ParsedPoint[],
+  xOf: (ts: number) => number,
+  yOf: (ms: number) => number,
+  upper: 'maxMs' | 'p75Ms',
+  lower: 'minMs' | 'p25Ms',
+): string {
+  const topPts = seg.map((p) => `${xOf(p.ts).toFixed(1)},${yOf(p[upper]).toFixed(1)}`)
+  const botPts = [...seg].reverse().map((p) => `${xOf(p.ts).toFixed(1)},${yOf(p[lower]).toFixed(1)}`)
+  return `M${topPts[0]} L${topPts.slice(1).join(' L')} L${botPts.join(' L')} Z`
 }
 
 interface OutageBand {
@@ -239,9 +255,18 @@ function LatencyChart({
         .map((p) => {
           const isLoss = p.loss || p.latency_ms < 0
           const rate = typeof p.loss_rate === 'number' ? p.loss_rate : (isLoss ? 100 : 0)
+          const ms = isLoss ? -1 : p.latency_ms
+          const minMs = isLoss ? -1 : (typeof p.min_ms === 'number' && p.min_ms >= 0 ? p.min_ms : ms)
+          const maxMs = isLoss ? -1 : (typeof p.max_ms === 'number' && p.max_ms >= 0 ? p.max_ms : ms)
+          const p25Ms = isLoss ? -1 : (typeof p.p25_ms === 'number' && p.p25_ms >= 0 ? p.p25_ms : minMs)
+          const p75Ms = isLoss ? -1 : (typeof p.p75_ms === 'number' && p.p75_ms >= 0 ? p.p75_ms : maxMs)
           return {
             ts: Date.parse(p.time),
-            ms: isLoss ? -1 : p.latency_ms,
+            ms,
+            minMs,
+            maxMs,
+            p25Ms,
+            p75Ms,
             loss: isLoss,
             lossRate: rate,
           }
@@ -282,7 +307,7 @@ function LatencyChart({
     if (maxT <= minT) maxT = minT + 60_000
 
     const span = maxT - minT
-    const defaultBucketMs = Math.max(60_000, span / 720)
+    const defaultBucketMs = Math.max(60_000, span / 180)
     const bucketMs = bucketSec && bucketSec > 0 ? bucketSec * 1000 : defaultBucketMs
 
     // Filter points to visible window (with 1-bucket margin so edges connect cleanly)
@@ -295,8 +320,8 @@ function LatencyChart({
         : pts
       for (const p of inView) {
         if (!p.loss && p.ms >= 0) {
-          if (p.ms < rawMinMs) rawMinMs = p.ms
-          if (p.ms > rawMaxMs) rawMaxMs = p.ms
+          if (p.minMs < rawMinMs) rawMinMs = p.minMs
+          if (p.maxMs > rawMaxMs) rawMaxMs = p.maxMs
         }
       }
       return { series: s, pts: inView, style }
@@ -447,12 +472,15 @@ function LatencyChart({
   }
 
   const hoverX = hoverTime !== null ? geom.x(hoverTime) : 0
-  const hasPartialInTooltip = hoveredRows.some((r) => r.pt && !r.pt.loss && r.pt.lossRate > 0)
-  const tooltipW = Math.min(hasPartialInTooltip ? 228 : 190, Math.max(136, width - 12))
+  const hasDetailInTooltip = hoveredRows.some(
+    (r) => r.pt && !r.pt.loss && (r.pt.lossRate > 0 || r.pt.maxMs - r.pt.minMs >= 1),
+  )
+  const tooltipW = Math.min(hasDetailInTooltip ? 242 : 190, Math.max(136, width - 12))
   const tooltipH = 26 + hoveredRows.length * 20
   const tooltipX = hoverX + 12 + tooltipW <= width - 4 ? hoverX + 12 : Math.max(4, hoverX - tooltipW - 12)
   const tooltipY = top + 4
   const baselineY = top + chartH
+  const isSingleSeries = geom.parsed.length === 1
 
   return (
     <div className="tr-chart sh-lat-chart" ref={containerRef}>
@@ -546,11 +574,11 @@ function LatencyChart({
             )
           })}
 
-          {/* Crisp thin latency waveforms with subtle gradient fill */}
+          {/* SmokePing-style dual-layer jitter bands + crisp median polylines */}
           {geom.parsed.map(({ series: s, pts, style }) => {
             const gapLimit = Math.max(geom.bucketMs * 3, (s.interval_sec || 60) * 3500)
-            const segments: { x: number; y: number }[][] = []
-            let current: { x: number; y: number }[] = []
+            const segments: ParsedPoint[][] = []
+            let current: ParsedPoint[] = []
             let prevTs = -Infinity
 
             for (const p of pts) {
@@ -566,7 +594,7 @@ function LatencyChart({
                 segments.push(current)
                 current = []
               }
-              current.push({ x: geom.x(p.ts), y: geom.y(p.ms) })
+              current.push(p)
               prevTs = p.ts
             }
             if (current.length > 0) segments.push(current)
@@ -575,18 +603,38 @@ function LatencyChart({
               <g key={s.task_id}>
                 {segments.map((seg, idx) => {
                   if (seg.length === 1) {
-                    return <circle key={idx} cx={seg[0].x} cy={seg[0].y} r={1.6} fill={style.color} />
+                    return <circle key={idx} cx={geom.x(seg[0].ts)} cy={geom.y(seg[0].ms)} r={1.8} fill={style.color} />
                   }
-                  const linePts = seg.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ')
-                  const areaPath = `M${seg[0].x.toFixed(1)},${baselineY.toFixed(1)} L${seg.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' L')} L${seg[seg.length - 1].x.toFixed(1)},${baselineY.toFixed(1)} Z`
+                  const hasSmoke = seg.some((p) => p.maxMs - p.minMs >= 0.5)
+                  const linePts = seg.map((p) => `${geom.x(p.ts).toFixed(1)},${geom.y(p.ms).toFixed(1)}`).join(' ')
                   return (
                     <g key={idx}>
-                      <path d={areaPath} fill={`url(#${gradPrefix}-g-${s.task_id})`} />
+                      {hasSmoke ? (
+                        <>
+                          <path
+                            d={buildRibbonPath(seg, geom.x, geom.y, 'maxMs', 'minMs')}
+                            fill={style.color}
+                            fillOpacity={isSingleSeries ? 0.14 : 0.09}
+                            className="sh-lat-smoke-outer"
+                          />
+                          <path
+                            d={buildRibbonPath(seg, geom.x, geom.y, 'p75Ms', 'p25Ms')}
+                            fill={style.color}
+                            fillOpacity={isSingleSeries ? 0.24 : 0.16}
+                            className="sh-lat-smoke-inner"
+                          />
+                        </>
+                      ) : (
+                        <path
+                          d={`M${geom.x(seg[0].ts).toFixed(1)},${baselineY.toFixed(1)} L${seg.map((p) => `${geom.x(p.ts).toFixed(1)},${geom.y(p.ms).toFixed(1)}`).join(' L')} L${geom.x(seg[seg.length - 1].ts).toFixed(1)},${baselineY.toFixed(1)} Z`}
+                          fill={`url(#${gradPrefix}-g-${s.task_id})`}
+                        />
+                      )}
                       <polyline
                         points={linePts}
                         fill="none"
                         stroke={style.color}
-                        strokeWidth={1.35}
+                        strokeWidth={isSingleSeries ? 1.7 : 1.45}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -659,13 +707,14 @@ function LatencyChart({
                     '—'
                   ) : pt.loss ? (
                     <tspan className="sh-lat-tooltip-loss">断线</tspan>
-                  ) : pt.lossRate > 0 ? (
+                  ) : (
                     <>
                       {formatMs(pt.ms)}
-                      <tspan className="sh-lat-tooltip-loss"> · 丢包 {formatLossRate(pt.lossRate)}</tspan>
+                      {pt.maxMs - pt.minMs >= 1 && ` (${Math.round(pt.minMs)}–${Math.round(pt.maxMs)})`}
+                      {pt.lossRate > 0 && (
+                        <tspan className="sh-lat-tooltip-loss"> · 丢包 {formatLossRate(pt.lossRate)}</tspan>
+                      )}
                     </>
-                  ) : (
-                    formatMs(pt.ms)
                   )}
                 </text>
               </g>

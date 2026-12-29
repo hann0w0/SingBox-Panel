@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 const (
 	latencyRetention      = 31 * 24 * time.Hour
 	maxLatencyQueryRows   = 50000
-	maxLatencyPoints      = 720
+	maxLatencyPoints      = 180
 	hostMonitorSettingKey = "host_monitor_enabled"
 )
 
@@ -337,8 +338,33 @@ func (a *App) deleteLatencyTask(c *gin.Context) {
 type latencyPoint struct {
 	Time      time.Time `json:"time"`
 	LatencyMs float64   `json:"latency_ms"`
+	MinMs     float64   `json:"min_ms,omitempty"`
+	MaxMs     float64   `json:"max_ms,omitempty"`
+	P25Ms     float64   `json:"p25_ms,omitempty"`
+	P75Ms     float64   `json:"p75_ms,omitempty"`
 	Loss      bool      `json:"loss"`
 	LossRate  float64   `json:"loss_rate,omitempty"`
+}
+
+func round1(v float64) float64 {
+	return math.Round(v*10) / 10
+}
+
+func sortedPercentile(sorted []float64, q float64) float64 {
+	if len(sorted) == 0 {
+		return -1
+	}
+	if len(sorted) == 1 {
+		return sorted[0]
+	}
+	pos := q * float64(len(sorted)-1)
+	lo := int(math.Floor(pos))
+	hi := int(math.Ceil(pos))
+	if lo == hi {
+		return sorted[lo]
+	}
+	frac := pos - float64(lo)
+	return sorted[lo] + (sorted[hi]-sorted[lo])*frac
 }
 
 type latencySeries struct {
@@ -395,8 +421,7 @@ func downsampleLatencyPoints(records []model.LatencyRecord, since, until time.Ti
 	}
 
 	type bucket struct {
-		okSum     float64
-		okCount   int
+		okValues  []float64
 		lossCount int
 		lastTime  time.Time
 	}
@@ -414,8 +439,7 @@ func downsampleLatencyPoints(records []model.LatencyRecord, since, until time.Ti
 		if r.Loss || r.LatencyMs < 0 {
 			b.lossCount++
 		} else {
-			b.okSum += r.LatencyMs
-			b.okCount++
+			b.okValues = append(b.okValues, r.LatencyMs)
 		}
 		if ts.After(b.lastTime) {
 			b.lastTime = ts
@@ -428,7 +452,7 @@ func downsampleLatencyPoints(records []model.LatencyRecord, since, until time.Ti
 	out := make([]latencyPoint, 0, maxPoints)
 	for i := range buckets {
 		b := &buckets[i]
-		total := b.okCount + b.lossCount
+		total := len(b.okValues) + b.lossCount
 		if total == 0 {
 			continue
 		}
@@ -439,7 +463,7 @@ func downsampleLatencyPoints(records []model.LatencyRecord, since, until time.Ti
 			ts = until
 		}
 		lossRate := math.Round(float64(b.lossCount)*1000/float64(total)) / 10
-		if b.okCount == 0 {
+		if len(b.okValues) == 0 {
 			out = append(out, latencyPoint{
 				Time:      ts,
 				LatencyMs: -1,
@@ -447,9 +471,14 @@ func downsampleLatencyPoints(records []model.LatencyRecord, since, until time.Ti
 				LossRate:  100,
 			})
 		} else {
+			slices.Sort(b.okValues)
 			out = append(out, latencyPoint{
 				Time:      ts,
-				LatencyMs: math.Round(b.okSum/float64(b.okCount)*10) / 10,
+				LatencyMs: round1(sortedPercentile(b.okValues, 0.5)),
+				MinMs:     round1(b.okValues[0]),
+				MaxMs:     round1(b.okValues[len(b.okValues)-1]),
+				P25Ms:     round1(sortedPercentile(b.okValues, 0.25)),
+				P75Ms:     round1(sortedPercentile(b.okValues, 0.75)),
 				Loss:      false,
 				LossRate:  lossRate,
 			})

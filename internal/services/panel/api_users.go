@@ -661,7 +661,7 @@ func (a *App) listUsers(c *gin.Context) {
 	}
 	a.flushTraffic()
 	now := time.Now()
-	traffic30d, err := userTrafficTotalsSince(a.db, now.Add(-30*24*time.Hour))
+	traffic30d, err := userTrafficTotalsSince(a.db, now.Add(-30*24*time.Hour), a.location())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -812,6 +812,9 @@ func (a *App) createUser(c *gin.Context) {
 		if err := tx.Create(u).Error; err != nil {
 			return err
 		}
+		if err := syncUserAccessGrants(tx, u); err != nil {
+			return err
+		}
 		return queueProxyAccessSync(tx, u.ServerIDs)
 	}); err != nil {
 		if duplicateDatabaseError(err) {
@@ -916,12 +919,33 @@ func (a *App) updateUser(c *gin.Context) {
 		accessChanged = true
 	}
 
-	// Validate the assigned node lists the same way updateUserAccess does, so an
-	// API client passing a stale/nonexistent ID gets a clear 400 instead of a
-	// silently dropped assignment.
-	if err := a.validateUserNodeIDs(&u); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+	// Reconcile partial server_ids / inbound_ids updates so revoking a server
+	// also drops its explicit inbounds, and sending only inbound_ids derives
+	// ServerIDs from those inbounds rather than keeping stale server grants.
+	if accessChanged {
+		if req.ServerIDs != nil && req.InboundIDs == nil && len(u.InboundIDs) > 0 {
+			if len(u.ServerIDs) == 0 {
+				u.InboundIDs = []uint{}
+			} else {
+				var kept []uint
+				if err := a.db.Model(&model.Inbound{}).
+					Where("id IN ? AND server_id IN ?", u.InboundIDs, u.ServerIDs).
+					Pluck("id", &kept).Error; err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					return
+				}
+				u.InboundIDs = normalizedIDs(kept)
+			}
+		} else if req.InboundIDs != nil && req.ServerIDs == nil && len(u.InboundIDs) > 0 {
+			u.ServerIDs = []uint{}
+		}
+		// Validate the assigned node lists the same way updateUserAccess does, so an
+		// API client passing a stale/nonexistent ID gets a clear 400 instead of a
+		// silently dropped assignment.
+		if err := a.validateUserNodeIDs(&u); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	if req.ExpireAt != nil {
 		nextExpireAt := unixToTime(req.ExpireAt)
@@ -1231,6 +1255,9 @@ func (a *App) deleteUser(c *gin.Context) {
 			}
 		}
 		if err := tx.Delete(&model.User{}, id).Error; err != nil {
+			return err
+		}
+		if err := deleteUserAccessGrants(tx, id); err != nil {
 			return err
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&model.UserNodeOrder{}).Error; err != nil {

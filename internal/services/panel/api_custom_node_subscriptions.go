@@ -220,6 +220,11 @@ func (a *App) deleteCustomNodeSubscription(c *gin.Context) {
 		if err := tx.Where("subscription_id = ?", id).Delete(&model.CustomNode{}).Error; err != nil {
 			return err
 		}
+		if len(nodeIDs) > 0 {
+			if err := tx.Where("custom_node_id IN ?", nodeIDs).Delete(&model.UserCustomNodeGrant{}).Error; err != nil {
+				return err
+			}
+		}
 		if err := deleteUserNodeOrderRefs(tx, userNodeTypeCustom, nodeIDs); err != nil {
 			return err
 		}

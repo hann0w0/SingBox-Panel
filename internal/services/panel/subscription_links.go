@@ -2,6 +2,7 @@ package panel
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
@@ -63,14 +64,24 @@ func (a *App) writeSingbox(c *gin.Context, nodes []node) {
 			"auto_detect_interface": true,
 		},
 	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		log.Printf("subscription: marshal sing-box config: %v", err)
+		c.String(http.StatusServiceUnavailable, "subscription temporarily unavailable")
+		return
+	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
 func (a *App) writeClash(c *gin.Context, nodes []node) {
 	proxies, _ := clashProxies(nodes)
 	// Only the proxies array: rules/groups belong to the user's own config.
-	data, _ := marshalClashProxiesYAML(proxies)
+	data, err := marshalClashProxiesYAML(proxies)
+	if err != nil {
+		log.Printf("subscription: marshal clash YAML: %v", err)
+		c.String(http.StatusServiceUnavailable, "subscription temporarily unavailable")
+		return
+	}
 	c.Data(http.StatusOK, "text/yaml; charset=utf-8", data)
 }
 
@@ -79,7 +90,12 @@ func (a *App) writeClash(c *gin.Context, nodes []node) {
 // portable share URI. Keep this format separate from the default URI output.
 func (a *App) writeShadowrocket(c *gin.Context, nodes []node) {
 	proxies, _ := shadowrocketProxies(nodes)
-	data, _ := marshalClashProxiesYAML(proxies)
+	data, err := marshalClashProxiesYAML(proxies)
+	if err != nil {
+		log.Printf("subscription: marshal shadowrocket YAML: %v", err)
+		c.String(http.StatusServiceUnavailable, "subscription temporarily unavailable")
+		return
+	}
 	c.Data(http.StatusOK, "text/yaml; charset=utf-8", data)
 }
 

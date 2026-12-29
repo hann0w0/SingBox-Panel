@@ -63,6 +63,9 @@ func validateCustomNode(req *customNodeReq) (parsedName string, err error) {
 		if perr != nil {
 			return "", errors.New("链接解析失败: " + perr.Error())
 		}
+		if _, addrErr := normalizeNodeAddress(cn.Server); addrErr != nil {
+			return "", errors.New("链接节点地址无效: " + addrErr.Error())
+		}
 		if err := cn.Settings.ValidateClientOutbound(cn.Type); err != nil {
 			return "", errors.New("链接参数无效: " + err.Error())
 		}
@@ -232,6 +235,14 @@ func (a *App) createCustomNode(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	if excluded := req.ExcludedUserIDs; rejectTooManyIDs(c, req.UserIDs, func() []uint {
+		if excluded != nil {
+			return *excluded
+		}
+		return nil
+	}()) {
+		return
+	}
 	parsedName, err := validateCustomNode(&req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -275,7 +286,10 @@ func (a *App) createCustomNode(c *gin.Context) {
 		if err := validateCustomNodeAudience(tx, node.UserIDs, node.ExcludedUserIDs); err != nil {
 			return err
 		}
-		return tx.Create(node).Error
+		if err := tx.Create(node).Error; err != nil {
+			return err
+		}
+		return syncCustomNodeGrants(tx, node)
 	}); err != nil {
 		if errors.Is(err, errInvalidCustomNodeAudience) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -381,7 +395,17 @@ func (a *App) updateCustomNode(c *gin.Context) {
 		node.SortOrder = *req.SortOrder
 		columns = append(columns, "SortOrder")
 	}
-	if err := a.db.Model(&model.CustomNode{}).Where("id = ?", node.ID).Select(columns).Updates(&node).Error; err != nil {
+	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.CustomNode{}).Where("id = ?", node.ID).Select(columns).Updates(&node).Error; err != nil {
+			return err
+		}
+		if audienceProvided {
+			if err := syncCustomNodeGrants(tx, &node); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -459,18 +483,20 @@ func (a *App) deleteCustomNode(c *gin.Context) {
 	defer unlock()
 	unlockAudience := a.subscriptionManager().lockAudience()
 	defer unlockAudience()
-	if n, err := a.outboundSourceReferenceCount(a.db, model.OutboundSourceCustomNode, id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	} else if n > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "该节点仍被出站引用，请先修改或删除那些出站"})
-		return
-	}
+	var errCustomNodeReferenced = errors.New("该节点仍被出站引用，请先修改或删除那些出站")
 	err := a.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.First(&node, id).Error; err != nil {
 			return err
 		}
+		if n, err := a.outboundSourceReferenceCount(tx, model.OutboundSourceCustomNode, id); err != nil {
+			return err
+		} else if n > 0 {
+			return errCustomNodeReferenced
+		}
 		if err := tx.Delete(&node).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("custom_node_id = ?", node.ID).Delete(&model.UserCustomNodeGrant{}).Error; err != nil {
 			return err
 		}
 		if err := deleteUserNodeOrderRefs(tx, userNodeTypeCustom, []uint{node.ID}); err != nil {
@@ -491,6 +517,10 @@ func (a *App) deleteCustomNode(c *gin.Context) {
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+		return
+	}
+	if errors.Is(err, errCustomNodeReferenced) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
 	if err != nil {
@@ -524,33 +554,40 @@ func (a *App) batchDeleteCustomNodes(c *gin.Context) {
 	}
 	unlockAudience := a.subscriptionManager().lockAudience()
 	defer unlockAudience()
-	var managed int64
-	if err := a.db.Model(&model.CustomNode{}).Where("id IN ? AND subscription_id IS NOT NULL", ids).Count(&managed).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if managed > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "所选节点包含订阅管理的节点，不能单独删除"})
-		return
-	}
-	var referenced int64
-	if err := a.db.Model(&model.Outbound{}).Where("source_kind = ? AND source_id IN ?", model.OutboundSourceCustomNode, ids).Count(&referenced).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if referenced > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "所选节点仍被出站引用，请先修改或删除那些出站"})
-		return
-	}
-	var deleted int64
+	var (
+		errBatchManaged    = errors.New("所选节点包含订阅管理的节点，不能单独删除")
+		errBatchReferenced = errors.New("所选节点仍被出站引用，请先修改或删除那些出站")
+		deleted            int64
+	)
 	if err := a.db.Transaction(func(tx *gorm.DB) error {
+		var managed int64
+		if err := tx.Model(&model.CustomNode{}).Where("id IN ? AND subscription_id IS NOT NULL", ids).Count(&managed).Error; err != nil {
+			return err
+		}
+		if managed > 0 {
+			return errBatchManaged
+		}
+		var referenced int64
+		if err := tx.Model(&model.Outbound{}).Where("source_kind = ? AND source_id IN ?", model.OutboundSourceCustomNode, ids).Count(&referenced).Error; err != nil {
+			return err
+		}
+		if referenced > 0 {
+			return errBatchReferenced
+		}
 		result := tx.Delete(&model.CustomNode{}, ids)
 		if result.Error != nil {
 			return result.Error
 		}
 		deleted = result.RowsAffected
+		if err := tx.Where("custom_node_id IN ?", ids).Delete(&model.UserCustomNodeGrant{}).Error; err != nil {
+			return err
+		}
 		return deleteUserNodeOrderRefs(tx, userNodeTypeCustom, ids)
 	}); err != nil {
+		if errors.Is(err, errBatchManaged) || errors.Is(err, errBatchReferenced) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

@@ -22,7 +22,10 @@ import (
 // one identity per panel user, so only those are attributed; single-user
 // inbounds stay in their per-port totals.
 
-func queryServerPortUserTotals(db *gorm.DB, serverID uint, start, end time.Time) (map[uint][]trafficPortUser, error) {
+func queryServerPortUserTotals(db *gorm.DB, serverID uint, start, end time.Time, loc *time.Location) (map[uint][]trafficPortUser, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	type aggRow struct {
 		InboundID uint
 		UserID    uint
@@ -32,7 +35,7 @@ func queryServerPortUserTotals(db *gorm.DB, serverID uint, start, end time.Time)
 	var rows []aggRow
 	if err := db.Model(&model.TrafficUserHourly{}).
 		Select("inbound_id, user_id, COALESCE(SUM(upload), 0) AS upload, COALESCE(SUM(download), 0) AS download").
-		Where("server_id = ? AND bucket >= ? AND bucket < ?", serverID, start.UTC().Truncate(time.Hour), end.UTC()).
+		Where("server_id = ? AND bucket >= ? AND bucket < ?", serverID, userTrafficBucket(start, loc), end.UTC()).
 		Group("inbound_id, user_id").
 		Scan(&rows).Error; err != nil {
 		return nil, err
@@ -474,7 +477,10 @@ func (a *App) userTrafficSeries(userID uint, c *gin.Context) (userTrafficSeries,
 }
 
 // userTrafficTotalsSince sums attributed traffic per user since a moment.
-func userTrafficTotalsSince(db *gorm.DB, since time.Time) (map[uint]userBucketValue, error) {
+func userTrafficTotalsSince(db *gorm.DB, since time.Time, loc *time.Location) (map[uint]userBucketValue, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	var rows []struct {
 		UserID   uint `gorm:"column:user_id"`
 		Upload   uint64
@@ -482,7 +488,7 @@ func userTrafficTotalsSince(db *gorm.DB, since time.Time) (map[uint]userBucketVa
 	}
 	if err := db.Model(&model.TrafficUserHourly{}).
 		Select("user_id, SUM(upload) AS upload, SUM(download) AS download").
-		Where("bucket >= ?", since.UTC().Truncate(time.Hour)).
+		Where("bucket >= ?", userTrafficBucket(since, loc)).
 		Group("user_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}

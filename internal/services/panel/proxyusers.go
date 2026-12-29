@@ -90,6 +90,25 @@ func resolveProxyUsersForInbound(
 	if err != nil {
 		return nil, err
 	}
+	return resolveProxyUsersForInboundPrecomputed(db, inbound, settings, users, exceeded, now, preloadedForwards, hasPreloadedForwards, persistIdentities, loc)
+}
+
+func resolveProxyUsersForInboundPrecomputed(
+	db *gorm.DB,
+	inbound *model.Inbound,
+	settings singbox.InboundSettings,
+	users []model.User,
+	exceeded map[uint]bool,
+	now time.Time,
+	preloadedForwards []model.UserForward,
+	hasPreloadedForwards bool,
+	persistIdentities bool,
+	loc *time.Location,
+) ([]singbox.ProxyUser, error) {
+	if !settings.UseMultiUser(string(inbound.Type)) {
+		return nil, nil
+	}
+	var err error
 	identities := make([]singbox.ProxyUser, 0, len(users))
 	trafficIdentities := make([]model.UserTrafficIdentity, 0, len(users))
 	usersByID := make(map[uint]model.User, len(users))

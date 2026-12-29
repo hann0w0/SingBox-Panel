@@ -244,19 +244,57 @@ type hostTrafficResponse struct {
 }
 
 func queryHostTrafficCycleTotals(db *gorm.DB, serverID uint, cycleStart, now time.Time) (upload, download uint64, err error) {
+	startUTC := cycleStart.UTC()
+	nowUTC := now.UTC()
+	hourlyStart := startUTC
+	// For non-whole-hour timezone offsets (e.g. UTC+5:30 / UTC+5:45), the first
+	// partial UTC hour of the billing cycle is not aligned with hourly buckets;
+	// supplement it from minute records before summing whole hourly buckets.
+	if truncated := startUTC.Truncate(time.Hour); !truncated.Equal(startUTC) {
+		nextHour := truncated.Add(time.Hour)
+		partialEnd := nextHour
+		if nowUTC.Before(partialEnd) {
+			partialEnd = nowUTC.Add(time.Minute)
+		}
+		var partial struct {
+			Upload   uint64
+			Download uint64
+		}
+		if err := db.Model(&model.HostTrafficRecord{}).
+			Select("COALESCE(SUM(upload), 0) AS upload, COALESCE(SUM(download), 0) AS download").
+			Where("server_id = ? AND bucket >= ? AND bucket < ?", serverID, startUTC, partialEnd).
+			Scan(&partial).Error; err != nil {
+			return 0, 0, err
+		}
+		upload += partial.Upload
+		download += partial.Download
+		hourlyStart = nextHour
+		if hourlyStart.After(nowUTC) {
+			return upload, download, nil
+		}
+	}
 	var row struct {
 		Upload   uint64
 		Download uint64
 	}
 	err = db.Model(&model.HostTrafficHourly{}).
 		Select("COALESCE(SUM(upload), 0) AS upload, COALESCE(SUM(download), 0) AS download").
-		Where("server_id = ? AND bucket >= ? AND bucket <= ?", serverID, cycleStart.UTC(), now.UTC()).
+		Where("server_id = ? AND bucket >= ? AND bucket <= ?", serverID, hourlyStart, nowUTC).
 		Scan(&row).Error
-	return row.Upload, row.Download, err
+	return upload + row.Upload, download + row.Download, err
 }
 
-func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cfg trafficRangeConfig) ([]trafficPoint, uint64, uint64, uint64, uint64, error) {
-	stepSeconds := int64(cfg.step / time.Second)
+func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cfg trafficRangeConfig, loc *time.Location) ([]trafficPoint, uint64, uint64, uint64, uint64, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	queryStep := cfg.step
+	if cfg.step >= 24*time.Hour && loc != time.UTC {
+		// Keep hourly granularity so Go can group hours into local calendar days
+		// according to the server's configured HostTrafficTimezone.
+		queryStep = time.Hour
+	}
+	stepSeconds := int64(queryStep / time.Second)
 	bucketExpr, err := trafficBucketExpression(db, stepSeconds, 0)
 	if err != nil {
 		return nil, 0, 0, 0, 0, err
@@ -282,25 +320,22 @@ func queryHostTrafficPoints(db *gorm.DB, serverID uint, start, end time.Time, cf
 		Scan(&rows).Error; err != nil {
 		return nil, 0, 0, 0, 0, err
 	}
-	byBucket := make(map[int64]aggRow, len(rows))
+	points := emptyTrafficPointsInLocation(start, end, cfg.step, loc)
 	var totalUp, totalDown, peakUp, peakDown uint64
 	for _, r := range rows {
-		byBucket[r.BucketIndex] = r
+		bucketUnix := r.BucketIndex * stepSeconds
+		idx := trafficPointIndexInLocation(bucketUnix, start, end, cfg.step, points, loc)
+		if idx < 0 {
+			continue
+		}
+		points[idx].Upload += r.Upload
+		points[idx].Download += r.Download
+		points[idx].UploadRate = maxUint64(points[idx].UploadRate, r.UploadRate)
+		points[idx].DownloadRate = maxUint64(points[idx].DownloadRate, r.DownloadRate)
 		totalUp += r.Upload
 		totalDown += r.Download
 		peakUp = maxUint64(peakUp, r.UploadRate)
 		peakDown = maxUint64(peakDown, r.DownloadRate)
-	}
-	points := make([]trafficPoint, 0)
-	for cur := start.UTC(); cur.Before(end.UTC()); cur = cur.Add(cfg.step) {
-		r := byBucket[cur.Unix()/stepSeconds]
-		points = append(points, trafficPoint{
-			Time:         cur,
-			Upload:       r.Upload,
-			Download:     r.Download,
-			UploadRate:   r.UploadRate,
-			DownloadRate: r.DownloadRate,
-		})
 	}
 	return points, totalUp, totalDown, peakUp, peakDown, nil
 }
@@ -340,8 +375,8 @@ func (a *App) buildHostTrafficResponse(server *model.Server, rangeName string, n
 		exceeded = cycleUsed >= server.HostTrafficLimit
 	}
 
-	start, end := trafficWindow(now, cfg, time.UTC)
-	points, totalUp, totalDown, peakUp, peakDown, err := queryHostTrafficPoints(a.db, server.ID, start, end, cfg)
+	start, end := trafficWindow(now, cfg, loc)
+	points, totalUp, totalDown, peakUp, peakDown, err := queryHostTrafficPoints(a.db, server.ID, start, end, cfg, loc)
 	if err != nil {
 		return nil, err
 	}

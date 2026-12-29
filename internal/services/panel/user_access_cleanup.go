@@ -49,6 +49,15 @@ func removeServerUserAssignments(tx *gorm.DB, serverID uint, deletedInboundIDs [
 		if err := tx.Model(user).Select("ServerIDs", "InboundIDs", "UpdatedAt").Updates(user).Error; err != nil {
 			return err
 		}
+		if err := syncUserAccessGrants(tx, user); err != nil {
+			return err
+		}
+	}
+	if err := tx.Where("server_id = ?", serverID).Delete(&model.UserServerGrant{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("server_id = ?", serverID).Delete(&model.UserInboundGrant{}).Error; err != nil {
+		return err
 	}
 	return nil
 }

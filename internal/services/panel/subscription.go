@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -66,15 +67,126 @@ func userActive(u *model.User) bool {
 	return u.Enabled && !u.Expired(time.Now())
 }
 
+const (
+	subRateWindow     = time.Minute
+	subMaxReqPerMin   = 120
+	subMaxMissPerMin  = 30
+	subMaxRateBuckets = 4096
+)
+
+type subscriptionRateLimiter struct {
+	mu      sync.Mutex
+	hits    map[string][]time.Time
+	misses  map[string][]time.Time
+	lastGC  time.Time
+}
+
+func newSubscriptionRateLimiter() *subscriptionRateLimiter {
+	return &subscriptionRateLimiter{
+		hits:   make(map[string][]time.Time),
+		misses: make(map[string][]time.Time),
+	}
+}
+
+func pruneWindowTimes(times []time.Time, cutoff time.Time) []time.Time {
+	keep := times[:0]
+	for _, ts := range times {
+		if ts.After(cutoff) {
+			keep = append(keep, ts)
+		}
+	}
+	return keep
+}
+
+func (l *subscriptionRateLimiter) gcLocked(now, cutoff time.Time) {
+	if !l.lastGC.IsZero() && now.Sub(l.lastGC) < time.Minute && len(l.hits)+len(l.misses) <= subMaxRateBuckets {
+		return
+	}
+	l.lastGC = now
+	for k, v := range l.hits {
+		v = pruneWindowTimes(v, cutoff)
+		if len(v) == 0 {
+			delete(l.hits, k)
+		} else {
+			l.hits[k] = v
+		}
+	}
+	for k, v := range l.misses {
+		v = pruneWindowTimes(v, cutoff)
+		if len(v) == 0 {
+			delete(l.misses, k)
+		} else {
+			l.misses[k] = v
+		}
+	}
+}
+
+func (l *subscriptionRateLimiter) allow(key string, now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-subRateWindow)
+	l.gcLocked(now, cutoff)
+	misses := pruneWindowTimes(l.misses[key], cutoff)
+	if len(misses) == 0 {
+		delete(l.misses, key)
+	} else {
+		l.misses[key] = misses
+	}
+	if len(misses) >= subMaxMissPerMin {
+		return misses[0].Add(subRateWindow).Sub(now)
+	}
+	hits := pruneWindowTimes(l.hits[key], cutoff)
+	if len(hits) >= subMaxReqPerMin {
+		l.hits[key] = hits
+		return hits[0].Add(subRateWindow).Sub(now)
+	}
+	l.hits[key] = append(hits, now)
+	return 0
+}
+
+func (l *subscriptionRateLimiter) recordMiss(key string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-subRateWindow)
+	misses := pruneWindowTimes(l.misses[key], cutoff)
+	if len(misses) < subMaxMissPerMin {
+		misses = append(misses, now)
+	}
+	l.misses[key] = misses
+}
+
+func (a *App) subscriptionLimiter() *subscriptionRateLimiter {
+	a.subLimiterMu.Lock()
+	defer a.subLimiterMu.Unlock()
+	if a.subLimiter == nil {
+		a.subLimiter = newSubscriptionRateLimiter()
+	}
+	return a.subLimiter
+}
+
 // handleSubscription serves a user's subscription in the requested format.
 func (a *App) handleSubscription(c *gin.Context) {
 	// The subscription URL is a bearer credential and the response carries the
 	// node secrets in plaintext — never let any intermediate cache store it.
 	c.Header("Cache-Control", "no-store")
+	peerKey := rateLimitPeerKey(clientIP(c))
+	now := time.Now()
+	if wait := a.subscriptionLimiter().allow(peerKey, now); wait > 0 {
+		secs := int(wait.Seconds()) + 1
+		c.Header("Retry-After", strconv.Itoa(secs))
+		c.String(http.StatusTooManyRequests, "too many requests")
+		return
+	}
 	token := c.Param("token")
 	var user model.User
 	if err := a.db.Where("sub_token = ?", token).First(&user).Error; err != nil {
-		c.String(http.StatusNotFound, "not found")
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			a.subscriptionLimiter().recordMiss(peerKey, now)
+			c.String(http.StatusNotFound, "not found")
+			return
+		}
+		log.Printf("subscription: lookup user by token: %v", err)
+		c.String(http.StatusServiceUnavailable, "subscription temporarily unavailable")
 		return
 	}
 	defer func() { a.recordSubscriptionFetch(c, &user, subFormat(c), c.Writer.Status()) }()
@@ -181,12 +293,52 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 		}
 		applyServerOrder(a.db, servers)
 
+		// Batch-load all enabled inbounds, user forwards, and referenced private
+		// outbounds across the user's servers to avoid N+1 per-server queries.
+		serverIDs := make([]uint, 0, len(servers))
 		for i := range servers {
-			srv := &servers[i]
-			var inbounds []model.Inbound
-			if err := a.db.Where("server_id = ? AND enabled = ?", srv.ID, true).Order("sort, id").Find(&inbounds).Error; err != nil {
+			serverIDs = append(serverIDs, servers[i].ID)
+		}
+		inboundsByServer := make(map[uint][]model.Inbound, len(servers))
+		if len(serverIDs) > 0 {
+			var allInbounds []model.Inbound
+			if err := a.db.Where("server_id IN ? AND enabled = ?", serverIDs, true).Order("sort, id").Find(&allInbounds).Error; err != nil {
 				return nil, err
 			}
+			for _, ib := range allInbounds {
+				inboundsByServer[ib.ServerID] = append(inboundsByServer[ib.ServerID], ib)
+			}
+		}
+		forwardsByServer := make(map[uint][]model.UserForward, len(servers))
+		outboundByID := make(map[uint]model.Outbound)
+		var landingNames map[uint]string
+		if user.ForwardingEnabled && len(serverIDs) > 0 {
+			var allForwards []model.UserForward
+			if err := a.db.Where("user_id = ? AND server_id IN ?", user.ID, serverIDs).Order("id").Find(&allForwards).Error; err != nil {
+				return nil, err
+			}
+			outboundIDs := make([]uint, 0, len(allForwards))
+			for _, fw := range allForwards {
+				forwardsByServer[fw.ServerID] = append(forwardsByServer[fw.ServerID], fw)
+				outboundIDs = append(outboundIDs, fw.OutboundID)
+			}
+			if ids := normalizedIDs(outboundIDs); len(ids) > 0 {
+				var outbounds []model.Outbound
+				if err := a.db.Where("id IN ? AND owner_user_id = ?", ids, user.ID).Find(&outbounds).Error; err != nil {
+					return nil, err
+				}
+				for _, ob := range outbounds {
+					outboundByID[ob.ID] = ob
+				}
+			}
+			if len(allForwards) > 0 {
+				landingNames = loadUserLandingDisplayNames(a.db, user.ID)
+			}
+		}
+
+		for i := range servers {
+			srv := &servers[i]
+			inbounds := inboundsByServer[srv.ID]
 			first := len(out)
 			for _, ib := range inbounds {
 				// Respect per-inbound access: a protocol the user isn't granted must
@@ -248,33 +400,14 @@ func (a *App) gatherNodesWithError(user *model.User) ([]node, error) {
 			// original inbound node above stays untouched. Forwarding is an
 			// explicit capability: without it, stale forward records must not
 			// appear in a subscription after an administrator revokes access.
-			var forwards []model.UserForward
-			if user.ForwardingEnabled {
-				if err := a.db.Where("user_id = ? AND server_id = ?", user.ID, srv.ID).Order("id").Find(&forwards).Error; err != nil {
-					return nil, err
-				}
+			forwards := forwardsByServer[srv.ID]
+			if len(forwards) == 0 {
+				continue
 			}
 			inboundByID := make(map[uint]model.Inbound, len(inbounds))
 			for _, ib := range inbounds {
 				inboundByID[ib.ID] = ib
 			}
-			outboundByID := make(map[uint]model.Outbound, len(forwards))
-			if len(forwards) > 0 {
-				outboundIDs := make([]uint, 0, len(forwards))
-				for _, forward := range forwards {
-					outboundIDs = append(outboundIDs, forward.OutboundID)
-				}
-				if ids := normalizedIDs(outboundIDs); len(ids) > 0 {
-					var outbounds []model.Outbound
-					if err := a.db.Where("id IN ? AND owner_user_id = ?", ids, user.ID).Find(&outbounds).Error; err != nil {
-						return nil, err
-					}
-					for _, ob := range outbounds {
-						outboundByID[ob.ID] = ob
-					}
-				}
-			}
-			landingNames := loadUserLandingDisplayNames(a.db, user.ID)
 			for _, forward := range forwards {
 				ib, ok := inboundByID[forward.InboundID]
 				if !ok {

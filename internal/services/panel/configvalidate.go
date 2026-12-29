@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -47,8 +48,12 @@ func (a *App) requireManagedMode(c *gin.Context, serverID uint) bool {
 }
 
 func validateTag(tag string) error {
-	if strings.TrimSpace(tag) == "" {
+	trimmed := strings.TrimSpace(tag)
+	if trimmed == "" {
 		return fmt.Errorf("标签必填")
+	}
+	if utf8.RuneCountInString(trimmed) > 64 {
+		return fmt.Errorf("标签长度不能超过 64 个字符")
 	}
 	if strings.ContainsAny(tag, "\r\n\t") {
 		return fmt.Errorf("标签不能包含换行或制表符")
@@ -706,11 +711,13 @@ func sharedRuleSetReferencedAnywhere(db *gorm.DB, tag string) (bool, error) {
 	return false, nil
 }
 
+var errRuleSetReferencedInOverlay = errors.New("该规则集仍被自定义配置引用，请先在配置文件中修改引用")
+
 func renameSharedRuleSetRefs(tx *gorm.DB, old, next string) error {
 	if referenced, err := preservedReferencesAnywhere(tx, "rule_set", old); err != nil {
 		return err
 	} else if referenced {
-		return fmt.Errorf("该规则集仍被自定义配置引用，请先在配置文件中修改引用")
+		return errRuleSetReferencedInOverlay
 	}
 	var rows []model.RouteRule
 	if err := tx.Find(&rows).Error; err != nil {

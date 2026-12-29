@@ -617,6 +617,15 @@ func syncImportedInbounds(tx *gorm.DB, serverID uint, parsed []singbox.ParsedInb
 		}).Error; err != nil {
 			return err
 		}
+		if !in.Settings.UseMultiUser(in.Type) {
+			var forwards []model.UserForward
+			if err := tx.Where("server_id = ? AND inbound_id = ?", serverID, row.ID).Find(&forwards).Error; err != nil {
+				return err
+			}
+			if err := deleteForwardState(tx, forwards); err != nil {
+				return err
+			}
+		}
 		keepIDs = append(keepIDs, row.ID)
 	}
 	keep := make(map[uint]bool, len(keepIDs))
@@ -633,9 +642,21 @@ func syncImportedInbounds(tx *gorm.DB, serverID uint, parsed []singbox.ParsedInb
 		if err := releaseInboundTrafficTags(tx, serverID, removedIDs...); err != nil {
 			return err
 		}
+		var consumerServerIDs []uint
+		if err := tx.Model(&model.Outbound{}).
+			Where("server_id <> ? AND source_kind = ? AND source_id IN ?", serverID, model.OutboundSourceInbound, removedIDs).
+			Pluck("server_id", &consumerServerIDs).Error; err != nil {
+			return err
+		}
 		if err := tx.Model(&model.Outbound{}).
 			Where("source_kind = ? AND source_id IN ?", model.OutboundSourceInbound, removedIDs).
 			Updates(map[string]any{"source_kind": "", "source_id": 0}).Error; err != nil {
+			return err
+		}
+		if err := bumpManagedConfigRevision(tx, consumerServerIDs); err != nil {
+			return err
+		}
+		if err := tx.Where("source_inbound_id IN ?", removedIDs).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
 			return err
 		}
 		var forwards []model.UserForward

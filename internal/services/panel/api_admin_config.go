@@ -108,6 +108,21 @@ func (a *App) applyRawConfig(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	// Dry-run the panel import transaction before sending raw JSON to the Agent
+	// so any panel-side validation or overlay initialization error fails cleanly
+	// without leaving Agent and panel state diverged.
+	a.userAccessMu.Lock()
+	dryErr := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, txErr := a.applyImportTx(tx, &model.Server{ID: id}, parsed, raw); txErr != nil {
+			return txErr
+		}
+		return errDryRunRollback
+	})
+	a.userAccessMu.Unlock()
+	if dryErr != nil && !errors.Is(dryErr, errDryRunRollback) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "配置无法同步到面板视图: " + dryErr.Error()})
+		return
+	}
 	res, err := a.orch.applyRawConfigUnlocked(ctx, id, raw)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "output": res.Output})

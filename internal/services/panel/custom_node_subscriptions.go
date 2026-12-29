@@ -324,16 +324,18 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 		for _, key := range matchedOrder {
 			want := matchedDesired[key]
 			if current := byKey[key]; current != nil {
-				updates := map[string]any{
-					"name": want.Name, "source_name": want.SourceName, "group": want.Group, "link": want.Link,
-					"protocol": want.Protocol, "address": want.Address, "port": want.Port,
-					"params": want.Params, "sort_order": want.SortOrder,
-					"hidden_by_subscription_rule": want.HiddenBySubscriptionRule,
+				if customNodeRowChanged(current, &want) {
+					updates := map[string]any{
+						"name": want.Name, "source_name": want.SourceName, "group": want.Group, "link": want.Link,
+						"protocol": want.Protocol, "address": want.Address, "port": want.Port,
+						"params": want.Params, "sort_order": want.SortOrder,
+						"hidden_by_subscription_rule": want.HiddenBySubscriptionRule,
+					}
+					if err := tx.Model(current).Updates(updates).Error; err != nil {
+						return err
+					}
+					changedNodeIDs = append(changedNodeIDs, current.ID)
 				}
-				if err := tx.Model(current).Updates(updates).Error; err != nil {
-					return err
-				}
-				changedNodeIDs = append(changedNodeIDs, current.ID)
 				result.Updated++
 				delete(byKey, key)
 				continue
@@ -342,6 +344,9 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 				audience.apply(&want)
 			}
 			if err := tx.Create(&want).Error; err != nil {
+				return err
+			}
+			if err := syncCustomNodeGrants(tx, &want); err != nil {
 				return err
 			}
 			result.Created++
@@ -372,6 +377,9 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 			result.Deleted++
 		}
 		if len(staleIDs) > 0 {
+			if err := tx.Where("custom_node_id IN ?", staleIDs).Delete(&model.UserCustomNodeGrant{}).Error; err != nil {
+				return err
+			}
 			consumers, err := freezeStaleCustomNodeOutbounds(tx, staleByID, staleIDs)
 			if err != nil {
 				return err
@@ -429,6 +437,21 @@ func (m *customNodeSubscriptionManager) sync(ctx context.Context, id uint) (cust
 		})
 	}
 	return result, nil
+}
+
+func customNodeRowChanged(current, want *model.CustomNode) bool {
+	if current.Name != want.Name ||
+		current.SourceName != want.SourceName ||
+		current.Group != want.Group ||
+		current.Link != want.Link ||
+		current.Protocol != want.Protocol ||
+		current.Address != want.Address ||
+		current.Port != want.Port ||
+		current.SortOrder != want.SortOrder ||
+		current.HiddenBySubscriptionRule != want.HiddenBySubscriptionRule {
+		return true
+	}
+	return !equivalentOptionalJSON([]byte(current.Params), []byte(want.Params))
 }
 
 // freezeStaleCustomNodeOutbounds detaches outbounds referencing deleted

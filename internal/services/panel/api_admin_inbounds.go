@@ -261,9 +261,9 @@ func (a *App) updateInbound(c *gin.Context) {
 		st.SubscriptionServer = host
 		st.SyncFromRaw(string(ib.Type))
 		preserveInboundSecrets(&oldSettings, &st)
-		if ib.Type == model.InboundSocks {
+		if ib.Type == model.InboundSocks || ib.Type == model.InboundHTTP || ib.Type == model.InboundMixed {
 			// Omitted credentials mean keep; explicitly clearing both fields means
-			// the administrator selected unauthenticated SOCKS.
+			// the administrator selected an unauthenticated listener.
 			var credentials struct {
 				Username *string `json:"username"`
 				Password *string `json:"password"`
@@ -461,6 +461,9 @@ func (a *App) deleteInbound(c *gin.Context) {
 		if err := deleteUserNodeOrderRefs(tx, userNodeTypeManaged, []uint{ib.ID}); err != nil {
 			return err
 		}
+		if err := tx.Where("source_inbound_id = ?", ib.ID).Delete(&model.StagedRoutingRetention{}).Error; err != nil {
+			return err
+		}
 		return removeInboundUserAssignments(tx, ib.ID)
 	})
 	a.userAccessMu.Unlock()
@@ -551,8 +554,11 @@ func removeInboundUserAssignments(tx *gorm.DB, inboundID uint) error {
 		if err := tx.Model(&users[i]).Select("ServerIDs", "InboundIDs", "UpdatedAt").Updates(&users[i]).Error; err != nil {
 			return err
 		}
+		if err := syncUserAccessGrants(tx, &users[i]); err != nil {
+			return err
+		}
 	}
-	return nil
+	return tx.Where("inbound_id = ?", inboundID).Delete(&model.UserInboundGrant{}).Error
 }
 
 func containsID(ids []uint, id uint) bool {

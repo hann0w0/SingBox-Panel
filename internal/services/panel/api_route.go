@@ -1022,7 +1022,11 @@ func (a *App) updateSharedRuleSet(c *gin.Context) {
 	if oldTag != req.Tag {
 		if err := renameSharedRuleSetRefs(tx, oldTag, req.Tag); err != nil {
 			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			status := http.StatusInternalServerError
+			if errors.Is(err, errRuleSetReferencedInOverlay) {
+				status = http.StatusConflict
+			}
+			c.JSON(status, gin.H{"error": err.Error()})
 			return
 		}
 	}
@@ -1199,9 +1203,16 @@ func (a *App) setLogLevel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "日志级别无效，仅支持 trace / debug / info / warn / error / fatal / panic"})
 		return
 	}
-	if err := a.db.Model(&model.Server{}).Where("id = ?", id).Update("log_level", level).Error; err != nil {
+	if err := a.db.Model(&model.Server{}).Where("id = ?", id).Updates(map[string]any{
+		"log_level":          level,
+		"config_initialized": true,
+		"config_revision":    gorm.Expr("config_revision + 1"),
+	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	if a.hub != nil {
+		a.hub.publishConfigDirty(id, true)
 	}
 	a.applyConfigAndRespond(c, id, gin.H{"ok": true, "log_level": level})
 }

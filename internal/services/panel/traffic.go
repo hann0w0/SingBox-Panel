@@ -814,7 +814,7 @@ func (a *App) serverTraffic(c *gin.Context) {
 	for _, id := range multiUserInboundIDs(inbounds) {
 		multiUserIDs[id] = true
 	}
-	usersByInbound, err := queryServerPortUserTotals(a.db, serverID, usageStart, end)
+	usersByInbound, err := queryServerPortUserTotals(a.db, serverID, usageStart, end, loc)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

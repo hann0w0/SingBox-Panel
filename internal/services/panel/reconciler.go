@@ -2,7 +2,10 @@ package panel
 
 import (
 	"context"
+	"encoding/json"
 	"log"
+	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -11,25 +14,36 @@ import (
 	"github.com/hann0w0/singbox-panel/internal/domain/model"
 )
 
+const reconcilerRevokedUsersKey = "reconciler_revoked_users"
+
 // Reconciler watches derived user access state. Expiry is not persisted into
 // Enabled: extending an expired account should make it active again without an
 // administrator also having to flip a second switch. When the derived state
 // changes, managed multi-user nodes are regenerated so the user's independent
 // credential is added or removed.
 type Reconciler struct {
-	db             *gorm.DB
-	interval       time.Duration
-	active         map[uint]bool
-	onAccessChange func([]uint)
-	location       func() *time.Location
-	flushTraffic   func()
-	lastPrune      time.Time
-	lastQuotaDay   string
+	db               *gorm.DB
+	interval         time.Duration
+	active           map[uint]bool
+	persistedRevoked map[uint]bool
+	revokedLoaded    bool
+	onAccessChange   func([]uint)
+	isOnline         func(uint) bool
+	location         func() *time.Location
+	flushTraffic     func()
+	lastPrune        time.Time
+	lastQuotaDay     string
 }
 
 // NewReconciler builds a Reconciler.
 func NewReconciler(db *gorm.DB, onAccessChange func([]uint)) *Reconciler {
-	return &Reconciler{db: db, interval: 30 * time.Second, active: map[uint]bool{}, onAccessChange: onAccessChange}
+	return &Reconciler{
+		db:               db,
+		interval:         30 * time.Second,
+		active:           map[uint]bool{},
+		persistedRevoked: map[uint]bool{},
+		onAccessChange:   onAccessChange,
+	}
 }
 
 // Run ticks until ctx is cancelled.
@@ -47,6 +61,50 @@ func (r *Reconciler) Run(ctx context.Context) {
 	}
 }
 
+func (r *Reconciler) loadPersistedRevoked() {
+	if r.revokedLoaded {
+		return
+	}
+	r.revokedLoaded = true
+	var saved model.Setting
+	if err := r.db.Where(&model.Setting{Key: reconcilerRevokedUsersKey}).Limit(1).Find(&saved).Error; err != nil {
+		log.Printf("reconciler: read persisted revoked users: %v", err)
+		return
+	}
+	if strings.TrimSpace(saved.Value) == "" {
+		return
+	}
+	var ids []uint
+	if err := json.Unmarshal([]byte(saved.Value), &ids); err != nil {
+		log.Printf("reconciler: decode persisted revoked users: %v", err)
+		return
+	}
+	for _, id := range ids {
+		if id != 0 {
+			r.persistedRevoked[id] = true
+		}
+	}
+}
+
+func (r *Reconciler) savePersistedRevoked() {
+	ids := make([]uint, 0, len(r.persistedRevoked))
+	for id := range r.persistedRevoked {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return
+	}
+	row := model.Setting{Key: reconcilerRevokedUsersKey, Value: string(raw)}
+	if err := r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value"}),
+	}).Create(&row).Error; err != nil {
+		log.Printf("reconciler: save persisted revoked users: %v", err)
+	}
+}
+
 func (r *Reconciler) tick() {
 	now := time.Now()
 	// Durable resets survive exhausted short retries and panel restarts. A
@@ -56,7 +114,18 @@ func (r *Reconciler) tick() {
 		Where("proxy_sync_revision > proxy_sync_applied_revision").Pluck("id", &pending).Error; err != nil {
 		log.Printf("reconciler: load pending credential synchronization: %v", err)
 	} else if len(pending) > 0 && r.onAccessChange != nil {
-		r.onAccessChange(pending)
+		if r.isOnline != nil {
+			onlinePending := make([]uint, 0, len(pending))
+			for _, id := range pending {
+				if r.isOnline(id) {
+					onlinePending = append(onlinePending, id)
+				}
+			}
+			pending = onlinePending
+		}
+		if len(pending) > 0 {
+			r.onAccessChange(pending)
+		}
 	}
 	if now.Sub(r.lastPrune) >= 10*time.Minute {
 		r.lastPrune = now
@@ -79,6 +148,7 @@ func (r *Reconciler) tick() {
 		"traffic_limit", "traffic_reset_day", "traffic_calc_mode",
 		"traffic_reset_at", "traffic_offset_upload", "traffic_offset_download",
 	).Find(&users).Error; err != nil {
+		log.Printf("reconciler: load users: %v", err)
 		return
 	}
 	loc := time.UTC
@@ -93,6 +163,8 @@ func (r *Reconciler) tick() {
 		return
 	}
 
+	r.loadPersistedRevoked()
+
 	// Only recover missed boundaries. A normal restart must keep staged
 	// node changes unpublished when no quota transition is due.
 	const key = "last_quota_day"
@@ -106,6 +178,7 @@ func (r *Reconciler) tick() {
 	}
 	today := now.In(loc).Format(time.DateOnly)
 	complete := true
+	revokedDirty := false
 	seen := make(map[uint]bool, len(users))
 	for i := range users {
 		u := &users[i]
@@ -128,7 +201,8 @@ func (r *Reconciler) tick() {
 				}
 			}
 		}
-		if (known && previous != active) || (!known && u.Enabled && !active && len(u.ServerIDs) > 0) {
+		unreconciledRevocation := !known && u.Enabled && !active && len(u.ServerIDs) > 0 && !r.persistedRevoked[u.ID]
+		if (known && previous != active) || unreconciledRevocation {
 			if err := queueProxyAccessSync(r.db, u.ServerIDs); err != nil {
 				log.Printf("reconciler: queue proxy access sync for user %d (%s): %v", u.ID, u.Email, err)
 				complete = false
@@ -162,6 +236,15 @@ func (r *Reconciler) tick() {
 			log.Printf("reconciler: user %d (%s) proxy access changed to active=%t", u.ID, u.Email, active)
 		}
 		r.active[u.ID] = active
+		if !active {
+			if !r.persistedRevoked[u.ID] {
+				r.persistedRevoked[u.ID] = true
+				revokedDirty = true
+			}
+		} else if r.persistedRevoked[u.ID] {
+			delete(r.persistedRevoked, u.ID)
+			revokedDirty = true
+		}
 	}
 	if complete && r.lastQuotaDay != today {
 		row := model.Setting{Key: key, Value: today}
@@ -175,6 +258,15 @@ func (r *Reconciler) tick() {
 		if !seen[id] {
 			delete(r.active, id)
 		}
+	}
+	for id := range r.persistedRevoked {
+		if !seen[id] {
+			delete(r.persistedRevoked, id)
+			revokedDirty = true
+		}
+	}
+	if revokedDirty {
+		r.savePersistedRevoked()
 	}
 }
 

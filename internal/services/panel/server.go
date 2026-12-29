@@ -48,6 +48,8 @@ type App struct {
 	customSubscriptions *customNodeSubscriptionManager
 	wsLimiter           *wsHandshakeLimiter
 	wsLimiterMu         sync.Mutex
+	subLimiter          *subscriptionRateLimiter
+	subLimiterMu        sync.Mutex
 	version             string
 	commit              string
 	cfgPath             string
@@ -686,6 +688,9 @@ func (a *App) runWithListener(ctx context.Context, ln net.Listener) error {
 	rec := NewReconciler(a.db, func(serverIDs []uint) { a.refreshUserProxyAccess(serverIDs) })
 	rec.location = a.location
 	rec.flushTraffic = a.flushTraffic
+	if a.hub != nil {
+		rec.isOnline = a.hub.IsOnline
+	}
 	startBG(func() { rec.Run(runCtx) })
 	if a.customSubscriptions != nil {
 		startBG(func() { a.customSubscriptions.run(runCtx) })

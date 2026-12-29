@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -273,8 +274,9 @@ func (a *App) createServer(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	if req.Name == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "name required"})
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || utf8.RuneCountInString(req.Name) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "服务器名称必填且不超过 64 个字符"})
 		return
 	}
 	resetDay := 1
@@ -355,8 +357,8 @@ func (a *App) updateServer(c *gin.Context) {
 	updates := map[string]any{}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if name == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "name required"})
+		if name == "" || utf8.RuneCountInString(name) > 64 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "服务器名称必填且不超过 64 个字符"})
 			return
 		}
 		updates["name"] = name

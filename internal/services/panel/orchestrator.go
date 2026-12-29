@@ -346,13 +346,21 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 		}
 
 		var (
-			enabledUsers    []model.User
-			forwardsByIn    = make(map[uint][]model.UserForward)
-			consumersByIn   = make(map[uint][]uint)
+			enabledUsers  []model.User
+			exceededUsers map[uint]bool
+			now           = time.Now()
+			loc           = o.appOrFallback().location()
+			forwardsByIn  = make(map[uint][]model.UserForward)
+			consumersByIn = make(map[uint][]uint)
 		)
 		if len(multiInboundIDs) > 0 {
 			if err := db.Where("enabled = ?", true).Order("id").Find(&enabledUsers).Error; err != nil {
 				return nil, fmt.Errorf("load users for server %d: %w", srv.ID, err)
+			}
+			var quotaErr error
+			exceededUsers, quotaErr = exceededQuotaUsers(db, enabledUsers, now, loc)
+			if quotaErr != nil {
+				return nil, fmt.Errorf("load user quotas for server %d: %w", srv.ID, quotaErr)
 			}
 			var forwards []model.UserForward
 			if err := db.Where("server_id = ? AND inbound_id IN ? AND user_id IN (?)",
@@ -388,7 +396,7 @@ func (o *Orchestrator) buildServerConfigWithDB(db *gorm.DB, srv *model.Server, p
 			var users []singbox.ProxyUser
 			if st.UseMultiUser(string(ib.Type)) {
 				st.SingleUser = false
-				loadedUsers, loadErr := resolveProxyUsersForInbound(db, &ib, st, enabledUsers, forwardsByIn[ib.ID], true, persistIdentities, o.appOrFallback().location())
+				loadedUsers, loadErr := resolveProxyUsersForInboundPrecomputed(db, &ib, st, enabledUsers, exceededUsers, now, forwardsByIn[ib.ID], true, persistIdentities, loc)
 				if loadErr != nil {
 					return nil, fmt.Errorf("load users for inbound %q: %w", ib.Tag, loadErr)
 				}
@@ -1169,6 +1177,15 @@ func (o *Orchestrator) SwitchToManagedConfig(ctx context.Context, serverID uint)
 			"config_applied_revision": gorm.Expr("config_revision"),
 		}).Error; err != nil {
 			return err
+		}
+		// Dry-run above skipped persisting UserTrafficIdentity rows. Register
+		// them now that the managed config is active on the Agent so per-user
+		// traffic attribution works immediately.
+		var live model.Server
+		if err := o.db.First(&live, serverID).Error; err == nil {
+			if _, buildErr := o.buildServerConfigWithMode(&live, nil, true); buildErr != nil {
+				log.Printf("orchestrator: persist traffic identities after SwitchToManagedConfig on server %d: %v", serverID, buildErr)
+			}
 		}
 	}
 	o.hub.publishConfigDirty(serverID, false)

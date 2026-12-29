@@ -179,8 +179,12 @@ func surgeWSHeaders(tr singbox.TransportSettings) string {
 func surgeHasUnquotableValue(n node) bool {
 	st := n.settings
 	u := n.getUserIdentity()
+	server := strings.Trim(strings.TrimSpace(n.server), "[]")
+	if server == "" || strings.ContainsAny(server, ",\"=#; \t\r\n") {
+		return true
+	}
 	for _, v := range []string{
-		n.server, st.Method, st.Username, st.Password, u.Password, u.UUID,
+		server, st.Method, st.Username, st.Password, u.Password, u.UUID,
 		st.Flow, st.TLS.Reality.PublicKey, firstOf(st.TLS.Reality.ShortID),
 		st.ObfsPassword, st.SnellObfsHost, st.Transport.Path, st.Transport.Host(), sniOf(st, n.sniHost()),
 		singbox.SSClientPassword(st, u.Password), singbox.SnellClientPSK(st, u.Password),
@@ -189,17 +193,20 @@ func surgeHasUnquotableValue(n node) bool {
 			return true
 		}
 	}
+	if strings.Contains(st.Transport.Host(), "|") {
+		return true
+	}
 	for _, v := range st.TLS.ALPN {
 		if !validSurgeALPNToken(v) {
 			return true
 		}
 	}
 	for k, vals := range st.Transport.HeaderValuesMap() {
-		if strings.Contains(k, `"`) {
+		if strings.ContainsAny(k, `"|`) {
 			return true
 		}
 		for _, v := range vals {
-			if strings.Contains(v, `"`) {
+			if strings.ContainsAny(v, `"|`) {
 				return true
 			}
 		}
@@ -225,7 +232,7 @@ func surgeProxyUnchecked(n node, name string) string {
 			}
 		}
 		return line
-	case "socks":
+	case "socks", "mixed":
 		line := fmt.Sprintf("%s = socks5, %s, %d", name, n.server, n.port)
 		if st.Username != "" {
 			line += ", username=" + surgeValue(st.Username)
@@ -312,6 +319,11 @@ func surgeProxyUnchecked(n node, name string) string {
 		}
 		return fmt.Sprintf("%s, udp-relay=%t", line, n.udpEnabled())
 	case "hysteria2":
+		// Surge only supports Salamander obfuscation on Hysteria2; emitting a
+		// Gecko-obfuscated node without obfs would produce an unconnectable policy.
+		if st.ObfsPassword != "" && st.ObfsType != "" && st.ObfsType != "salamander" {
+			return ""
+		}
 		line := fmt.Sprintf("%s = hysteria2, %s, %d, password=%s, sni=%s", name, n.server, n.port, surgeValue(u.Password), surgeValue(sni))
 		line += surgeALPN(st.TLS.ALPN)
 		if st.DownMbps > 0 {

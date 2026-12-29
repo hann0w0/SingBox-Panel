@@ -27,7 +27,7 @@ if [ "$(id -u)" != "0" ]; then
   esac
   for elevate in sudo doas; do
     command -v "$elevate" >/dev/null 2>&1 || continue
-    exec "$elevate" sh -c 'if command -v curl >/dev/null 2>&1; then curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 "$0/api/agent/install.sh"; else wget -qO- "$0/api/agent/install.sh"; fi | sh -s -- "$@"' "$panel_url" "$@"
+    exec "$elevate" sh -c 'if command -v curl >/dev/null 2>&1; then curl -fsSL --proto "=https" --proto-redir "=https" --tlsv1.2 "$0/api/agent/install.sh"; elif wget --help 2>&1 | grep -q -- --https-only; then wget -qO- --https-only --secure-protocol=TLSv1_2 "$0/api/agent/install.sh"; else wget -qO- "$0/api/agent/install.sh"; fi | sh -s -- "$@"' "$panel_url" "$@"
   done
   echo "run this command as root or install sudo/doas" >&2
   exit 1
@@ -595,6 +595,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$AUTH_CONFIG"
 ui_ok "换取节点长期凭证"
 
 ui_step 5 "下载并校验 Agent ($GOARCH)"
+mkdir -p /usr/local/bin
 TMP="$(mktemp /usr/local/bin/.singbox-panel-agent.XXXXXX)"
 curl_agent --config "$AUTH_CONFIG" "$URL/api/agent/download?arch=$GOARCH" -o "$TMP" 2>"$STEP_LOG" || fail "下载 Agent 二进制失败"
 EXPECTED="$(curl_agent --config "$AUTH_CONFIG" "$URL/api/agent/checksum?arch=$GOARCH" 2>"$STEP_LOG" | tr -d '[:space:]')" || fail "获取 Agent 校验和失败"
@@ -634,7 +635,7 @@ if [ "$SERVICE_MANAGER" = systemd ]; then
   rm -f /etc/systemd/system/singbox-panel-agent-upgrade.service
 elif [ -f /run/singbox-panel-agent-upgrade.pid ]; then
   UPGRADE_PID="$(cat /run/singbox-panel-agent-upgrade.pid 2>/dev/null || true)"
-  if [ -n "$UPGRADE_PID" ] && [ -r "/proc/$UPGRADE_PID/cmdline" ] && grep -aq 'singbox-panel-agent-upgrade' "/proc/$UPGRADE_PID/cmdline" 2>/dev/null; then
+  if [ -n "$UPGRADE_PID" ] && [ -r "/proc/$UPGRADE_PID/cmdline" ] && tr '\0' ' ' < "/proc/$UPGRADE_PID/cmdline" 2>/dev/null | grep -q 'singbox-panel-agent-upgrade'; then
     kill "$UPGRADE_PID" >/dev/null 2>&1 || true
   fi
 fi

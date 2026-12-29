@@ -144,3 +144,25 @@ func TestTrustedProxyIPv4MappedCIDRAndSubscriptionPrefixValidation(t *testing.T)
 		}
 	}
 }
+
+func TestAdminPasswordFileEnvSupport(t *testing.T) {
+	secretFile := filepath.Join(t.TempDir(), "admin_password")
+	if err := os.WriteFile(secretFile, []byte("from-secret-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADMIN_PASSWORD", "")
+	t.Setenv("SINGBOX_PANEL_ADMIN_PASSWORD", "")
+	t.Setenv("SINGBOX_PANEL_ADMIN_PASSWORD_FILE", secretFile)
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load with password file: %v", err)
+	}
+	if cfg.Admin.Password != "from-secret-file" {
+		t.Fatalf("Admin.Password = %q, want from-secret-file", cfg.Admin.Password)
+	}
+
+	t.Setenv("SINGBOX_PANEL_ADMIN_PASSWORD_FILE", filepath.Join(t.TempDir(), "missing"))
+	if _, err := Load(""); err == nil {
+		t.Fatal("expected unreadable SINGBOX_PANEL_ADMIN_PASSWORD_FILE to fail")
+	}
+}

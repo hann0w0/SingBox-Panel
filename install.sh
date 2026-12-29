@@ -49,6 +49,7 @@ INSTALL_REAL=""
 PANEL_CONFIG=""
 CONFIG_WRITTEN=0
 BOOTSTRAP_PASSWORD_WRITTEN=0
+BOOTSTRAP_PASSWORD_SCRUBBED=0
 BOOTSTRAP_ADMIN_PASSWORD=""
 VERIFY_ATTESTATION="${SINGBOX_PANEL_VERIFY_ATTESTATION:-0}"
 PASSWORD_STDIN=0
@@ -683,17 +684,29 @@ if [[ -f "$PANEL_CONFIG" ]]; then
   fi
   JWT_SECRET="$(read_yaml_scalar jwt_secret "$PANEL_CONFIG" || true)"
 fi
+existing_db_driver=""
 existing_db_dsn=""
 if [[ -f "$PANEL_CONFIG" ]]; then
+  existing_db_driver="$(read_yaml_nested database driver "$PANEL_CONFIG" || true)"
   existing_db_dsn="$(read_yaml_nested database dsn "$PANEL_CONFIG" || true)"
 fi
-if [[ -z "$existing_db_dsn" ]]; then
-  existing_db_dsn="$INSTALL_DIR/data/singbox-panel.db"
-elif [[ "$existing_db_dsn" != /* && "$existing_db_dsn" != file:* ]]; then
-  existing_db_dsn="$INSTALL_DIR/${existing_db_dsn#./}"
-fi
-if [[ -s "$existing_db_dsn" ]]; then
+existing_db_driver="$(printf '%s' "$existing_db_driver" | tr '[:upper:]' '[:lower:]')"
+if [[ "$existing_db_driver" == "mysql" || "$existing_db_driver" == "postgres" || "$existing_db_driver" == "postgresql" ]]; then
   EXISTING_DATABASE=1
+else
+  existing_db_path="$existing_db_dsn"
+  if [[ "$existing_db_path" == file:* ]]; then
+    existing_db_path="${existing_db_path#file:}"
+    existing_db_path="${existing_db_path%%\?*}"
+  fi
+  if [[ -z "$existing_db_path" ]]; then
+    existing_db_path="$INSTALL_DIR/data/singbox-panel.db"
+  elif [[ "$existing_db_path" != /* ]]; then
+    existing_db_path="$INSTALL_DIR/${existing_db_path#./}"
+  fi
+  if [[ -s "$existing_db_path" ]]; then
+    EXISTING_DATABASE=1
+  fi
 fi
 
 is_ipv4() {
@@ -1332,11 +1345,14 @@ install_binary_panel() {
     die "installation failed; see the logs above"
   fi
 
-  if ! clear_binary_bootstrap_password || ! systemctl restart "$SERVICE_NAME" || ! wait_for_health; then
-    restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
-    die "failed to remove the one-time administrator password; the previous installation was restored"
+  if [[ "$BOOTSTRAP_PASSWORD_WRITTEN" -eq 1 ]]; then
+    if ! clear_binary_bootstrap_password || ! systemctl restart "$SERVICE_NAME" || ! wait_for_health; then
+      restore_previous_install_or_die "$rollback_dir" "$had_previous_binary" "$moved_previous_dist" "$moved_previous_web" "$had_previous_unit" "$had_previous_config" "$data_snapshot_ready" "$service_enabled_by_install"
+      die "failed to remove the one-time administrator password; the previous installation was restored"
+    fi
+    BOOTSTRAP_PASSWORD_WRITTEN=0
+    BOOTSTRAP_PASSWORD_SCRUBBED=1
   fi
-  BOOTSTRAP_PASSWORD_WRITTEN=0
   trap 'exit 130' INT
   trap 'exit 143' TERM
   rm -rf -- "$rollback_dir"
@@ -1384,6 +1400,11 @@ restore_previous_install() {
   elif [[ "$had_unit" -eq 1 ]]; then
     failed=1
   else
+    # Disable the freshly created unit BEFORE removing its unit file so systemd
+    # can clean up the WantedBy symlink without failing on a missing unit.
+    if [[ "$enabled_by_install" -eq 1 ]]; then
+      systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+    fi
     rm -f -- "$SERVICE_FILE" || failed=1
   fi
   if [[ "$had_config" -eq 1 && -f "$rollback_dir/config" ]]; then
@@ -1404,9 +1425,6 @@ restore_previous_install() {
   fi
   prepare_binary_permissions >/dev/null 2>&1 || failed=1
   systemctl daemon-reload >/dev/null 2>&1 || failed=1
-  if [[ "$had_unit" -eq 0 && "$enabled_by_install" -eq 1 ]]; then
-    systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
-  fi
   if [[ "$had_unit" -eq 1 && "$failed" -eq 0 ]]; then
     systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
   fi
@@ -1444,7 +1462,9 @@ print_binary_summary() {
   printf '\n  Status:  systemctl status %s\n' "$SERVICE_NAME"
   printf '  Logs:    journalctl -u %s -f\n' "$SERVICE_NAME"
   printf '  Restart: systemctl restart %s\n' "$SERVICE_NAME"
-	printf '\nThe one-time bootstrap password was removed from panel.yaml after the database was initialized.\n'
+  if [[ "$BOOTSTRAP_PASSWORD_SCRUBBED" -eq 1 ]]; then
+    printf '\nThe one-time bootstrap password was removed from panel.yaml after the database was initialized.\n'
+  fi
 }
 
 install_binary_panel

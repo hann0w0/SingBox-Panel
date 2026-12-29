@@ -455,3 +455,97 @@ database:
 		t.Fatal("reinstall branch is missing ADMIN_PROVIDED/PASSWORD_PROVIDED handling")
 	}
 }
+
+func TestBinaryInstallerRollbackDisablesUnitBeforeDeletingFileAndSkipsUpgradeSecondRestart(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is required to execute install.sh")
+	}
+	rawScript, err := os.ReadFile(filepath.Join("..", "..", "..", "install.sh"))
+	if err != nil {
+		t.Fatalf("read install.sh: %v", err)
+	}
+	scriptText := string(rawScript)
+
+	// 1. Execute restore_previous_install with had_unit=0, enabled_by_install=1 and
+	// verify systemctl disable sees the unit file STILL PRESENT on disk before deletion.
+	root := t.TempDir()
+	installDir := filepath.Join(root, "panel")
+	dataDir := filepath.Join(installDir, "data")
+	rollbackDir := filepath.Join(installDir, ".rollback.test")
+	panelBin := filepath.Join(root, "singbox-panel")
+	serviceFile := filepath.Join(root, "singbox-panel.service")
+	logFile := filepath.Join(root, "systemctl.log")
+	for _, dir := range []string{dataDir, filepath.Join(rollbackDir, "data")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(panelBin, []byte("new-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(serviceFile, []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	restoreFn := installerFunction(t, scriptText, "restore_previous_install")
+	snippet := fmt.Sprintf(`set -eu
+SERVICE_NAME=singbox-panel
+SERVICE_FILE=%s
+PANEL_BIN=%s
+INSTALL_REAL=%s
+PANEL_CONFIG=%s
+CONFIG_WRITTEN=0
+PRESERVED_ROLLBACK_DIR=""
+prepare_binary_permissions() { :; }
+systemctl() {
+  if [ "$1" = "disable" ]; then
+    if [ ! -f "$SERVICE_FILE" ]; then
+      echo "MISSING_SERVICE_FILE_ON_DISABLE" >> %s
+      return 1
+    fi
+    echo "DISABLE_OK" >> %s
+  elif [ "$1" = "daemon-reload" ]; then
+    if [ -f "$SERVICE_FILE" ]; then
+      echo "SERVICE_FILE_STILL_EXISTS_ON_RELOAD" >> %s
+      return 1
+    fi
+    echo "RELOAD_OK" >> %s
+  fi
+  return 0
+}
+%s
+restore_previous_install %s 0 0 0 0 0 1 1
+`, shellQuote(serviceFile), shellQuote(panelBin), shellQuote(installDir), shellQuote(filepath.Join(installDir, "panel.yaml")),
+		shellQuote(logFile), shellQuote(logFile), shellQuote(logFile), shellQuote(logFile), restoreFn, shellQuote(rollbackDir))
+	if out, err := exec.Command("bash", "-c", snippet).CombinedOutput(); err != nil {
+		t.Fatalf("restore_previous_install failed: %v: %s", err, out)
+	}
+	logBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logBytes), "DISABLE_OK") || !strings.Contains(string(logBytes), "RELOAD_OK") {
+		t.Fatalf("unexpected rollback order log:\n%s", logBytes)
+	}
+	if _, err := os.Stat(serviceFile); !os.IsNotExist(err) {
+		t.Fatalf("service file should be removed after disable: %v", err)
+	}
+
+	// 2. Verify agentInstallScript creates /usr/local/bin before mktemp and passes sh -n.
+	if !strings.Contains(agentInstallScript, "mkdir -p /usr/local/bin\nTMP=\"$(mktemp /usr/local/bin/.singbox-panel-agent.XXXXXX)\"") {
+		t.Fatal("agentInstallScript must ensure /usr/local/bin exists before mktemp")
+	}
+	shCheck := exec.Command("sh", "-n")
+	shCheck.Stdin = strings.NewReader(agentInstallScript)
+	if out, err := shCheck.CombinedOutput(); err != nil {
+		t.Fatalf("agentInstallScript sh -n failed: %v: %s", err, out)
+	}
+
+	// 3. Verify install.sh passes bash -n and guards bootstrap scrub/second restart.
+	bashCheck := exec.Command("bash", "-n", filepath.Join("..", "..", "..", "install.sh"))
+	if out, err := bashCheck.CombinedOutput(); err != nil {
+		t.Fatalf("install.sh bash -n failed: %v: %s", err, out)
+	}
+	if !strings.Contains(scriptText, `if [[ "$BOOTSTRAP_PASSWORD_WRITTEN" -eq 1 ]]; then`) {
+		t.Fatal("install.sh must guard bootstrap password scrub and second restart with BOOTSTRAP_PASSWORD_WRITTEN")
+	}
+}

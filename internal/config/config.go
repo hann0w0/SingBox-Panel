@@ -220,6 +220,12 @@ func applyEnv(cfg *PanelConfig) error {
 	}
 	if v := firstEnv("ADMIN_PASSWORD", "SINGBOX_PANEL_ADMIN_PASSWORD"); v != "" {
 		cfg.Admin.Password = v
+	} else if path := firstEnv("SINGBOX_PANEL_ADMIN_PASSWORD_FILE"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read SINGBOX_PANEL_ADMIN_PASSWORD_FILE: %w", err)
+		}
+		cfg.Admin.Password = strings.TrimRight(string(raw), "\r\n")
 	}
 	return nil
 }

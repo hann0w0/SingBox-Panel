@@ -43,6 +43,7 @@ import {
 } from '../../../lib/api'
 import type {
   HostTrafficCalcMode,
+  LiveLatencyEvent,
   Server,
   TrafficRange,
 } from '../../../lib/types'
@@ -205,6 +206,7 @@ function MiniRangeSwitch({
 export default function ServerHost({
   server,
   busy = '',
+  liveLatency = null,
   onServerPatch,
   onInstallSingbox,
   onRestartSingbox,
@@ -213,6 +215,7 @@ export default function ServerHost({
   server: Server
   busy?: string
   toolbar?: HTMLElement | null
+  liveLatency?: LiveLatencyEvent | null
   onServerPatch?: (patch: Partial<Server>) => void
   onInstallSingbox?: () => void
   onRestartSingbox?: () => void
@@ -778,7 +781,7 @@ export default function ServerHost({
           </div>
         </section>
 
-        <LatencyCard serverId={server.id} />
+        <LatencyCard serverId={server.id} liveLatency={liveLatency} />
       </div>
 
       <RequestState loading={loading} error={error} hasData={!!hostData} onRetry={host.refresh}>

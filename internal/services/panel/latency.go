@@ -17,8 +17,8 @@ import (
 
 const (
 	latencyRetention      = 31 * 24 * time.Hour
-	maxLatencyQueryRows   = 20000
-	maxLatencyPoints      = 120
+	maxLatencyQueryRows   = 50000
+	maxLatencyPoints      = 720
 	hostMonitorSettingKey = "host_monitor_enabled"
 )
 
@@ -79,11 +79,12 @@ func validLatencyType(t string) bool {
 	}
 }
 
-func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.LatencySample, now time.Time) error {
+func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.LatencySample, now time.Time) ([]liveLatencySample, error) {
 	if len(samples) == 0 || len(samples) > 256 {
-		return nil
+		return nil, nil
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	var saved []liveLatencySample
+	err := db.Transaction(func(tx *gorm.DB) error {
 		ids := make([]uint, 0, len(samples))
 		for _, sample := range samples {
 			ids = append(ids, sample.TaskID)
@@ -97,6 +98,7 @@ func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.Latency
 			allowed[task.ID] = task.AppliesToServer(serverID)
 		}
 		rows := make([]model.LatencyRecord, 0, len(samples))
+		saved = make([]liveLatencySample, 0, len(samples))
 		for _, s := range samples {
 			if !allowed[s.TaskID] {
 				continue
@@ -112,12 +114,19 @@ func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.Latency
 			if s.Loss || ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
 				ms = -1
 			}
+			isLoss := s.Loss || ms < 0
 			rows = append(rows, model.LatencyRecord{
 				ServerID:  serverID,
 				TaskID:    s.TaskID,
 				LatencyMs: ms,
-				Loss:      s.Loss || ms < 0,
+				Loss:      isLoss,
 				SampledAt: ts,
+			})
+			saved = append(saved, liveLatencySample{
+				TaskID:    s.TaskID,
+				Time:      ts,
+				LatencyMs: ms,
+				Loss:      isLoss,
 			})
 		}
 		if len(rows) == 0 {
@@ -125,6 +134,10 @@ func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.Latency
 		}
 		return tx.CreateInBatches(&rows, 100).Error
 	})
+	if err != nil {
+		return nil, err
+	}
+	return saved, nil
 }
 
 func (a *App) latencySpecsForServer(serverID uint) ([]protocol.LatencyTaskSpec, error) {
@@ -325,6 +338,7 @@ type latencyPoint struct {
 	Time      time.Time `json:"time"`
 	LatencyMs float64   `json:"latency_ms"`
 	Loss      bool      `json:"loss"`
+	LossRate  float64   `json:"loss_rate,omitempty"`
 }
 
 type latencySeries struct {
@@ -343,45 +357,102 @@ type latencySeries struct {
 }
 
 type serverLatencyResponse struct {
-	Range  string          `json:"range"`
-	Series []latencySeries `json:"series"`
+	Range       string          `json:"range"`
+	WindowStart time.Time       `json:"window_start"`
+	WindowEnd   time.Time       `json:"window_end"`
+	BucketSec   int             `json:"bucket_sec"`
+	Series      []latencySeries `json:"series"`
 }
 
-func downsampleLatencyPoints(records []model.LatencyRecord, maxPoints int) []latencyPoint {
+func downsampleLatencyPoints(records []model.LatencyRecord, since, until time.Time, maxPoints int) []latencyPoint {
 	if len(records) == 0 {
 		return []latencyPoint{}
 	}
-	if len(records) <= maxPoints {
+	if maxPoints <= 0 || len(records) <= maxPoints || !until.After(since) {
 		out := make([]latencyPoint, len(records))
 		for i, r := range records {
-			out[i] = latencyPoint{Time: r.SampledAt.UTC(), LatencyMs: r.LatencyMs, Loss: r.Loss}
+			isLoss := r.Loss || r.LatencyMs < 0
+			ms := r.LatencyMs
+			var lossRate float64
+			if isLoss {
+				ms = -1
+				lossRate = 100
+			}
+			out[i] = latencyPoint{
+				Time:      r.SampledAt.UTC(),
+				LatencyMs: ms,
+				Loss:      isLoss,
+				LossRate:  lossRate,
+			}
 		}
 		return out
 	}
-	step := float64(len(records)) / float64(maxPoints)
-	out := make([]latencyPoint, 0, maxPoints)
-	for i := 0; i < maxPoints; i++ {
-		lo := int(math.Floor(float64(i) * step))
-		hi := int(math.Floor(float64(i+1) * step))
-		if hi <= lo {
-			hi = lo + 1
+
+	windowDur := until.Sub(since)
+	bucketDur := windowDur / time.Duration(maxPoints)
+	if bucketDur <= 0 {
+		bucketDur = time.Second
+	}
+
+	type bucket struct {
+		okSum     float64
+		okCount   int
+		lossCount int
+		lastTime  time.Time
+	}
+	buckets := make([]bucket, maxPoints)
+	lastNonEmpty := -1
+	for _, r := range records {
+		ts := r.SampledAt.UTC()
+		idx := int(ts.Sub(since) / bucketDur)
+		if idx < 0 {
+			idx = 0
+		} else if idx >= maxPoints {
+			idx = maxPoints - 1
 		}
-		if hi > len(records) {
-			hi = len(records)
-		}
-		var sum float64
-		var okCount int
-		for _, r := range records[lo:hi] {
-			if !r.Loss && r.LatencyMs >= 0 {
-				sum += r.LatencyMs
-				okCount++
-			}
-		}
-		mid := records[lo+(hi-lo)/2].SampledAt.UTC()
-		if okCount == 0 {
-			out = append(out, latencyPoint{Time: mid, LatencyMs: -1, Loss: true})
+		b := &buckets[idx]
+		if r.Loss || r.LatencyMs < 0 {
+			b.lossCount++
 		} else {
-			out = append(out, latencyPoint{Time: mid, LatencyMs: math.Round(sum/float64(okCount)*10) / 10, Loss: false})
+			b.okSum += r.LatencyMs
+			b.okCount++
+		}
+		if ts.After(b.lastTime) {
+			b.lastTime = ts
+		}
+		if idx > lastNonEmpty {
+			lastNonEmpty = idx
+		}
+	}
+
+	out := make([]latencyPoint, 0, maxPoints)
+	for i := range buckets {
+		b := &buckets[i]
+		total := b.okCount + b.lossCount
+		if total == 0 {
+			continue
+		}
+		ts := since.Add(time.Duration(i)*bucketDur + bucketDur/2).UTC()
+		if i == lastNonEmpty && !b.lastTime.IsZero() {
+			ts = b.lastTime
+		} else if ts.After(until) {
+			ts = until
+		}
+		lossRate := math.Round(float64(b.lossCount)*1000/float64(total)) / 10
+		if b.okCount == 0 {
+			out = append(out, latencyPoint{
+				Time:      ts,
+				LatencyMs: -1,
+				Loss:      true,
+				LossRate:  100,
+			})
+		} else {
+			out = append(out, latencyPoint{
+				Time:      ts,
+				LatencyMs: math.Round(b.okSum/float64(b.okCount)*10) / 10,
+				Loss:      false,
+				LossRate:  lossRate,
+			})
 		}
 	}
 	return out
@@ -398,6 +469,10 @@ func (a *App) serverLatency(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid range"})
 		return
 	}
+	now := time.Now().UTC()
+	since := now.Add(-cfg.duration)
+	bucketSec := max(1, int(math.Round(cfg.duration.Seconds()/float64(maxLatencyPoints))))
+
 	var tasks []model.LatencyTask
 	if err := a.db.Where("enabled = ?", true).Order("id ASC").Find(&tasks).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -412,10 +487,15 @@ func (a *App) serverLatency(c *gin.Context) {
 		}
 	}
 	if len(applicable) == 0 {
-		c.JSON(http.StatusOK, serverLatencyResponse{Range: rangeName, Series: []latencySeries{}})
+		c.JSON(http.StatusOK, serverLatencyResponse{
+			Range:       rangeName,
+			WindowStart: since,
+			WindowEnd:   now,
+			BucketSec:   bucketSec,
+			Series:      []latencySeries{},
+		})
 		return
 	}
-	since := time.Now().UTC().Add(-cfg.duration)
 	var records []model.LatencyRecord
 	if err := a.db.Where("server_id = ? AND task_id IN ? AND sampled_at >= ?", id, taskIDs, since).
 		Order("sampled_at DESC").
@@ -442,7 +522,7 @@ func (a *App) serverLatency(c *gin.Context) {
 			IntervalSec: task.IntervalSec,
 			LatestMs:    -1,
 			SampleCount: len(recs),
-			Points:      downsampleLatencyPoints(recs, maxLatencyPoints),
+			Points:      downsampleLatencyPoints(recs, since, now, maxLatencyPoints),
 		}
 		var sum float64
 		var okCount, lossCount int
@@ -479,5 +559,11 @@ func (a *App) serverLatency(c *gin.Context) {
 		}
 		series = append(series, s)
 	}
-	c.JSON(http.StatusOK, serverLatencyResponse{Range: rangeName, Series: series})
+	c.JSON(http.StatusOK, serverLatencyResponse{
+		Range:       rangeName,
+		WindowStart: since,
+		WindowEnd:   now,
+		BucketSec:   bucketSec,
+		Series:      series,
+	})
 }

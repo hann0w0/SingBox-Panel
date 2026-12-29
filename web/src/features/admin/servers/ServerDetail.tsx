@@ -71,7 +71,7 @@ import {
 } from '../../../lib/api'
 import type { ImportSummary, OutboundTest, ServerAuthUser } from '../../../lib/api'
 import { applyWithToast, isConfigApplyResult, showConfigApplyResult } from '../../../lib/configApply'
-import type { Inbound, Outbound, RouteRule, Server } from '../../../lib/types'
+import type { Inbound, LiveLatencyEvent, LiveLatencySample, Outbound, RouteRule, Server } from '../../../lib/types'
 import InboundForm from './InboundForm'
 import { OutboundForm, RuleForm } from './RoutingForms'
 import { ConfigEditorModal, ImportPreviewModal, InstallSingboxModal } from './ServerDialogs'
@@ -136,7 +136,26 @@ export default function ServerDetail() {
   const parsedSid = parseServerId(id)
   const sid = parsedSid ?? 0
   const [server, setServer] = useState<Server | null>(null)
+  const [liveLatency, setLiveLatency] = useState<LiveLatencyEvent | null>(null)
+  const latencySeqRef = useRef(0)
   const onSSEMessage = useCallback((msg: SSEMessage) => {
+    if (msg.kind === 'latency' && msg.data && typeof msg.data === 'object') {
+      const d = msg.data as { server_id?: unknown; samples?: unknown }
+      if (typeof d.server_id === 'number' && Array.isArray(d.samples) && d.samples.length > 0) {
+        const samples = d.samples.filter((s): s is LiveLatencySample =>
+          !!s && typeof s === 'object' &&
+          typeof (s as LiveLatencySample).task_id === 'number' &&
+          typeof (s as LiveLatencySample).time === 'string' &&
+          typeof (s as LiveLatencySample).latency_ms === 'number' &&
+          typeof (s as LiveLatencySample).loss === 'boolean',
+        )
+        if (samples.length > 0) {
+          latencySeqRef.current += 1
+          setLiveLatency({ seq: latencySeqRef.current, server_id: d.server_id, samples })
+        }
+      }
+      return
+    }
     const patch = parseServerLiveStatus(msg)
     if (!patch) return
     setServer((prev) => (prev && prev.id === patch.server_id ? mergeServerLiveStatus(prev, patch) : prev))
@@ -1429,6 +1448,7 @@ export default function ServerDetail() {
         server={server}
         busy={busy}
         toolbar={tabToolbar}
+        liveLatency={liveLatency}
         onServerPatch={(patch) => setServer((prev) => (prev ? { ...prev, ...patch } : prev))}
         onInstallSingbox={() => setInstallOpen(true)}
         onRestartSingbox={confirmRestartSingbox}

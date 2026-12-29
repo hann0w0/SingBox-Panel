@@ -399,6 +399,10 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 .sh-lat-chip:hover { border-color: var(--console-border-hover); }
+.sh-lat-chip.is-down {
+  border-color: color-mix(in srgb, var(--console-error) 35%, var(--console-border));
+  background: color-mix(in srgb, var(--console-error) 6%, var(--console-surface));
+}
 .sh-lat-chip.is-hidden {
   opacity: 0.45;
   background: transparent;
@@ -419,10 +423,66 @@
   font-variant-numeric: tabular-nums;
   color: var(--console-muted);
 }
+.sh-lat-val.is-down {
+  color: var(--console-error);
+  font-weight: 500;
+}
 .sh-lat-loss {
   font-size: 11px;
   font-family: var(--app-mono);
   color: var(--console-error);
+}
+.sh-lat-vgrid {
+  stroke: var(--console-border);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+.sh-lat-tick {
+  stroke: var(--console-border-strong);
+  stroke-width: 1;
+}
+.sh-lat-tick.is-minor {
+  stroke: var(--console-border);
+  opacity: 0.85;
+}
+.sh-lat-outage-band {
+  fill: var(--console-error);
+  opacity: 0.14;
+}
+.sh-lat-outage-band.is-partial {
+  opacity: 0.08;
+}
+.sh-lat-loss-tick {
+  fill: var(--console-error);
+  opacity: 0.72;
+}
+.sh-lat-loss-tick.is-full {
+  opacity: 0.92;
+}
+.sh-lat-tooltip-loss {
+  fill: var(--console-error);
+}
+.sh-lat-brush {
+  fill: var(--console-ink);
+  fill-opacity: 0.08;
+  stroke: var(--console-border-strong);
+  stroke-width: 1;
+}
+.sh-lat-reset-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--console-border);
+  border-radius: 6px;
+  background: var(--console-surface);
+  color: var(--console-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.sh-lat-reset-btn:hover {
+  border-color: var(--console-border-hover);
+  color: var(--console-ink);
 }
 
 .sh-lat-scope { display: flex; flex-direction: column; gap: 10px; }

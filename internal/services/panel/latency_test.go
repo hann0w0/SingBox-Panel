@@ -47,7 +47,7 @@ func TestLatencyTasksAndServerLatencyQuery(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	if err := recordLatencySamples(db, srv.ID, []protocol.LatencySample{
+	if _, err := recordLatencySamples(db, srv.ID, []protocol.LatencySample{
 		{TaskID: created.Task.ID, LatencyMs: 32.5, Loss: false, SampledAt: now.Add(-2 * time.Minute).Unix()},
 		{TaskID: created.Task.ID, LatencyMs: -1, Loss: true, SampledAt: now.Add(-1 * time.Minute).Unix()},
 		{TaskID: created.Task.ID, LatencyMs: 38.5, Loss: false, SampledAt: now.Unix()},
@@ -70,6 +70,92 @@ func TestLatencyTasksAndServerLatencyQuery(t *testing.T) {
 	s := resp.Series[0]
 	if s.LatestMs != 38.5 || s.AvgMs != 35.5 || s.MinMs != 32.5 || s.MaxMs != 38.5 || s.SampleCount != 3 || len(s.Points) != 3 {
 		t.Fatalf("unexpected series stats: %+v", s)
+	}
+	if resp.BucketSec <= 0 || resp.WindowStart.IsZero() || !resp.WindowEnd.After(resp.WindowStart) {
+		t.Fatalf("expected valid window metadata, got start=%v end=%v bucket=%d", resp.WindowStart, resp.WindowEnd, resp.BucketSec)
+	}
+	if !s.Points[1].Loss || s.Points[1].LossRate != 100 {
+		t.Fatalf("expected raw loss point to carry loss_rate=100, got %+v", s.Points[1])
+	}
+}
+
+func TestDownsampleLatencyPointsPreservesOutagesAndPartialLoss(t *testing.T) {
+	until := time.Date(2026, 12, 29, 14, 25, 0, 0, time.UTC)
+	since := until.Add(-24 * time.Hour)
+
+	// 1440 1-minute samples across 24h (720 buckets = 2 min/bucket):
+	// - minute 600 (1 of 2 samples in bucket): partial loss (50%)
+	// - last 5 minutes (1435..1439): full outage right at the trailing edge
+	records := make([]model.LatencyRecord, 0, 1440)
+	for i := 0; i < 1440; i++ {
+		ts := since.Add(time.Duration(i)*time.Minute + 30*time.Second)
+		loss := i == 600 || i >= 1435
+		ms := 150.0
+		if loss {
+			ms = -1
+		}
+		records = append(records, model.LatencyRecord{
+			LatencyMs: ms,
+			Loss:      loss,
+			SampledAt: ts,
+		})
+	}
+
+	pts := downsampleLatencyPoints(records, since, until, maxLatencyPoints)
+	if len(pts) != maxLatencyPoints {
+		t.Fatalf("expected %d buckets, got %d", maxLatencyPoints, len(pts))
+	}
+
+	var partialFound bool
+	for _, p := range pts {
+		if !p.Loss && p.LossRate > 0 {
+			partialFound = true
+			if p.LossRate != 50 {
+				t.Fatalf("expected partial bucket loss_rate=50, got %+v", p)
+			}
+			if p.LatencyMs != 150 {
+				t.Fatalf("expected partial bucket avg latency=150, got %+v", p)
+			}
+		}
+	}
+	if !partialFound {
+		t.Fatalf("expected partial loss bucket to be preserved")
+	}
+
+	last := pts[len(pts)-1]
+	if !last.Loss || last.LossRate != 100 || last.LatencyMs != -1 {
+		t.Fatalf("expected trailing 5-minute outage to produce full loss bucket, got %+v", last)
+	}
+	expectedLastTime := records[len(records)-1].SampledAt.UTC()
+	if !last.Time.Equal(expectedLastTime) {
+		t.Fatalf("expected trailing bucket timestamp %v, got %v", expectedLastTime, last.Time)
+	}
+}
+
+func TestLiveHubPublishLatency(t *testing.T) {
+	live := newLiveHub()
+	sub, _ := live.subscribe(42)
+	defer live.unsubscribe(42, sub)
+
+	ts := time.Date(2026, 12, 29, 14, 21, 34, 0, time.UTC)
+	live.publishLatency(42, []liveLatencySample{{
+		TaskID:    7,
+		Time:      ts,
+		LatencyMs: 158.4,
+		Loss:      false,
+	}})
+
+	select {
+	case evt := <-sub.ch:
+		if evt.Kind != "latency" {
+			t.Fatalf("expected kind=latency, got %q", evt.Kind)
+		}
+		payload, ok := evt.Data.(liveLatencyEvent)
+		if !ok || payload.ServerID != 42 || len(payload.Samples) != 1 || payload.Samples[0].TaskID != 7 {
+			t.Fatalf("unexpected latency event payload: %+v", evt.Data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for live latency event")
 	}
 }
 

@@ -1,0 +1,105 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { getServerLatency } from '../../../lib/api'
+import type { LiveLatencyEvent, ServerLatencyResponse } from '../../../lib/types'
+import LatencyCard from './LatencyCard'
+
+vi.mock('../../../lib/api', async (original) => ({
+  ...await original<typeof import('../../../lib/api')>(),
+  getServerLatency: vi.fn(),
+}))
+vi.mock('./svgChart', async (original) => ({
+  ...await original<typeof import('./svgChart')>(),
+  useSvgChartSize: () => ({ width: 560, height: 180 }),
+}))
+
+beforeEach(() => {
+  vi.resetAllMocks()
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+it('renders dynamic y-axis, midnight date tick, outage bands, and live SSE updates', async () => {
+  const end = Date.parse('2026-12-29T06:25:00.000Z') // 14:25 Asia/Shanghai
+  const start = end - 24 * 3600 * 1000
+  const resp: ServerLatencyResponse = {
+    range: '24h',
+    window_start: new Date(start).toISOString(),
+    window_end: new Date(end).toISOString(),
+    bucket_sec: 120,
+    series: [
+      {
+        task_id: 1,
+        name: '上海电信',
+        type: 'tcp',
+        target: 'sh-ct-v4.ip.zstaticcdn.com:80',
+        interval_sec: 60,
+        latest_ms: 160,
+        avg_ms: 160,
+        min_ms: 155,
+        max_ms: 165,
+        loss_rate: 0.6,
+        sample_count: 1440,
+        points: [
+          { time: new Date(start + 600_000).toISOString(), latency_ms: 158, loss: false, loss_rate: 0 },
+          { time: new Date(start + 12 * 3600_000).toISOString(), latency_ms: 162, loss: false, loss_rate: 40 },
+          { time: new Date(end - 60_000).toISOString(), latency_ms: 160, loss: false, loss_rate: 0 },
+        ],
+      },
+    ],
+  }
+
+  vi.mocked(getServerLatency).mockResolvedValue(resp)
+
+  const { container, rerender } = render(
+    <MemoryRouter>
+      <LatencyCard serverId={1} liveLatency={null} />
+    </MemoryRouter>,
+  )
+
+  await waitFor(() => {
+    expect(screen.getByText('上海电信')).toBeTruthy()
+  })
+
+  // Keeps 1d / 7d / 30d tabs.
+  expect(screen.getByRole('tab', { name: '1天' })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: '7天' })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: '30天' })).toBeTruthy()
+
+  // Dynamic Y-axis lifts above 0 ms when all points sit around 158-162 ms.
+  const axisLabels = Array.from(container.querySelectorAll('.tr-axis-label')).map((el) => el.textContent)
+  expect(axisLabels).not.toContain('0 ms')
+  // Midnight tick on 24h view renders MM/DD (12/29) instead of 00:00.
+  expect(axisLabels).toContain('12/29')
+
+  // Partial loss renders a bottom loss tick.
+  expect(container.querySelectorAll('.sh-lat-loss-tick').length).toBe(1)
+
+  // Live SSE report from agent immediately switches the chip to "断线" and adds an outage band.
+  const liveEvt: LiveLatencyEvent = {
+    seq: 1,
+    server_id: 1,
+    samples: [{
+      task_id: 1,
+      time: new Date(end + 60_000).toISOString(),
+      latency_ms: -1,
+      loss: true,
+    }],
+  }
+  rerender(
+    <MemoryRouter>
+      <LatencyCard serverId={1} liveLatency={liveEvt} />
+    </MemoryRouter>,
+  )
+
+  await waitFor(() => {
+    const chip = screen.getByRole('button', { name: /上海电信/ })
+    expect(chip.className).toContain('is-down')
+    expect(chip.textContent).toContain('断线')
+  })
+  expect(container.querySelectorAll('.sh-lat-outage-band').length).toBe(1)
+  expect(container.querySelectorAll('.sh-lat-loss-tick').length).toBe(2)
+})

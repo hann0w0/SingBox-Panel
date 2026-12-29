@@ -359,6 +359,42 @@ func (lh *liveHub) publishLog(serverID uint, evt protocol.LogEvt) {
 	lh.mu.Unlock()
 }
 
+type liveLatencySample struct {
+	TaskID    uint      `json:"task_id"`
+	Time      time.Time `json:"time"`
+	LatencyMs float64   `json:"latency_ms"`
+	Loss      bool      `json:"loss"`
+}
+
+type liveLatencyEvent struct {
+	ServerID uint                `json:"server_id"`
+	Samples  []liveLatencySample `json:"samples"`
+}
+
+// publishLatency forwards newly reported latency probes to live subscribers
+// for that server so the latency chart advances in lockstep with agent reports.
+func (lh *liveHub) publishLatency(serverID uint, samples []liveLatencySample) {
+	if len(samples) == 0 {
+		return
+	}
+	le := liveEvent{
+		Kind: "latency",
+		TS:   time.Now().UnixMilli(),
+		Data: liveLatencyEvent{
+			ServerID: serverID,
+			Samples:  samples,
+		},
+	}
+	lh.mu.Lock()
+	for _, sub := range lh.subs[serverID] {
+		select {
+		case sub.ch <- le:
+		default:
+		}
+	}
+	lh.mu.Unlock()
+}
+
 func (lh *liveHub) clearServer(serverID uint) {
 	lh.mu.Lock()
 	delete(lh.recentTraffic, serverID)

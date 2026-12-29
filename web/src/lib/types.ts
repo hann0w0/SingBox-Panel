@@ -239,6 +239,7 @@ export interface LatencyPoint {
   time: string
   latency_ms: number
   loss: boolean
+  loss_rate?: number
 }
 
 export interface LatencySeries {
@@ -258,7 +259,23 @@ export interface LatencySeries {
 
 export interface ServerLatencyResponse {
   range: TrafficRange
+  window_start?: string
+  window_end?: string
+  bucket_sec?: number
   series: LatencySeries[]
+}
+
+export interface LiveLatencySample {
+  task_id: number
+  time: string
+  latency_ms: number
+  loss: boolean
+}
+
+export interface LiveLatencyEvent {
+  seq: number
+  server_id: number
+  samples: LiveLatencySample[]
 }
 
 export type UserTrafficRange = '24h' | '7d' | '30d'

@@ -606,8 +606,11 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 		var e protocol.LatencyReportEvt
 		if len(env.Payload) <= 64<<10 && env.Decode(&e) == nil && len(e.Samples) > 0 {
 			now := time.Now()
-			if err := recordLatencySamples(h.db, serverID, e.Samples, now); err != nil {
+			saved, err := recordLatencySamples(h.db, serverID, e.Samples, now)
+			if err != nil {
 				log.Printf("latency: record server %d: %v", serverID, err)
+			} else if len(saved) > 0 && h.live != nil {
+				h.live.publishLatency(serverID, saved)
 			}
 			if h.AfterLatencyReport != nil {
 				h.AfterLatencyReport(serverID, e.Samples, now)

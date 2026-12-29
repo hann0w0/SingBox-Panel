@@ -94,13 +94,13 @@ func TestRuleInputUnmarshalListableScalars(t *testing.T) {
 	}
 }
 
-func TestNeedsAutoSniffOrderingAndHijackDNS(t *testing.T) {
-	// Sniff placed AFTER a domain rule must still trigger auto-sniff.
-	if !needsAutoSniff([]RuleInput{
+func TestNeedsAutoSniffScopedAndHijackDNS(t *testing.T) {
+	// Explicit unscoped global sniff rule suppresses duplicate auto-sniff even when reordered.
+	if needsAutoSniff([]RuleInput{
 		{Domain: []string{"example.com"}, Outbound: "direct"},
 		{Action: "sniff"},
 	}) {
-		t.Fatal("expected auto-sniff when sniff rule appears after domain rule")
+		t.Fatal("explicit global sniff rule must not trigger a duplicate auto-sniff")
 	}
 	// AuthUser-scoped or inverted sniff must not suppress auto-sniff.
 	if !needsAutoSniff([]RuleInput{

@@ -256,15 +256,14 @@ func statsService(address, secret string) (map[string]any, error) {
 }
 
 func needsAutoSniff(rules []RuleInput) bool {
+	needed := false
 	for _, r := range rules {
 		if routeRuleAction(r) == "sniff" && len(r.Inbound) == 0 && len(r.AuthUser) == 0 && !mBool(r.Extra, "invert") {
 			return false
 		}
-		if ruleNeedsSniff(r) {
-			return true
-		}
+		needed = needed || ruleNeedsSniff(r)
 	}
-	return false
+	return needed
 }
 
 // LoopbackGuardRule rejects proxied connections to the node itself as the final

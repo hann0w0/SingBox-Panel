@@ -46,6 +46,7 @@ type JSONSchema struct {
 	Discriminator        string                 `json:"x-discriminator,omitempty"`
 	Variants             map[string]*JSONSchema `json:"x-variants,omitempty"`
 	UI                   *UIMeta                `json:"x-ui,omitempty"`
+	extraTypes           []string               `json:"-"` // polymorphic sing-box field types accepted in addition to Type
 }
 
 // SchemaBundle is returned by GET /api/admin/schemas for frontend form
@@ -171,6 +172,7 @@ func tlsInboundSubSchema(includeReality bool) *JSONSchema {
 		},
 		"certificate_provider": {
 			Type:                 "object",
+			extraTypes:           []string{"string"},
 			AdditionalProperties: ptrBool(true),
 			Properties: map[string]*JSONSchema{
 				"type":           {Type: "string", Default: "acme", Enum: strEnum("acme", "cloudflare", "tailscale")},
@@ -220,7 +222,7 @@ func tlsOutboundSubSchema(includeReality bool) *JSONSchema {
 		"enabled":     {Type: "boolean", UI: &UIMeta{Label: "启用 TLS", Group: "TLS", Order: 1, Widget: "switch"}},
 		"server_name": {Type: "string", UI: &UIMeta{Label: "SNI", Group: "TLS", Order: 2}},
 		"insecure":    {Type: "boolean", UI: &UIMeta{Label: "跳过证书验证", Group: "TLS", Order: 3, Widget: "switch"}},
-		"alpn":        stringArraySchema(&UIMeta{Label: "ALPN", Group: "TLS", Order: 4, Widget: "tags"}),
+		"alpn":        listableStringArraySchema(&UIMeta{Label: "ALPN", Group: "TLS", Order: 4, Widget: "tags"}),
 		"min_version": {
 			Type: "string",
 			Enum: strEnum("", "1.0", "1.1", "1.2", "1.3"),
@@ -534,8 +536,7 @@ func InboundSchema() *JSONSchema {
 		"socks": inboundVariantWithListen(true, true, map[string]*JSONSchema{}),
 		"mixed": inboundVariantWithListen(true, true, map[string]*JSONSchema{}),
 		"http": inboundVariantWithListen(true, false, map[string]*JSONSchema{
-			"realm": {Type: "string", UI: &UIMeta{Label: "认证域", Group: "协议参数", Order: 1, Advanced: true}},
-			"tls":   tlsInboundSubSchema(false),
+			"tls": tlsInboundSubSchema(false),
 		}),
 		"tun": inboundVariant(map[string]*JSONSchema{
 			"interface_name":           {Type: "string", UI: &UIMeta{Label: "网卡名称", Group: "协议参数", Order: 1, Placeholder: "tun0"}},
@@ -636,8 +637,9 @@ func InboundSchema() *JSONSchema {
 				UI: &UIMeta{Label: "混淆", Group: "协议参数"},
 			},
 			"masquerade": {
-				Type: "string",
-				UI:   &UIMeta{Label: "伪装站点", Group: "协议参数", Order: 10, Advanced: true},
+				Type:       "string",
+				extraTypes: []string{"object"},
+				UI:         &UIMeta{Label: "伪装站点", Group: "协议参数", Order: 10, Advanced: true},
 			},
 			"bbr_profile": {
 				Type: "string",
@@ -693,7 +695,7 @@ func OutboundSchema() *JSONSchema {
 		// Shared sing-box Dial Fields
 		"detour":             {Type: "string", UI: &UIMeta{Label: "前置出站", Group: "其他参数", Order: 20, Advanced: true}},
 		"connect_timeout":    {Type: "string", UI: &UIMeta{Label: "连接超时", Group: "其他参数", Order: 21, Placeholder: "5s", Advanced: true}},
-		"domain_resolver":    {Type: "string", UI: &UIMeta{Label: "域名解析器", Group: "其他参数", Order: 22, Advanced: true}},
+		"domain_resolver":    {Type: "string", extraTypes: []string{"object"}, UI: &UIMeta{Label: "域名解析器", Group: "其他参数", Order: 22, Advanced: true}},
 		"bind_interface":     {Type: "string", UI: &UIMeta{Label: "绑定网卡", Group: "其他参数", Order: 23, Advanced: true}},
 		"inet4_bind_address": {Type: "string", UI: &UIMeta{Label: "绑定 IPv4 地址", Group: "其他参数", Order: 24, Advanced: true}},
 		"inet6_bind_address": {Type: "string", UI: &UIMeta{Label: "绑定 IPv6 地址", Group: "其他参数", Order: 25, Advanced: true}},
@@ -724,8 +726,9 @@ func OutboundSchema() *JSONSchema {
 			"plugin_opts": {Type: "string", UI: &UIMeta{Label: "插件参数", Group: "协议参数", Order: 4, Advanced: true}},
 			"network":     {Type: "string", Enum: strEnum("", "tcp", "udp"), UI: &UIMeta{Label: "网络限制", Group: "协议参数", Order: 5, Widget: "select", Advanced: true}},
 			"udp_over_tcp": {
-				Type: "boolean",
-				UI:   &UIMeta{Label: "UDP over TCP", Group: "协议参数", Order: 6, Widget: "switch", Advanced: true},
+				Type:       "boolean",
+				extraTypes: []string{"object"},
+				UI:         &UIMeta{Label: "UDP over TCP", Group: "协议参数", Order: 6, Widget: "switch", Advanced: true},
 			},
 			"multiplex": outboundMultiplexSubSchema(),
 		}),
@@ -743,7 +746,7 @@ func OutboundSchema() *JSONSchema {
 			"username":     {Type: "string", UI: &UIMeta{Label: "用户名", Group: "认证", Order: 1}},
 			"password":     {Type: "string", UI: &UIMeta{Label: "密码", Group: "认证", Order: 2, Widget: "password"}},
 			"network":      {Type: "string", Enum: strEnum("", "tcp", "udp"), UI: &UIMeta{Label: "网络限制", Group: "协议参数", Order: 2, Widget: "select", Advanced: true}},
-			"udp_over_tcp": {Type: "boolean", UI: &UIMeta{Label: "UDP over TCP", Group: "协议参数", Order: 3, Widget: "switch", Advanced: true}},
+			"udp_over_tcp": {Type: "boolean", extraTypes: []string{"object"}, UI: &UIMeta{Label: "UDP over TCP", Group: "协议参数", Order: 3, Widget: "switch", Advanced: true}},
 		}),
 		"http": outboundVariant(map[string]*JSONSchema{
 			"username": {Type: "string", UI: &UIMeta{Label: "用户名", Group: "认证", Order: 1}},
@@ -1033,7 +1036,7 @@ func RouteRuleSchema() *JSONSchema {
 			Enum: strEnum("", "default", "hybrid", "fallback"),
 			UI:   &UIMeta{Label: "网络策略", Group: "高级选项", Order: 96, Widget: "select", Actions: routeOptionsActions, Advanced: true},
 		},
-		"fallback_network_type": stringArraySchema(&UIMeta{
+		"fallback_network_type": listableStringArraySchema(&UIMeta{
 			Label: "备用网络类型", Group: "高级选项", Order: 97, Widget: "tags", Actions: routeOptionsActions, Advanced: true,
 		}),
 		"fallback_delay": {
@@ -1156,9 +1159,30 @@ func validateObjectAgainstSchema(path string, schema *JSONSchema, obj map[string
 	return nil
 }
 
+func schemaAcceptsExtraType(schema *JSONSchema, want string) bool {
+	for _, t := range schema.extraTypes {
+		if t == want {
+			return true
+		}
+	}
+	return false
+}
+
 func validateValueAgainstSchema(path string, schema *JSONSchema, val any) error {
 	if val == nil || schema == nil {
 		return nil
+	}
+	if len(schema.extraTypes) > 0 {
+		switch val.(type) {
+		case string:
+			if schemaAcceptsExtraType(schema, "string") {
+				return nil
+			}
+		case map[string]any:
+			if schemaAcceptsExtraType(schema, "object") {
+				return nil
+			}
+		}
 	}
 	switch schema.Type {
 	case "string":

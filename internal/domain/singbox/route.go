@@ -56,33 +56,101 @@ var knownRuleJSONKeys = map[string]bool{
 
 type ruleInputAlias RuleInput
 
+func unmarshalListableStrings(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if single == "" {
+			return nil, nil
+		}
+		return []string{single}, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func unmarshalListableInts(raw json.RawMessage) ([]int, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var single int
+	if err := json.Unmarshal(raw, &single); err == nil {
+		return []int{single}, nil
+	}
+	var list []int
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 // UnmarshalJSON decodes known typed fields while preserving any additional
 // sing-box route rule fields (such as domain_regex, process_name, invert) in Extra.
-// Legacy and native sing-box configs may encode "network" as either a single
-// string ("tcp") or a string list (["tcp", "udp"]); both are accepted.
+// Native sing-box configs accept single scalar values for all Listable rule
+// match fields (e.g. "network": "tcp", "domain": "a.com", "port": 443); both
+// scalar and slice forms are accepted.
 func (r *RuleInput) UnmarshalJSON(data []byte) error {
 	type ruleInputWire struct {
 		ruleInputAlias
-		Network json.RawMessage `json:"network,omitempty"`
+		AuthUser      json.RawMessage `json:"auth_user,omitempty"`
+		Inbound       json.RawMessage `json:"inbound,omitempty"`
+		Domain        json.RawMessage `json:"domain,omitempty"`
+		DomainSuffix  json.RawMessage `json:"domain_suffix,omitempty"`
+		DomainKeyword json.RawMessage `json:"domain_keyword,omitempty"`
+		IPCIDR        json.RawMessage `json:"ip_cidr,omitempty"`
+		SourceIPCIDR  json.RawMessage `json:"source_ip_cidr,omitempty"`
+		Port          json.RawMessage `json:"port,omitempty"`
+		Protocol      json.RawMessage `json:"protocol,omitempty"`
+		Sniffer       json.RawMessage `json:"sniffer,omitempty"`
+		Network       json.RawMessage `json:"network,omitempty"`
+		RuleSet       json.RawMessage `json:"rule_set,omitempty"`
 	}
 	var wire ruleInputWire
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
 	*r = RuleInput(wire.ruleInputAlias)
-	if len(wire.Network) > 0 && string(wire.Network) != "null" {
-		var single string
-		if err := json.Unmarshal(wire.Network, &single); err == nil {
-			if single != "" {
-				r.Network = []string{single}
-			}
-		} else {
-			var list []string
-			if err := json.Unmarshal(wire.Network, &list); err != nil {
-				return err
-			}
-			r.Network = list
-		}
+	var err error
+	if r.AuthUser, err = unmarshalListableStrings(wire.AuthUser); err != nil {
+		return err
+	}
+	if r.Inbound, err = unmarshalListableStrings(wire.Inbound); err != nil {
+		return err
+	}
+	if r.Domain, err = unmarshalListableStrings(wire.Domain); err != nil {
+		return err
+	}
+	if r.DomainSuffix, err = unmarshalListableStrings(wire.DomainSuffix); err != nil {
+		return err
+	}
+	if r.DomainKeyword, err = unmarshalListableStrings(wire.DomainKeyword); err != nil {
+		return err
+	}
+	if r.IPCIDR, err = unmarshalListableStrings(wire.IPCIDR); err != nil {
+		return err
+	}
+	if r.SourceIPCIDR, err = unmarshalListableStrings(wire.SourceIPCIDR); err != nil {
+		return err
+	}
+	if r.Port, err = unmarshalListableInts(wire.Port); err != nil {
+		return err
+	}
+	if r.Protocol, err = unmarshalListableStrings(wire.Protocol); err != nil {
+		return err
+	}
+	if r.Sniffer, err = unmarshalListableStrings(wire.Sniffer); err != nil {
+		return err
+	}
+	if r.Network, err = unmarshalListableStrings(wire.Network); err != nil {
+		return err
+	}
+	if r.RuleSet, err = unmarshalListableStrings(wire.RuleSet); err != nil {
+		return err
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -207,12 +275,10 @@ func buildOutbound(o OutboundInput) (json.RawMessage, error) {
 		return nil, err
 	}
 	base := deepCloneMap(o.Settings.Raw)
+	cleanStaleRawOutbound(base, o, rendered)
 	merged := deepMergeMaps(base, rendered)
 	if _, hasPE := o.Settings.Raw["packet_encoding"]; !hasPE && o.Settings.PacketEncoding == "" {
 		delete(merged, "packet_encoding")
-	}
-	if o.Type == "hysteria2" && o.Settings.ObfsType == "" && o.Settings.ObfsPassword == "" {
-		delete(merged, "obfs")
 	}
 	if o.Type == "tuic" && o.Settings.TUICUDPRelayMode == "" {
 		if rawMode, ok := o.Settings.Raw["udp_relay_mode"].(string); ok {
@@ -223,20 +289,113 @@ func buildOutbound(o OutboundInput) (json.RawMessage, error) {
 			}
 		}
 	}
-	if !o.Settings.TLS.Enabled && !o.Settings.TLS.Reality.Enabled && o.Settings.TLS.ACMEDomain == "" && !o.Settings.TLS.SelfSigned {
-		delete(merged, "tls")
-	}
-	if o.Settings.Transport.normalized() == nil {
-		delete(merged, "transport")
-	} else if trMap, ok := merged["transport"].(map[string]any); ok {
-		cleanStaleRawInboundTransport(merged, o.Settings.Transport)
-		_ = trMap
-	}
 	return json.Marshal(merged)
+}
+
+func cleanStaleRawOutbound(base map[string]any, o OutboundInput, rendered map[string]any) {
+	// Clean stale TLS fields before merging rendered TLS on top.
+	if !o.Settings.TLS.tlsEnabled() {
+		delete(base, "tls")
+	} else if tlsMap, ok := base["tls"].(map[string]any); ok {
+		renderedTLS, _ := rendered["tls"].(map[string]any)
+		if !o.Settings.TLS.ClientInsecure() {
+			delete(tlsMap, "insecure")
+		}
+		if mStr(renderedTLS, "server_name") == "" {
+			delete(tlsMap, "server_name")
+		}
+		if len(o.Settings.TLS.ALPN) == 0 {
+			delete(tlsMap, "alpn")
+		}
+		if !o.Settings.TLS.Reality.Enabled {
+			delete(tlsMap, "reality")
+		} else if rm, ok := tlsMap["reality"].(map[string]any); ok && len(o.Settings.TLS.Reality.ShortID) == 0 {
+			delete(rm, "short_id")
+		}
+		if _, hasUTLS := renderedTLS["utls"]; !hasUTLS {
+			delete(tlsMap, "utls")
+		}
+	}
+	// Clean stale transport fields before merging rendered transport on top.
+	cleanStaleRawInboundTransport(base, o.Settings.Transport)
+	// Clean stale protocol-specific fields.
+	switch o.Type {
+	case "vless":
+		if o.Settings.Flow == "" {
+			delete(base, "flow")
+		}
+	case "shadowsocks":
+		plugin, opts := ShadowsocksPluginFields(o.Settings.SSPlugin)
+		if plugin == "" {
+			delete(base, "plugin")
+			delete(base, "plugin_opts")
+		} else if opts == "" {
+			delete(base, "plugin_opts")
+		}
+	case "socks", "http":
+		user := o.Username
+		if user == "" {
+			user = o.Settings.Username
+		}
+		pw := o.Password
+		if pw == "" {
+			pw = o.Settings.Password
+		}
+		if user == "" {
+			delete(base, "username")
+		}
+		if pw == "" {
+			delete(base, "password")
+		}
+		if o.Type == "http" {
+			if o.Settings.HTTPPath == "" {
+				delete(base, "path")
+			}
+			if len(o.Settings.HTTPHeaders) == 0 {
+				delete(base, "headers")
+			}
+		}
+	case "hysteria2":
+		if o.Settings.UpMbps <= 0 {
+			delete(base, "up_mbps")
+		}
+		if o.Settings.DownMbps <= 0 {
+			delete(base, "down_mbps")
+		}
+		if buildHysteria2Obfs(o.Settings) == nil {
+			delete(base, "obfs")
+		} else if obfsMap, ok := base["obfs"].(map[string]any); ok {
+			if o.Settings.ObfsType != "gecko" || o.Settings.GeckoMinPacketSize <= 0 {
+				delete(obfsMap, "min_packet_size")
+			}
+			if o.Settings.ObfsType != "gecko" || o.Settings.GeckoMaxPacketSize <= 0 {
+				delete(obfsMap, "max_packet_size")
+			}
+		}
+	case "snell":
+		if o.Settings.SnellVersion != 4 || o.Settings.SnellObfsMode == "" || o.Settings.SnellObfsMode == "none" {
+			delete(base, "obfs_mode")
+			delete(base, "obfs_host")
+		} else if o.Settings.SnellObfsHost == "" {
+			delete(base, "obfs_host")
+		}
+		if o.Settings.SnellVersion != 6 || o.Settings.SnellMode == "" || o.Settings.SnellMode == "default" {
+			delete(base, "mode")
+		}
+		if !o.Settings.SnellReuse {
+			delete(base, "reuse")
+		}
+		if o.Settings.SnellNetwork == "" {
+			delete(base, "network")
+		}
+	}
 }
 
 // ruleNeedsSniff reports whether a rule matches on a sniffed domain or protocol.
 func ruleNeedsSniff(r RuleInput) bool {
+	if routeRuleAction(r) == "hijack-dns" {
+		return true
+	}
 	if len(r.Domain) > 0 || len(r.DomainSuffix) > 0 || len(r.DomainKeyword) > 0 || len(r.Protocol) > 0 {
 		return true
 	}

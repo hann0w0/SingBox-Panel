@@ -363,11 +363,7 @@ func extractInboundRaw(m map[string]any, singleUser bool) map[string]any {
 // isPanelManagedBuiltinOutbound reports outbound types/tags that the panel
 // manages directly as built-ins and never reports as skipped during import.
 func isPanelManagedBuiltinOutbound(typ, tag string) bool {
-	switch typ {
-	case "direct", "block":
-		return true
-	}
-	return tag == "direct"
+	return (typ == "direct" && tag == "direct") || typ == "block"
 }
 
 // builtinOutbounds are outbound types/tags the panel manages itself and never
@@ -567,7 +563,7 @@ func ParseServerConfig(raw []byte) (*ParsedConfig, error) {
 			out.Skipped = append(out.Skipped, fmt.Sprintf("入站 %s: 缺少 listen_port", in.Tag))
 			continue
 		}
-		if in.UserCount > 1 && in.Type != "snell" {
+		if (in.UserCount > 1 || (in.Type == "shadowsocks" && in.UserCount >= 1)) && in.Type != "snell" {
 			out.Skipped = append(out.Skipped, MultiUserImportWarning(in.Tag, in.UserCount))
 		}
 		if _, tlsWarnings := parseTLSWithWarnings(mMap(m, "tls")); len(tlsWarnings) > 0 {
@@ -676,6 +672,15 @@ func ParseServerConfig(raw []byte) (*ParsedConfig, error) {
 		kept = append(kept, r)
 	}
 	out.Rules = kept
+
+	for i := range out.RuleSets {
+		detour := out.RuleSets[i].DownloadDetour
+		if detour != "" && !known[detour] {
+			out.Skipped = append(out.Skipped,
+				fmt.Sprintf("规则集 %s: 下载出站 %s 未被导入，已回退为默认出站", out.RuleSets[i].Tag, detour))
+			out.RuleSets[i].DownloadDetour = ""
+		}
+	}
 
 	return out, nil
 }

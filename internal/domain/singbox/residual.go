@@ -62,17 +62,27 @@ var ownedRouteKeys = map[string]bool{
 	"rules": true, "rule_set": true, "final": true, "default_http_client": true,
 }
 
-// ownedInboundKeys are inbound.* keys BuildInbound always writes. users[] is
-// owned too: the panel names single-user credentials "user" and regenerates the
-// list from its own model, so a hand-written user name is not a lost field.
+// ownedInboundKeys are inbound.* keys BuildInbound owns. Keeping protocol-level
+// managed objects here prevents ApplyResidual from resurrecting TLS/transport/obfs
+// after an administrator disables them in the panel.
 var ownedInboundKeys = map[string]bool{
 	"type": true, "tag": true, "listen": true, "listen_port": true, "users": true,
+	"tls": true, "transport": true, "obfs": true, "fallback": true,
+	"up_mbps": true, "down_mbps": true, "ignore_client_bandwidth": true,
+	"congestion_control": true, "auth_timeout": true, "zero_rtt_handshake": true, "heartbeat": true,
+	"version": true, "psk": true, "obfs_mode": true, "mode": true, "handshake": true,
 }
 
 // ownedOutboundKeys are outbound.* keys the panel writes when rendering.
 var ownedOutboundKeys = map[string]bool{
 	"type": true, "tag": true, "server": true, "server_port": true,
 	"uuid": true, "username": true, "password": true, "method": true,
+	"tls": true, "transport": true, "obfs": true, "flow": true,
+	"plugin": true, "plugin_opts": true, "security": true, "alter_id": true,
+	"up_mbps": true, "down_mbps": true, "congestion_control": true,
+	"udp_relay_mode": true, "zero_rtt_handshake": true, "heartbeat": true,
+	"version": true, "psk": true, "reuse": true, "network": true,
+	"obfs_mode": true, "obfs_host": true, "mode": true, "path": true, "headers": true,
 }
 
 // ownedRuleKeys are route rule keys derived from RuleInput plus "outbound".
@@ -117,6 +127,9 @@ func unknownKeys(m map[string]any, owned map[string]bool) map[string]json.RawMes
 // of tags the panel successfully parsed. Inbounds/outbounds it could not parse
 // are kept whole so a config with an unsupported protocol still round-trips.
 func ExtractResidual(raw []byte, parsed *ParsedConfig) (Residual, error) {
+	if parsed == nil {
+		parsed = &ParsedConfig{}
+	}
 	var root map[string]any
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return Residual{}, fmt.Errorf("配置不是合法 JSON: %w", err)
@@ -170,9 +183,11 @@ func ExtractResidual(raw []byte, parsed *ParsedConfig) (Residual, error) {
 		}
 		tag := mStr(m, "tag")
 		if !knownOutbound[tag] {
-			// direct/block are panel-built, so only keep genuinely unsupported
-			// types; skipping the builtins avoids duplicating them.
-			if typ := mStr(m, "type"); typ != "direct" && typ != "block" && typ != "dns" {
+			// Only the built-in direct (tag "direct") and legacy block/dns
+			// builtins are skipped; custom direct outbounds with distinct tags
+			// (e.g. bind_interface/routing_mark) are preserved as pass-through.
+			typ := mStr(m, "type")
+			if !((typ == "direct" && tag == "direct") || typ == "block" || typ == "dns") {
 				rawEntry, err := json.Marshal(m)
 				if err == nil {
 					res.PassThroughOutbounds = append(res.PassThroughOutbounds, rawEntry)

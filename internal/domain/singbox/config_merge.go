@@ -118,9 +118,10 @@ func mergeConfigObjectList(source, before, after []any) ([]any, bool) {
 			object, _ := value.(map[string]any)
 			id, _ := object[key].(string)
 			index, known := oldByID[id]
-			if key == "name" && len(before) == 1 && oldIDs[0] == "user" {
+			if key == "name" && len(before) == 1 && oldIDs[0] == "user" && !claimedOldIDs["user"] {
 				// SingleUserIdentity projects the first manual credential with
-				// a canonical name, even when other raw users remain present.
+				// a canonical name, even when other raw users remain present
+				// (unless source already has an explicit "user" entry).
 				known = i == 0
 				index = 0
 				id = oldIDs[0]

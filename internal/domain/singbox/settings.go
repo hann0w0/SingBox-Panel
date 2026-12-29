@@ -664,11 +664,55 @@ func (t TransportSettings) normalized() *TransportSettings {
 	return &t
 }
 
+var validShadowsocksMethods = map[string]bool{
+	"2022-blake3-aes-128-gcm":       true,
+	"2022-blake3-aes-256-gcm":       true,
+	"2022-blake3-chacha20-poly1305": true,
+	"none":                          true,
+	"aes-128-gcm":                   true,
+	"aes-192-gcm":                   true,
+	"aes-256-gcm":                   true,
+	"chacha20-ietf-poly1305":        true,
+	"xchacha20-ietf-poly1305":       true,
+	"aes-128-ctr":                   true,
+	"aes-192-ctr":                   true,
+	"aes-256-ctr":                   true,
+	"aes-128-cfb":                   true,
+	"aes-192-cfb":                   true,
+	"aes-256-cfb":                   true,
+	"rc4-md5":                       true,
+	"chacha20-ietf":                 true,
+	"xchacha20":                     true,
+	"aes-128-ccm":                   true,
+	"aes-192-ccm":                   true,
+	"aes-256-ccm":                   true,
+	"aes-128-ocb":                   true,
+	"aes-192-ocb":                   true,
+	"aes-256-ocb":                   true,
+}
+
+var validUTLSFingerprints = map[string]bool{
+	"":           true,
+	"chrome":     true,
+	"firefox":    true,
+	"safari":     true,
+	"ios":        true,
+	"android":    true,
+	"edge":       true,
+	"360":        true,
+	"qq":         true,
+	"random":     true,
+	"randomized": true,
+}
+
 func (s InboundSettings) validateProtocol(typ string, allowExtendedTransport bool) error {
 	switch typ {
 	case "shadowsocks":
 		if s.Method == "" {
 			return fmt.Errorf("shadowsocks: method is required")
+		}
+		if !validShadowsocksMethods[s.Method] {
+			return fmt.Errorf("shadowsocks: unsupported method %q", s.Method)
 		}
 		if plugin, _ := ShadowsocksPluginFields(s.SSPlugin); plugin != "" && plugin != "obfs-local" && plugin != "v2ray-plugin" {
 			return fmt.Errorf("shadowsocks: unsupported plugin %q", plugin)
@@ -683,7 +727,7 @@ func (s InboundSettings) validateProtocol(typ string, allowExtendedTransport boo
 			return fmt.Errorf("vmess: alterId must be 0 or greater")
 		}
 	case "hysteria2", "tuic", "trojan", "naive", "hysteria", "anytls":
-		if !s.TLS.Enabled && s.TLS.ACMEDomain == "" && !s.TLS.Reality.Enabled {
+		if !s.TLS.tlsEnabled() {
 			return fmt.Errorf("%s: TLS is required", typ)
 		}
 	case "shadowtls":
@@ -723,11 +767,22 @@ func (s InboundSettings) validateProtocol(typ string, allowExtendedTransport boo
 	if typ == "hysteria2" && s.ObfsType == "gecko" && s.ObfsPassword == "" {
 		return fmt.Errorf("hysteria2: gecko obfs password is required")
 	}
-	if typ == "hysteria2" && s.ObfsType == "gecko" && ((s.GeckoMinPacketSize > 0 && s.GeckoMinPacketSize < 512) || (s.GeckoMaxPacketSize > 0 && s.GeckoMaxPacketSize < 512)) {
+	if typ == "hysteria2" && s.ObfsType == "gecko" && (s.GeckoMinPacketSize < 0 || s.GeckoMaxPacketSize < 0 || (s.GeckoMinPacketSize > 0 && s.GeckoMinPacketSize < 512) || (s.GeckoMaxPacketSize > 0 && s.GeckoMaxPacketSize < 512)) {
 		return fmt.Errorf("hysteria2: gecko packet sizes must be at least 512")
 	}
 	if typ == "hysteria2" && s.ObfsType == "gecko" && s.GeckoMinPacketSize > 0 && s.GeckoMaxPacketSize > 0 && s.GeckoMinPacketSize > s.GeckoMaxPacketSize {
 		return fmt.Errorf("hysteria2: gecko min packet size must not exceed max packet size")
+	}
+	if s.Transport.MaxEarlyData < 0 {
+		return fmt.Errorf("transport: max_early_data must be 0 or greater")
+	}
+	switch s.PacketEncoding {
+	case "", "none", "xudp", "packetaddr":
+	default:
+		return fmt.Errorf("%s: unsupported packet_encoding %q", typ, s.PacketEncoding)
+	}
+	if !validUTLSFingerprints[strings.ToLower(strings.TrimSpace(s.TLS.Fingerprint))] {
+		return fmt.Errorf("%s: unsupported uTLS fingerprint %q", typ, s.TLS.Fingerprint)
 	}
 	if typ == "hysteria2" && s.IgnoreClientBandwidth && (s.UpMbps > 0 || s.DownMbps > 0) {
 		return fmt.Errorf("hysteria2: ignore_client_bandwidth conflicts with up_mbps/down_mbps")
@@ -771,15 +826,18 @@ func (s InboundSettings) validateProtocol(typ string, allowExtendedTransport boo
 			return fmt.Errorf("%s: %s transport is only supported on vless/vmess/trojan", typ, s.Transport.Type)
 		}
 	}
-	// VLESS flow=xtls-rprx-vision requires a real TLS/REALITY connection; with
-	// plain TCP the client aborts at runtime ("not a valid supported TLS
-	// connection"), even though `check` passes. Reject the impossible combo.
+	// VLESS flow=xtls-rprx-vision requires a real TLS/REALITY connection over
+	// raw TCP; with plain TCP or a v2ray transport (ws/grpc/httpupgrade/etc.)
+	// sing-box rejects or aborts at runtime.
 	if typ == "vless" && s.Flow != "" {
 		if s.Flow != "xtls-rprx-vision" {
 			return fmt.Errorf("vless: unsupported flow %q", s.Flow)
 		}
-		if !s.TLS.Enabled && s.TLS.ACMEDomain == "" && !s.TLS.Reality.Enabled {
+		if !s.TLS.tlsEnabled() {
 			return fmt.Errorf("vless: flow %q requires TLS or REALITY", s.Flow)
+		}
+		if s.Transport.normalized() != nil {
+			return fmt.Errorf("vless: flow %q is only supported over raw TCP transport", s.Flow)
 		}
 	}
 	return nil

@@ -3,6 +3,7 @@ package singbox
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func orDefaultInt(v, def int) int {
 
 // buildTLS renders the inbound tls clause, or nil when the inbound has no TLS.
 func buildTLS(t TLSSettings) *tlsInbound {
-	if !t.Enabled && t.ACMEDomain == "" && !t.Reality.Enabled {
+	if !t.tlsEnabled() {
 		return nil
 	}
 	out := &tlsInbound{Enabled: true, ServerName: t.ServerName, ALPN: t.ALPN}
@@ -201,8 +202,10 @@ func BuildInbound(in InboundInput) (json.RawMessage, error) {
 	if err := in.Settings.Validate(in.Type); err != nil && !in.ProjectionOnly {
 		return nil, err
 	}
-	if in.Settings.IPv6Only && in.Settings.ListenAddress() == "::" {
-		return nil, fmt.Errorf("IPv6 入站必须绑定具体的本机 IPv6 地址")
+	if in.Settings.IPv6Only {
+		if addr, err := netip.ParseAddr(in.Settings.ListenAddress()); err != nil || addr.IsUnspecified() {
+			return nil, fmt.Errorf("IPv6 入站必须绑定具体的本机 IPv6 地址")
+		}
 	}
 	if !in.Settings.SingleUser && len(in.Users) > 0 {
 		// Imported wire-mode inputs can carry users without the panel opt-in.
@@ -429,23 +432,8 @@ func BuildInbound(in InboundInput) (json.RawMessage, error) {
 			}
 		}
 
-	case "mixed": // HTTP + SOCKS5 on one port
-		if in.Settings.UseMultiUser(in.Type) {
-			users := make([]map[string]any, 0, len(eff))
-			for _, u := range eff {
-				users = append(users, map[string]any{"username": u.Username, "password": u.Password})
-			}
-			if len(users) == 0 {
-				if in.Settings.Username == "" || in.Settings.Password == "" {
-					return nil, fmt.Errorf("mixed: multi-user mode requires a fallback credential when no users are active")
-				}
-				users = append(users, map[string]any{
-					"username": in.Settings.Username,
-					"password": in.Settings.Password,
-				})
-			}
-			m["users"] = users
-		} else if in.Settings.Username != "" || in.Settings.Password != "" {
+	case "mixed": // HTTP + SOCKS5 on one port (shared credential, matching SupportsMultiUser)
+		if in.Settings.Username != "" || in.Settings.Password != "" {
 			m["users"] = []map[string]any{
 				{"username": in.Settings.Username, "password": in.Settings.Password},
 			}

@@ -245,6 +245,7 @@ func parseVMess(uri string) (ClientNode, error) {
 		return ClientNode{}, fmt.Errorf("unsupported transport %q", network)
 	}
 	switch strings.ToLower(strings.TrimSpace(strOf(obj, "tls"))) {
+	case "", "none":
 	case "reality":
 		pbk := strOf(obj, "pbk")
 		if pbk == "" {
@@ -266,6 +267,8 @@ func parseVMess(uri string) (ClientNode, error) {
 		if insecureFromMap(obj) {
 			cn.Settings.TLS.Insecure = true
 		}
+	default:
+		return ClientNode{}, fmt.Errorf("unsupported vmess tls %q", strOf(obj, "tls"))
 	}
 	if a := strOf(obj, "alpn"); a != "" {
 		cn.Settings.TLS.ALPN = splitList(a)
@@ -442,12 +445,18 @@ func parseHysteria2(uri string) (ClientNode, error) {
 			cn.User.Password += ":" + password
 		}
 	}
+	if cn.User.Password == "" {
+		return ClientNode{}, fmt.Errorf("hysteria2 link missing password")
+	}
 	cn.Settings.TLS.Enabled = true
 	cn.Settings.TLS.ServerName = q.Get("sni")
 	if insecureFromQuery(q) {
 		cn.Settings.TLS.Insecure = true
 	}
-	if obfsType := strings.ToLower(strings.TrimSpace(q.Get("obfs"))); obfsType == "salamander" || obfsType == "gecko" {
+	if obfsType := strings.ToLower(strings.TrimSpace(q.Get("obfs"))); obfsType != "" && obfsType != "none" {
+		if obfsType != "salamander" && obfsType != "gecko" {
+			return ClientNode{}, fmt.Errorf("unsupported hysteria2 obfs %q", obfsType)
+		}
 		cn.Settings.ObfsType = obfsType
 		cn.Settings.ObfsPassword = q.Get("obfs-password")
 		if obfsType == "gecko" {
@@ -488,6 +497,9 @@ func parseHysteria(uri string) (ClientNode, error) {
 	q := u.Query()
 	cn := ClientNode{Name: shareName(u), Server: host, ServerPort: port, Type: "hysteria"}
 	cn.User.Password = q.Get("auth")
+	if cn.User.Password == "" {
+		return ClientNode{}, fmt.Errorf("hysteria link missing auth")
+	}
 	cn.Settings.TLS.Enabled = true
 	cn.Settings.TLS.ServerName = q.Get("peer")
 	if insecureFromQuery(q) {
@@ -520,6 +532,9 @@ func parseTUIC(uri string) (ClientNode, error) {
 	cn.User.UUID = u.User.Username()
 	if pw, ok := u.User.Password(); ok {
 		cn.User.Password = pw
+	}
+	if cn.User.Password == "" {
+		return ClientNode{}, fmt.Errorf("tuic link missing password")
 	}
 	cn.Settings.TLS.Enabled = true
 	cn.Settings.TLS.ServerName = q.Get("sni")

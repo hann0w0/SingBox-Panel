@@ -33,10 +33,15 @@ func HasConfigOverlay(encoded []byte) bool {
 
 func projectionObjects(p ConfigProjection) (map[string]json.RawMessage, map[string][]configMergeItem, error) {
 	p.Input.ProjectionOnly = true
-	for i, target := range p.RuleTargets {
-		if i < len(p.Input.Rules) {
-			p.Input.Rules[i].Outbound = target
+	if len(p.Input.Rules) > 0 {
+		rulesCopy := make([]RuleInput, len(p.Input.Rules))
+		copy(rulesCopy, p.Input.Rules)
+		for i, target := range p.RuleTargets {
+			if i < len(rulesCopy) {
+				rulesCopy[i].Outbound = target
+			}
 		}
+		p.Input.Rules = rulesCopy
 	}
 	raw, err := BuildServerConfig(p.Input)
 	if err != nil {
@@ -77,7 +82,7 @@ func projectionObjects(p ConfigProjection) (map[string]json.RawMessage, map[stri
 		ruleIDs = append(ruleIDs, "auto:sniff")
 	}
 	ruleIDs = append(ruleIDs, p.IDs["rules"]...)
-	if p.Input.StatsController != "" {
+	if p.Input.StatsController != "" || p.Input.StatsAPI != "" {
 		ruleIDs = append(ruleIDs, "stats:loopback")
 	}
 	if len(ruleIDs) != len(rules) {

@@ -29,9 +29,18 @@ const (
 	// format parser. The HTTP endpoint applies the same limit before calling
 	// ParseSubscription, so this also protects callers which use the parser
 	// directly.
-	SubscriptionImportMaxBytes = 4 << 20
-	SubscriptionImportMaxNodes = 512
+	SubscriptionImportMaxBytes   = 4 << 20
+	SubscriptionImportMaxNodes   = 512
+	SubscriptionImportMaxSkipped = 200
 )
+
+var importKeyReplacer = strings.NewReplacer("-", "", "_", "", " ", "")
+
+func appendImportIssue(skipped *[]ImportIssue, issue ImportIssue) {
+	if len(*skipped) < SubscriptionImportMaxSkipped {
+		*skipped = append(*skipped, issue)
+	}
+}
 
 // ImportedNode is the storage-neutral representation returned by the
 // subscription parser. Link is retained only when the input was already a
@@ -90,47 +99,49 @@ func parseSubscriptionDepth(raw []byte, depth int) (SubscriptionParseResult, err
 		return SubscriptionParseResult{}, fmt.Errorf("订阅内容为空")
 	}
 
-	// A Surge profile has a distinctive section header — or, for providers that
-	// ship a bare server list, at least one Surge-shaped proxy line. Parse it
-	// before YAML so comments and arbitrary INI keys cannot be mistaken for
-	// URI lines.
-	if hasSurgeProxySection(trimmed) || looksLikeSurgeProxies(trimmed) {
+	// Explicit INI section headers are unambiguous and cheap to detect.
+	if hasSurgeProxySection(trimmed) {
 		return parseSurgeSubscription(trimmed)
 	}
-
-	// Clash profiles are YAML mappings with a top-level proxies sequence. We
-	// only claim the YAML format when that key is present; this lets a YAML-ish
-	// error payload still produce useful per-line diagnostics below.
-	if isClashYAML(trimmed) {
-		return parseClashSubscription(trimmed)
-	}
-
-	// Quantumult X stores inline nodes in [server_local] as protocol=host:port
-	// lines. Only parse that local section; server_remote entries are references
-	// to another subscription and must not trigger a second network fetch here.
 	if hasQuantumultServerSection(trimmed) {
 		return parseQuantumultSubscription(trimmed)
 	}
 
-	// Some subscription services negotiate a sing-box JSON profile from the
-	// request headers. It is still a node subscription when it contains a
-	// top-level outbounds array; parse it before the generic line parser so the
-	// JSON itself is not reported as one malformed share link.
-	if isSingBoxJSON(trimmed) {
-		return parseSingBoxSubscription(trimmed)
+	// Single-pass JSON dispatch avoids re-parsing the same payload 3-4 times.
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		var jsonRoot any
+		if err := json.Unmarshal(trimmed, &jsonRoot); err == nil {
+			if obj, ok := jsonRoot.(map[string]any); ok {
+				if isClashRootMap(obj) {
+					return parseClashSubscriptionRoot(obj)
+				}
+				if hasSingBoxOutbounds(obj) {
+					return parseSingBoxSubscriptionRoot(obj)
+				}
+				if hasV2RayOutbounds(obj) {
+					return parseV2RayJSONSubscriptionRoot(obj)
+				}
+			}
+			if isSIP008Root(jsonRoot) {
+				return parseSIP008SubscriptionRoot(jsonRoot)
+			}
+		}
 	}
 
-	// V2Ray/Xray profiles use a different JSON schema: each outbound has a
-	// protocol field and keeps its server credentials under settings. Handle
-	// those profiles separately instead of treating them as sing-box JSON.
-	if isV2RayJSON(trimmed) {
-		return parseV2RayJSONSubscription(trimmed)
+	// Clash profiles are YAML mappings with a top-level proxies sequence. Parse
+	// YAML once and reuse the decoded root.
+	if trimmed[0] != '{' && trimmed[0] != '[' && !looksLikeShareLinkList(trimmed) {
+		var yamlRoot map[string]any
+		if err := yaml.Unmarshal(trimmed, &yamlRoot); err == nil && isClashRootMap(yamlRoot) {
+			return parseClashSubscriptionRoot(yamlRoot)
+		}
 	}
 
-	// SIP008 is the standardized JSON subscription format for Shadowsocks.
-	// It may be either a top-level array or an object containing `servers`.
-	if isSIP008JSON(trimmed) {
-		return parseSIP008Subscription(trimmed)
+	// Sectionless Surge proxy lists are checked only after structured formats
+	// and URI lists, so a Clash/JSON/URI payload containing '=' cannot be
+	// misclassified as Surge.
+	if !looksLikeShareLinkList(trimmed) && looksLikeSurgeProxies(trimmed) {
+		return parseSurgeSubscription(trimmed)
 	}
 
 	// Providers generally base64-encode a newline-separated URI list. Decode
@@ -150,6 +161,30 @@ func parseSubscriptionDepth(raw []byte, depth int) (SubscriptionParseResult, err
 	}
 
 	return parseLinkLines(trimmed)
+}
+
+func looksLikeShareLinkList(raw []byte) bool {
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 1024), SubscriptionImportMaxBytes)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		line = strings.TrimPrefix(line, "\ufeff")
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line, "- "))
+		lower := strings.ToLower(line)
+		for _, prefix := range []string{
+			"vless://", "vmess://", "ss://", "trojan://",
+			"hysteria2://", "hy2://", "hysteria://", "hy1://",
+			"tuic://", "anytls://", "socks5://", "socks://",
+		} {
+			if strings.HasPrefix(lower, prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasSurgeProxySection(raw []byte) bool {
@@ -185,14 +220,33 @@ var surgeProxyTypes = map[string]bool{
 // that emit a bare server list).
 func isSurgeProxyLine(line string) bool {
 	i := strings.IndexByte(line, '=')
-	if i < 0 {
+	if i <= 0 {
 		return false
 	}
-	rest := strings.TrimSpace(line[i+1:])
-	if j := strings.IndexByte(rest, ','); j >= 0 {
-		rest = rest[:j]
+	left := strings.TrimSpace(line[:i])
+	if left == "" || strings.Contains(left, "://") || strings.ContainsRune(left, '?') {
+		return false
 	}
-	return surgeProxyTypes[strings.ToLower(strings.TrimSpace(rest))]
+	fields := splitSurgeFields(line[i+1:])
+	if len(fields) < 2 {
+		return false
+	}
+	if !surgeProxyTypes[strings.ToLower(strings.TrimSpace(fields[0]))] {
+		return false
+	}
+	host := strings.TrimSpace(fields[1])
+	if host == "" {
+		return false
+	}
+	if len(fields) >= 3 {
+		if n, err := strconv.Atoi(strings.TrimSpace(fields[2])); err == nil && n > 0 && n <= 65535 {
+			return true
+		}
+	}
+	if _, port, err := splitHostPort(host); err == nil && port > 0 && port <= 65535 {
+		return true
+	}
+	return false
 }
 
 // looksLikeSurgeProxies reports whether the payload contains at least one
@@ -214,9 +268,8 @@ func looksLikeSurgeProxies(raw []byte) bool {
 	return false
 }
 
-func isClashYAML(raw []byte) bool {
-	var root map[string]any
-	if err := yaml.Unmarshal(raw, &root); err != nil || root == nil {
+func isClashRootMap(root map[string]any) bool {
+	if root == nil {
 		return false
 	}
 	for k, v := range root {
@@ -233,19 +286,22 @@ func isClashYAML(raw []byte) bool {
 	return false
 }
 
-func isSingBoxJSON(raw []byte) bool {
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+func isClashYAML(raw []byte) bool {
+	var root map[string]any
+	if err := yaml.Unmarshal(raw, &root); err != nil || root == nil {
 		return false
 	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(root["outbounds"], &items); err != nil {
+	return isClashRootMap(root)
+}
+
+func hasSingBoxOutbounds(root map[string]any) bool {
+	items, ok := root["outbounds"].([]any)
+	if !ok {
 		return false
 	}
 	for _, item := range items {
-		var m map[string]json.RawMessage
-		if json.Unmarshal(item, &m) == nil {
-			if _, ok := m["type"]; ok {
+		if m, ok := item.(map[string]any); ok {
+			if _, hasType := m["type"]; hasType {
 				return true
 			}
 		}
@@ -253,24 +309,35 @@ func isSingBoxJSON(raw []byte) bool {
 	return false
 }
 
-func isV2RayJSON(raw []byte) bool {
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &root); err != nil || root == nil {
-		return false
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(root["outbounds"], &items); err != nil {
+func hasV2RayOutbounds(root map[string]any) bool {
+	items, ok := root["outbounds"].([]any)
+	if !ok {
 		return false
 	}
 	for _, item := range items {
-		var m map[string]json.RawMessage
-		if json.Unmarshal(item, &m) == nil {
-			if _, ok := m["protocol"]; ok {
+		if m, ok := item.(map[string]any); ok {
+			if _, hasProto := m["protocol"]; hasProto {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isSingBoxJSON(raw []byte) bool {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+		return false
+	}
+	return hasSingBoxOutbounds(root)
+}
+
+func isV2RayJSON(raw []byte) bool {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+		return false
+	}
+	return hasV2RayOutbounds(root)
 }
 
 func hasQuantumultServerSection(raw []byte) bool {
@@ -283,11 +350,7 @@ func hasQuantumultServerSection(raw []byte) bool {
 	return false
 }
 
-func isSIP008JSON(raw []byte) bool {
-	var root any
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return false
-	}
+func isSIP008Root(root any) bool {
 	items := root
 	if object, ok := root.(map[string]any); ok {
 		items = object["servers"]
@@ -305,6 +368,14 @@ func isSIP008JSON(raw []byte) bool {
 	return false
 }
 
+func isSIP008JSON(raw []byte) bool {
+	var root any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return false
+	}
+	return isSIP008Root(root)
+}
+
 // parseSingBoxSubscription imports client outbounds from a sing-box JSON
 // profile. Built-in and group outbounds are intentionally skipped because they
 // are routing objects, not standalone nodes that can be assigned to a user.
@@ -313,6 +384,10 @@ func parseSingBoxSubscription(raw []byte) (SubscriptionParseResult, error) {
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return SubscriptionParseResult{}, fmt.Errorf("sing-box JSON 解析失败: %w", err)
 	}
+	return parseSingBoxSubscriptionRoot(root)
+}
+
+func parseSingBoxSubscriptionRoot(root map[string]any) (SubscriptionParseResult, error) {
 	items, ok := root["outbounds"].([]any)
 	if !ok {
 		return SubscriptionParseResult{}, errors.New("sing-box JSON 未找到 outbounds 节点")
@@ -321,7 +396,7 @@ func parseSingBoxSubscription(raw []byte) (SubscriptionParseResult, error) {
 	for _, item := range items {
 		m, ok := item.(map[string]any)
 		if !ok {
-			result.Skipped = append(result.Skipped, ImportIssue{Error: "sing-box outbounds 条目不是对象"})
+			appendImportIssue(&result.Skipped, ImportIssue{Error: "sing-box outbounds 条目不是对象"})
 			continue
 		}
 		// Routing objects are expected in a complete client profile. They are
@@ -332,18 +407,18 @@ func parseSingBoxSubscription(raw []byte) (SubscriptionParseResult, error) {
 			continue
 		}
 		if len(result.Nodes) >= SubscriptionImportMaxNodes {
-			result.Skipped = append(result.Skipped, ImportIssue{Error: "节点数量超过限制"})
+			appendImportIssue(&result.Skipped, ImportIssue{Error: "节点数量超过限制"})
 			continue
 		}
 		ob, ok := parseOutbound(m)
 		if !ok {
-			result.Skipped = append(result.Skipped, ImportIssue{
+			appendImportIssue(&result.Skipped, ImportIssue{
 				Input: mStr(m, "tag"), SourceName: mStr(m, "tag"), Error: fmt.Sprintf("无法导入的出站类型 %q", mStr(m, "type")),
 			})
 			continue
 		}
 		if strings.TrimSpace(ob.Server) == "" || ob.ServerPort < 1 || ob.ServerPort > 65535 {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: ob.Tag, SourceName: ob.Tag, Error: "地址或端口无效"})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: ob.Tag, SourceName: ob.Tag, Error: "地址或端口无效"})
 			continue
 		}
 		cn := ClientNode{
@@ -352,7 +427,7 @@ func parseSingBoxSubscription(raw []byte) (SubscriptionParseResult, error) {
 			User:     ProxyUser{Username: ob.Username, UUID: ob.UUID, Password: ob.Password},
 		}
 		if err := cn.Settings.ValidateClientOutbound(cn.Type); err != nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: ob.Tag, SourceName: ob.Tag, Error: err.Error()})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: ob.Tag, SourceName: ob.Tag, Error: err.Error()})
 			continue
 		}
 		result.Nodes = append(result.Nodes, importedNodeFromClient(cn, "", false))
@@ -368,6 +443,10 @@ func parseV2RayJSONSubscription(raw []byte) (SubscriptionParseResult, error) {
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return SubscriptionParseResult{}, fmt.Errorf("V2Ray/Xray JSON 解析失败: %w", err)
 	}
+	return parseV2RayJSONSubscriptionRoot(root)
+}
+
+func parseV2RayJSONSubscriptionRoot(root map[string]any) (SubscriptionParseResult, error) {
 	items, ok := root["outbounds"].([]any)
 	if !ok {
 		return SubscriptionParseResult{}, errors.New("V2Ray/Xray JSON 未找到 outbounds 节点")
@@ -376,14 +455,21 @@ func parseV2RayJSONSubscription(raw []byte) (SubscriptionParseResult, error) {
 	for _, item := range items {
 		m := yamlMap(item)
 		if m == nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Error: "V2Ray/Xray outbound 条目不是对象"})
+			appendImportIssue(&result.Skipped, ImportIssue{Error: "V2Ray/Xray outbound 条目不是对象"})
 			continue
 		}
-		nodes, issues := parseV2RayOutbound(m)
-		result.Skipped = append(result.Skipped, issues...)
+		remaining := SubscriptionImportMaxNodes - len(result.Nodes)
+		nodes, issues := parseV2RayOutboundBudget(m, remaining)
+		for _, issue := range issues {
+			appendImportIssue(&result.Skipped, issue)
+		}
 		for _, node := range nodes {
+			if err := node.Settings.ValidateClientOutbound(node.Type); err != nil {
+				appendImportIssue(&result.Skipped, ImportIssue{Input: node.Name, SourceName: node.Name, Error: err.Error()})
+				continue
+			}
 			if len(result.Nodes) >= SubscriptionImportMaxNodes {
-				result.Skipped = append(result.Skipped, ImportIssue{Input: node.Name, Error: "节点数量超过限制"})
+				appendImportIssue(&result.Skipped, ImportIssue{Input: node.Name, Error: "节点数量超过限制"})
 				continue
 			}
 			result.Nodes = append(result.Nodes, importedNodeFromClient(node, "", false))
@@ -396,6 +482,10 @@ func parseV2RayJSONSubscription(raw []byte) (SubscriptionParseResult, error) {
 }
 
 func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
+	return parseV2RayOutboundBudget(m, SubscriptionImportMaxNodes)
+}
+
+func parseV2RayOutboundBudget(m map[string]any, remaining int) ([]ClientNode, []ImportIssue) {
 	protocol := normalizeProtocol(getString(m, "protocol", "type"))
 	tag := strings.TrimSpace(getString(m, "tag", "name"))
 	// These route locally, reject traffic, or dispatch to DNS/an inbound; they
@@ -416,11 +506,11 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 	}
 	var nodes []ClientNode
 	var issues []ImportIssue
-	addNode := func(server string, port int, suffix string, nodeSettings InboundSettings, user ProxyUser) {
+	addNode := func(server string, port int, suffix string, nodeSettings InboundSettings, user ProxyUser) bool {
 		server = strings.TrimSpace(server)
 		if server == "" || port < 1 || port > 65535 {
-			issues = append(issues, ImportIssue{Input: tag, Error: "地址或端口无效"})
-			return
+			appendImportIssue(&issues, ImportIssue{Input: tag, Error: "地址或端口无效"})
+			return true
 		}
 		name := tag
 		if name == "" {
@@ -429,31 +519,37 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 		if suffix != "" {
 			name += " " + suffix
 		}
+		if remaining <= 0 || len(nodes) >= remaining {
+			appendImportIssue(&issues, ImportIssue{Input: name, Error: "节点数量超过限制"})
+			return false
+		}
 		nodes = append(nodes, ClientNode{
 			Name: name, Server: server, ServerPort: port, Type: protocol,
 			Settings: nodeSettings, User: user,
 		})
+		return true
 	}
 
 	switch protocol {
 	case "vmess", "vless":
-		for endpointIndex, rawEndpoint := range yamlList(getAny(settings, "vnext")) {
+		vnext := yamlList(getAny(settings, "vnext"))
+		for endpointIndex, rawEndpoint := range vnext {
 			endpoint := yamlMap(rawEndpoint)
 			if endpoint == nil {
-				issues = append(issues, ImportIssue{Input: tag, Error: "vnext 条目不是对象"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: "vnext 条目不是对象"})
 				continue
 			}
 			server := getString(endpoint, "address", "server", "host")
 			port := getInt(endpoint, "port", "server-port", "server_port")
 			users := yamlList(getAny(endpoint, "users"))
 			if len(users) == 0 {
-				issues = append(issues, ImportIssue{Input: tag, Error: "vnext 缺少 users"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: "vnext 缺少 users"})
 				continue
 			}
 			for userIndex, rawUser := range users {
 				user := yamlMap(rawUser)
 				if user == nil {
-					issues = append(issues, ImportIssue{Input: tag, Error: "vnext users 条目不是对象"})
+					appendImportIssue(&issues, ImportIssue{Input: tag, Error: "vnext users 条目不是对象"})
 					continue
 				}
 				nodeSettings := baseSettings
@@ -469,7 +565,7 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 					nodeSettings.Flow = getString(user, "flow")
 				}
 				if credential.UUID == "" {
-					issues = append(issues, ImportIssue{Input: tag, Error: protocol + " 用户缺少 id/uuid"})
+					appendImportIssue(&issues, ImportIssue{Input: tag, Error: protocol + " 用户缺少 id/uuid"})
 					continue
 				}
 				suffix := ""
@@ -479,10 +575,12 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 						suffix = fmt.Sprintf("user-%d", userIndex+1)
 					}
 				}
-				if len(yamlList(getAny(settings, "vnext"))) > 1 && suffix == "" {
+				if len(vnext) > 1 && suffix == "" {
 					suffix = fmt.Sprintf("server-%d", endpointIndex+1)
 				}
-				addNode(server, port, suffix, nodeSettings, credential)
+				if !addNode(server, port, suffix, nodeSettings, credential) {
+					return nodes, issues
+				}
 			}
 		}
 	case "trojan":
@@ -490,7 +588,7 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 		for index, rawServer := range servers {
 			server := yamlMap(rawServer)
 			if server == nil {
-				issues = append(issues, ImportIssue{Input: tag, Error: "trojan servers 条目不是对象"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: "trojan servers 条目不是对象"})
 				continue
 			}
 			nodeSettings := baseSettings
@@ -499,27 +597,29 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 			}
 			password := getString(server, "password", "passwd")
 			if password == "" {
-				issues = append(issues, ImportIssue{Input: tag, Error: "trojan server 缺少 password"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: "trojan server 缺少 password"})
 				continue
 			}
 			suffix := ""
 			if len(servers) > 1 {
 				suffix = fmt.Sprintf("server-%d", index+1)
 			}
-			addNode(getString(server, "address", "server", "host"), getInt(server, "port", "server-port", "server_port"), suffix, nodeSettings, ProxyUser{Password: password})
+			if !addNode(getString(server, "address", "server", "host"), getInt(server, "port", "server-port", "server_port"), suffix, nodeSettings, ProxyUser{Password: password}) {
+				return nodes, issues
+			}
 		}
 	case "shadowsocks":
 		servers := yamlList(getAny(settings, "servers"))
 		for index, rawServer := range servers {
 			server := yamlMap(rawServer)
 			if server == nil {
-				issues = append(issues, ImportIssue{Input: tag, Error: "shadowsocks servers 条目不是对象"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: "shadowsocks servers 条目不是对象"})
 				continue
 			}
 			password := getString(server, "password", "passwd")
 			method := getString(server, "method", "cipher", "encrypt-method")
 			if password == "" || method == "" {
-				issues = append(issues, ImportIssue{Input: tag, Error: "shadowsocks server 缺少 method 或 password"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: "shadowsocks server 缺少 method 或 password"})
 				continue
 			}
 			nodeSettings := baseSettings
@@ -531,14 +631,16 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 			if len(servers) > 1 {
 				suffix = fmt.Sprintf("server-%d", index+1)
 			}
-			addNode(getString(server, "address", "server", "host"), getInt(server, "port", "server-port", "server_port"), suffix, nodeSettings, ProxyUser{Password: password})
+			if !addNode(getString(server, "address", "server", "host"), getInt(server, "port", "server-port", "server_port"), suffix, nodeSettings, ProxyUser{Password: password}) {
+				return nodes, issues
+			}
 		}
 	case "socks", "http":
 		servers := yamlList(getAny(settings, "servers"))
 		for index, rawServer := range servers {
 			server := yamlMap(rawServer)
 			if server == nil {
-				issues = append(issues, ImportIssue{Input: tag, Error: protocol + " servers 条目不是对象"})
+				appendImportIssue(&issues, ImportIssue{Input: tag, Error: protocol + " servers 条目不是对象"})
 				continue
 			}
 			users := yamlList(getAny(server, "users"))
@@ -548,7 +650,7 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 			for userIndex, rawUser := range users {
 				user := yamlMap(rawUser)
 				if user == nil {
-					issues = append(issues, ImportIssue{Input: tag, Error: protocol + " users 条目不是对象"})
+					appendImportIssue(&issues, ImportIssue{Input: tag, Error: protocol + " users 条目不是对象"})
 					continue
 				}
 				suffix := ""
@@ -558,11 +660,13 @@ func parseV2RayOutbound(m map[string]any) ([]ClientNode, []ImportIssue) {
 				nodeSettings := baseSettings
 				nodeSettings.Username = getString(user, "user", "username")
 				nodeSettings.Password = getString(user, "pass", "password")
-				addNode(getString(server, "address", "server", "host"), getInt(server, "port", "server-port", "server_port"), suffix, nodeSettings, ProxyUser{})
+				if !addNode(getString(server, "address", "server", "host"), getInt(server, "port", "server-port", "server_port"), suffix, nodeSettings, ProxyUser{}) {
+					return nodes, issues
+				}
 			}
 		}
 	default:
-		issues = append(issues, ImportIssue{Input: tag, Error: fmt.Sprintf("无法导入的 V2Ray/Xray 协议 %q", protocol)})
+		appendImportIssue(&issues, ImportIssue{Input: tag, Error: fmt.Sprintf("无法导入的 V2Ray/Xray 协议 %q", protocol)})
 	}
 	return nodes, issues
 }
@@ -711,7 +815,10 @@ func parseQuantumultSubscription(raw []byte) (SubscriptionParseResult, error) {
 			m["sni"] = tlsHost
 		}
 		obfs := strings.ToLower(getString(m, "obfs"))
-		if obfs == "ws" || obfs == "wss" {
+		if obfs == "over-tls" {
+			m["tls"] = true
+			delete(m, "obfs")
+		} else if obfs == "ws" || obfs == "wss" {
 			if protocol == "shadowsocks" {
 				pluginOpts := map[string]any{"mode": "websocket", "tls": obfs == "wss"}
 				pluginArgs := []string{"mode=websocket"}
@@ -771,6 +878,10 @@ func parseSIP008Subscription(raw []byte) (SubscriptionParseResult, error) {
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return SubscriptionParseResult{}, fmt.Errorf("SIP008 JSON 解析失败: %w", err)
 	}
+	return parseSIP008SubscriptionRoot(root)
+}
+
+func parseSIP008SubscriptionRoot(root any) (SubscriptionParseResult, error) {
 	items := root
 	if object, ok := root.(map[string]any); ok {
 		items = object["servers"]
@@ -783,11 +894,11 @@ func parseSIP008Subscription(raw []byte) (SubscriptionParseResult, error) {
 	for _, item := range list {
 		m := yamlMap(item)
 		if m == nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Error: "SIP008 server 条目不是对象"})
+			appendImportIssue(&result.Skipped, ImportIssue{Error: "SIP008 server 条目不是对象"})
 			continue
 		}
 		if len(result.Nodes) >= SubscriptionImportMaxNodes {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: getString(m, "remarks", "name", "id"), Error: "节点数量超过限制"})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: getString(m, "remarks", "name", "id"), Error: "节点数量超过限制"})
 			continue
 		}
 		method := getString(m, "method")
@@ -795,11 +906,16 @@ func parseSIP008Subscription(raw []byte) (SubscriptionParseResult, error) {
 		server := getString(m, "server")
 		port := getInt(m, "server_port")
 		if method == "" || password == "" || server == "" || port < 1 || port > 65535 {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: getString(m, "remarks", "name", "id"), SourceName: getString(m, "remarks", "name", "id"), Error: "SIP008 server 缺少有效的 server/server_port/method/password"})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: getString(m, "remarks", "name", "id"), SourceName: getString(m, "remarks", "name", "id"), Error: "SIP008 server 缺少有效的 server/server_port/method/password"})
 			continue
 		}
 		settings := InboundSettings{Method: method, SSServerPSK: password, SingleUser: true}
 		settings.SSPlugin = JoinShadowsocksPluginFields(getString(m, "plugin"), getString(m, "plugin_opts"))
+		if err := settings.ValidateClientOutbound("shadowsocks"); err != nil {
+			name := getString(m, "remarks", "name", "id")
+			appendImportIssue(&result.Skipped, ImportIssue{Input: name, SourceName: name, Error: err.Error()})
+			continue
+		}
 		result.Nodes = append(result.Nodes, importedNodeFromClient(ClientNode{
 			Name: getString(m, "remarks", "name", "id"), Server: server, ServerPort: port,
 			Type: "shadowsocks", Settings: settings, User: ProxyUser{Password: password},
@@ -827,16 +943,16 @@ func parseLinkLines(raw []byte) (SubscriptionParseResult, error) {
 		// only the conventional marker, never arbitrary punctuation.
 		line = strings.TrimSpace(strings.TrimPrefix(line, "- "))
 		if len(result.Nodes) >= SubscriptionImportMaxNodes {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: line, Error: "节点数量超过限制"})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: truncateImportInput(line), Error: "节点数量超过限制"})
 			continue
 		}
 		cn, err := ParseShareLink(line)
 		if err != nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: truncateImportInput(line), SourceName: shareLinkSourceName(line), Error: err.Error()})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: truncateImportInput(line), SourceName: shareLinkSourceName(line), Error: err.Error()})
 			continue
 		}
 		if err := cn.Settings.ValidateClientOutbound(cn.Type); err != nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: truncateImportInput(line), SourceName: shareLinkSourceName(line), Error: err.Error()})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: truncateImportInput(line), SourceName: shareLinkSourceName(line), Error: err.Error()})
 			continue
 		}
 		if cn.Name == "" {
@@ -904,6 +1020,10 @@ func parseClashSubscription(raw []byte) (SubscriptionParseResult, error) {
 	if err := yaml.Unmarshal(raw, &root); err != nil {
 		return SubscriptionParseResult{}, fmt.Errorf("订阅 Clash YAML 解析失败: %w", err)
 	}
+	return parseClashSubscriptionRoot(root)
+}
+
+func parseClashSubscriptionRoot(root map[string]any) (SubscriptionParseResult, error) {
 	var proxies any
 	for k, v := range root {
 		if normalizeImportKey(k) == "proxies" {
@@ -918,17 +1038,17 @@ func parseClashSubscription(raw []byte) (SubscriptionParseResult, error) {
 	result := SubscriptionParseResult{SourceType: "clash-yaml"}
 	for _, item := range items {
 		if len(result.Nodes) >= SubscriptionImportMaxNodes {
-			result.Skipped = append(result.Skipped, ImportIssue{Error: "节点数量超过限制"})
+			appendImportIssue(&result.Skipped, ImportIssue{Error: "节点数量超过限制"})
 			continue
 		}
 		m := yamlMap(item)
 		if m == nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Error: "代理条目不是对象"})
+			appendImportIssue(&result.Skipped, ImportIssue{Error: "代理条目不是对象"})
 			continue
 		}
 		node, err := parseClashProxy(m)
 		if err != nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: getString(m, "name", "ps"), SourceName: getString(m, "name", "ps"), Error: err.Error()})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: getString(m, "name", "ps"), SourceName: getString(m, "name", "ps"), Error: err.Error()})
 			continue
 		}
 		result.Nodes = append(result.Nodes, node)
@@ -1022,6 +1142,11 @@ func parseClashProxy(m map[string]any) (ImportedNode, error) {
 			cn.Settings.Transport.Path = getString(transport, "path")
 			for key, values := range stringValuesMap(yamlMap(getAny(transport, "headers"))) {
 				cn.Settings.Transport.SetHeaderValues(key, values)
+			}
+			if network == "httpupgrade" {
+				if host := getString(transport, "host"); host != "" && cn.Settings.Transport.Host() == "" {
+					cn.Settings.Transport.SetHeaderValues("Host", []string{host})
+				}
 			}
 			cn.Settings.Transport.MaxEarlyData = getInt(transport, "max-early-data", "max_early_data")
 			cn.Settings.Transport.EarlyDataHeader = getString(transport, "early-data-header-name", "early_data_header_name")
@@ -1125,7 +1250,7 @@ func parseClashProxy(m map[string]any) (ImportedNode, error) {
 		if hb := getString(m, "heartbeat-interval", "heartbeat_interval", "heartbeat"); hb != "" {
 			if duration, err := time.ParseDuration(hb); err == nil {
 				cn.Settings.Heartbeat = duration.String()
-			} else if millis := getInt(m, "heartbeat-interval", "heartbeat_interval"); millis > 0 {
+			} else if millis := getInt(m, "heartbeat-interval", "heartbeat_interval", "heartbeat"); millis > 0 {
 				cn.Settings.Heartbeat = (time.Duration(millis) * time.Millisecond).String()
 			}
 		}
@@ -1219,21 +1344,31 @@ func parseSurgeSubscription(raw []byte) (SubscriptionParseResult, error) {
 		}
 		name := strings.TrimSpace(line[:i])
 		fields := splitSurgeFields(line[i+1:])
-		if len(fields) < 3 {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: name, SourceName: name, Error: "Surge 代理字段不足"})
+		if len(fields) < 2 {
+			appendImportIssue(&result.Skipped, ImportIssue{Input: name, SourceName: name, Error: "Surge 代理字段不足"})
 			continue
 		}
-		// Some exporters fold the port into the host field ("1.2.3.4:8388").
-		// Split it up front so the real parameters (fields[2] onwards) do not
-		// get misaligned: otherwise encrypt-method= would be swallowed as the
-		// port and the proxy would fail with "缺少 cipher 或 password".
+		// Some exporters fold the port into the host field ("1.2.3.4:8388" or
+		// "[2001:db8::1]:443"). Split it up front so the real parameters
+		// (fields[2] onwards) do not get misaligned.
 		extraStart := 3
-		serverField, portField := fields[1], fields[2]
-		if strings.Contains(serverField, ":") {
-			if h, p, err := net.SplitHostPort(serverField); err == nil {
-				if n, aerr := strconv.Atoi(p); aerr == nil && n > 0 && n <= 65535 {
-					serverField, portField, extraStart = h, p, 2
-				}
+		serverField := strings.TrimSpace(fields[1])
+		portField := ""
+		if len(fields) >= 3 {
+			portField = strings.TrimSpace(fields[2])
+		}
+		if h, p, err := net.SplitHostPort(serverField); err == nil {
+			if n, aerr := strconv.Atoi(p); aerr == nil && n > 0 && n <= 65535 {
+				serverField, portField, extraStart = strings.TrimSpace(h), p, 2
+			}
+		} else {
+			if len(fields) < 3 {
+				appendImportIssue(&result.Skipped, ImportIssue{Input: name, SourceName: name, Error: "Surge 代理字段不足"})
+				continue
+			}
+			// Strip optional brackets around a standalone IPv6 host ("[::1], 443").
+			if strings.HasPrefix(serverField, "[") && strings.HasSuffix(serverField, "]") {
+				serverField = strings.TrimSpace(serverField[1 : len(serverField)-1])
 			}
 		}
 		m := map[string]any{"name": name, "type": fields[0], "server": serverField, "port": portField}
@@ -1312,12 +1447,12 @@ func parseSurgeSubscription(raw []byte) (SubscriptionParseResult, error) {
 		// Surge's bare `tls` marker is a bool; protocol defaults are handled by
 		// parseClashProxy for TLS-native protocols.
 		if len(result.Nodes) >= SubscriptionImportMaxNodes {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: name, Error: "节点数量超过限制"})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: name, Error: "节点数量超过限制"})
 			continue
 		}
 		node, err := parseClashProxy(m)
 		if err != nil {
-			result.Skipped = append(result.Skipped, ImportIssue{Input: name, SourceName: name, Error: err.Error()})
+			appendImportIssue(&result.Skipped, ImportIssue{Input: name, SourceName: name, Error: err.Error()})
 			continue
 		}
 		result.Nodes = append(result.Nodes, node)
@@ -1657,17 +1792,32 @@ func NormalizeProtocol(v string) string {
 func normalizeProtocol(v string) string { return NormalizeProtocol(v) }
 
 func normalizeImportKey(k string) string {
-	k = strings.ToLower(strings.TrimSpace(k))
-	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(k)
+	return importKeyReplacer.Replace(strings.ToLower(strings.TrimSpace(k)))
 }
 
 func lookupMapValue(m map[string]any, keys ...string) (any, bool) {
+	if len(m) == 0 {
+		return nil, false
+	}
 	for _, want := range keys {
-		want = normalizeImportKey(want)
+		if v, ok := m[want]; ok {
+			return v, true
+		}
+	}
+	for _, want := range keys {
+		wantNorm := normalizeImportKey(want)
+		var matchedKey string
+		var matchedVal any
+		found := false
 		for k, v := range m {
-			if normalizeImportKey(k) == want {
-				return v, true
+			if normalizeImportKey(k) == wantNorm {
+				if !found || k < matchedKey {
+					matchedKey, matchedVal, found = k, v, true
+				}
 			}
+		}
+		if found {
+			return matchedVal, true
 		}
 	}
 	return nil, false
@@ -1714,7 +1864,7 @@ func getStringList(m map[string]any, keys ...string) []string {
 		return x
 	default:
 		if s := strings.TrimSpace(fmt.Sprint(x)); s != "" {
-			return strings.Split(s, ",")
+			return splitList(s)
 		}
 	}
 	return nil

@@ -294,7 +294,7 @@ bad.example.com:443, tag=broken
 func TestParseSubscriptionSIP008JSON(t *testing.T) {
 	raw := []byte(`[
   {"server": "ss.example.com", "server_port": 8388, "method": "aes-256-gcm", "password": "secret", "remarks": "SS 1"},
-  {"server": "ss2.example.com", "server_port": 443, "method": "2022-blake3-aes-128-gcm", "password": "secret2", "remarks": "SS 2", "plugin": "obfs-local", "plugin_opts": "obfs=http;obfs-host=cdn.example.com"}
+  {"server": "ss2.example.com", "server_port": 443, "method": "2022-blake3-aes-128-gcm", "password": "MTIzNDU2Nzg5MDEyMzQ1Ng==", "remarks": "SS 2", "plugin": "obfs-local", "plugin_opts": "obfs=http;obfs-host=cdn.example.com"}
 ]`)
 
 	result, err := ParseSubscription(raw)

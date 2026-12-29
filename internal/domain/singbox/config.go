@@ -98,6 +98,9 @@ func BuildServerConfig(in ServerConfigInput) ([]byte, error) {
 		if in.StatsController != "" && in.StatsSecret == "" {
 			return nil, fmt.Errorf("stats controller %q requires a non-empty stats secret", in.StatsController)
 		}
+		if in.StatsAPI != "" && in.StatsSecret == "" {
+			return nil, fmt.Errorf("stats api %q requires a non-empty stats secret", in.StatsAPI)
+		}
 		seenInbounds := make(map[string]bool, len(in.Inbounds))
 		for _, ib := range in.Inbounds {
 			if ib.Tag != "" {
@@ -175,7 +178,7 @@ func BuildServerConfig(in ServerConfigInput) ([]byte, error) {
 	for _, r := range in.Rules {
 		rules = append(rules, buildRouteRule(r))
 	}
-	if in.StatsController != "" {
+	if in.StatsController != "" || in.StatsAPI != "" {
 		rules = append(rules, LoopbackGuardRule())
 	}
 	final := in.Final
@@ -253,14 +256,15 @@ func statsService(address, secret string) (map[string]any, error) {
 }
 
 func needsAutoSniff(rules []RuleInput) bool {
-	needed := false
 	for _, r := range rules {
-		if routeRuleAction(r) == "sniff" && len(r.Inbound) == 0 {
+		if routeRuleAction(r) == "sniff" && len(r.Inbound) == 0 && len(r.AuthUser) == 0 && !mBool(r.Extra, "invert") {
 			return false
 		}
-		needed = needed || ruleNeedsSniff(r)
+		if ruleNeedsSniff(r) {
+			return true
+		}
 	}
-	return needed
+	return false
 }
 
 // LoopbackGuardRule rejects proxied connections to the node itself as the final

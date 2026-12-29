@@ -164,4 +164,25 @@ func TestSingboxInstallJobValidationAndNotFound(t *testing.T) {
 	if pollW.Code != http.StatusNotFound {
 		t.Fatalf("missing job status = %d, want 404", pollW.Code)
 	}
+
+	srv := model.Server{Name: "limit-sb", AgentToken: "tok-limit-sb"}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxConcurrentSingboxInstallJobs {
+		id := "running-" + string(rune('a'+i))
+		a.singboxInstallJobs[id] = &singboxInstallJob{ID: id, Status: "running"}
+	}
+	limitBody, _ := json.Marshal(singboxInstallJobRequest{
+		ServerIDs: []uint{srv.ID},
+		Channel:   protocol.ChannelStable,
+		Method:    protocol.MethodScript,
+	})
+	limitReq := httptest.NewRequest(http.MethodPost, "/api/admin/servers/install-singbox-jobs", bytes.NewReader(limitBody))
+	limitReq.Header.Set("Content-Type", "application/json")
+	limitW := httptest.NewRecorder()
+	router.ServeHTTP(limitW, limitReq)
+	if limitW.Code != http.StatusTooManyRequests {
+		t.Fatalf("concurrent install job limit status = %d, want 429", limitW.Code)
+	}
 }

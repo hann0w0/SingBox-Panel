@@ -125,3 +125,46 @@ func TestAgentUpdateJobRunsAsynchronouslyAndSupportsTargetedRetry(t *testing.T) 
 		t.Fatalf("missing job status = %d, want 404", missingW.Code)
 	}
 }
+
+func TestAgentUpdateJobLimitsConcurrentAndBatchSize(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	srv := model.Server{Name: "limit-node", AgentToken: "tok-limit"}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	a := &App{
+		db:               db,
+		hub:              NewHub(db),
+		serverOperations: newKeyedMutex[uint](),
+		agentUpdateJobs:  make(map[string]*agentUpdateJob),
+	}
+	router := gin.New()
+	router.POST("/api/admin/servers/update-agent-jobs", a.startAgentUpdateJob)
+
+	tooMany := make([]uint, maxBatchIDs+1)
+	for i := range tooMany {
+		tooMany[i] = uint(i + 1)
+	}
+	body, _ := json.Marshal(agentUpdateJobRequest{ServerIDs: tooMany})
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/servers/update-agent-jobs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("too many IDs status = %d, want 400", w.Code)
+	}
+
+	for i := range maxConcurrentAgentUpdateJob {
+		id := "running-" + string(rune('a'+i))
+		a.agentUpdateJobs[id] = &agentUpdateJob{ID: id, Status: "running"}
+	}
+	body2, _ := json.Marshal(agentUpdateJobRequest{ServerIDs: []uint{srv.ID}})
+	req2 := httptest.NewRequest(http.MethodPost, "/api/admin/servers/update-agent-jobs", bytes.NewReader(body2))
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusTooManyRequests {
+		t.Fatalf("concurrent job limit status = %d, want 429", w2.Code)
+	}
+}

@@ -129,14 +129,22 @@ func (e *notificationEngine) OnServerOnline(serverID uint) {
 			"address":     srv.Address,
 		},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), notificationHTTPTimeout)
+	ctx, cancel := context.WithTimeout(e.app.shutdownCtx(), notificationHTTPTimeout)
 	defer cancel()
 	e.dispatch(ctx, settings, msg)
 }
 
 func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.LatencySample, now time.Time) {
-	if e == nil || serverID == 0 || len(samples) == 0 {
+	recoveredTasks := e.recordLatencySamplesState(serverID, samples, now)
+	if len(recoveredTasks) == 0 {
 		return
+	}
+	e.notifyLatencyRecovered(serverID, recoveredTasks, now)
+}
+
+func (e *notificationEngine) recordLatencySamplesState(serverID uint, samples []protocol.LatencySample, now time.Time) []uint {
+	if e == nil || serverID == 0 || len(samples) == 0 {
+		return nil
 	}
 	var recoveredTasks []uint
 	e.mu.Lock()
@@ -163,8 +171,11 @@ func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.
 		}
 	}
 	e.mu.Unlock()
+	return recoveredTasks
+}
 
-	if len(recoveredTasks) == 0 || e.app == nil {
+func (e *notificationEngine) notifyLatencyRecovered(serverID uint, recoveredTasks []uint, now time.Time) {
+	if e == nil || len(recoveredTasks) == 0 || e.app == nil {
 		return
 	}
 	settings, err := e.loadSettings()
@@ -176,9 +187,11 @@ func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.
 		return
 	}
 	srvName := serverLabel(e.app.db, serverID)
-	ctx, cancel := context.WithTimeout(context.Background(), notificationHTTPTimeout)
-	defer cancel()
+	baseCtx := e.app.shutdownCtx()
 	for _, task := range tasks {
+		if baseCtx.Err() != nil {
+			return
+		}
 		msg := notificationMessage{
 			Event:     "latency.recovered",
 			Severity:  "info",
@@ -196,7 +209,9 @@ func (e *notificationEngine) OnLatencySamples(serverID uint, samples []protocol.
 				"target":      task.Target,
 			},
 		}
+		ctx, cancel := context.WithTimeout(baseCtx, notificationHTTPTimeout)
 		e.dispatch(ctx, settings, msg)
+		cancel()
 	}
 }
 

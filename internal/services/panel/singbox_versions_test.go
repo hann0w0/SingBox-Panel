@@ -224,3 +224,81 @@ func TestCheckSingboxUpdate_MatchesInstalledTrack(t *testing.T) {
 		t.Errorf("pre-release should only track pre-release channel, got %q", latest)
 	}
 }
+
+func TestSingboxVersionBuildMetadataAndNonBlockingCache(t *testing.T) {
+	if got := compareSemver("1.14.0+linux.amd64", "1.14.0"); got != 0 {
+		t.Fatalf("compareSemver build metadata = %d, want 0", got)
+	}
+	if got := compareSemver("1.14.0-rc.1+abc", "1.14.0"); got != -1 {
+		t.Fatalf("compareSemver prerelease+build = %d, want -1", got)
+	}
+	if hasUp, latest := checkSingboxUpdate("1.14.0+custom", SingboxLatestReleases{Stable: "1.14.1"}); !hasUp || latest != "1.14.1" {
+		t.Fatalf("checkSingboxUpdate with +build = (%v, %q), want (true, 1.14.1)", hasUp, latest)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			_ = json.NewEncoder(w).Encode(githubRelease{TagName: "v1.14.9", Prerelease: false})
+			return
+		}
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		_ = json.NewEncoder(w).Encode([]githubRelease{
+			{TagName: "v1.15.0-beta.2", Prerelease: true},
+		})
+	}))
+	defer srv.Close()
+
+	sbReleaseMutex.Lock()
+	prevURL, prevLatestURL, prevCache, prevTime, prevFail := sbReleaseURL, sbLatestReleaseURL, sbReleaseCache, sbReleaseCacheTime, sbReleaseFailTime
+	sbReleaseURL = srv.URL + "/releases"
+	sbLatestReleaseURL = srv.URL + "/latest"
+	sbReleaseCache = SingboxLatestReleases{Stable: "1.14.0"}
+	sbReleaseCacheTime = time.Now().Add(-2 * time.Hour)
+	sbReleaseFailTime = time.Now()
+	sbReleaseMutex.Unlock()
+	t.Cleanup(func() {
+		sbReleaseMutex.Lock()
+		defer sbReleaseMutex.Unlock()
+		sbReleaseURL, sbLatestReleaseURL, sbReleaseCache, sbReleaseCacheTime, sbReleaseFailTime = prevURL, prevLatestURL, prevCache, prevTime, prevFail
+	})
+
+	// invalidateSingboxReleaseCache must also clear sbReleaseFailTime.
+	invalidateSingboxReleaseCache()
+	sbReleaseMutex.Lock()
+	sbReleaseCache = SingboxLatestReleases{Stable: "1.14.0"}
+	sbReleaseMutex.Unlock()
+
+	done := make(chan SingboxLatestReleases, 1)
+	go func() {
+		done <- getLatestSingboxReleases()
+	}()
+	<-started
+
+	// Hot-path cache reader must return immediately while HTTP fetch is blocked.
+	readDone := make(chan SingboxLatestReleases, 1)
+	go func() {
+		readDone <- cachedLatestSingboxReleases()
+	}()
+	select {
+	case got := <-readDone:
+		if got.Stable != "1.14.0" {
+			t.Fatalf("cachedLatestSingboxReleases() = %+v, want stable=1.14.0", got)
+		}
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		t.Fatal("cachedLatestSingboxReleases blocked behind in-flight HTTP fetch")
+	}
+
+	close(release)
+	got := <-done
+	if got.Stable != "1.14.9" || got.Beta != "1.15.0-beta.2" {
+		t.Fatalf("fallback stable release = %+v, want stable=1.14.9 beta=1.15.0-beta.2", got)
+	}
+}

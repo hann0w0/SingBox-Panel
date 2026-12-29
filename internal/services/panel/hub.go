@@ -211,17 +211,16 @@ func (h *Hub) CloseAndWait(ctx context.Context) {
 	h.mu.RUnlock()
 	for _, ac := range conns {
 		ac.close()
-		h.unregister(ac)
 	}
 	for _, ac := range conns {
-		if ac.stopped == nil {
-			continue
+		if ac.stopped != nil {
+			select {
+			case <-ac.stopped:
+			case <-ctx.Done():
+				return
+			}
 		}
-		select {
-		case <-ac.stopped:
-		case <-ctx.Done():
-			return
-		}
+		h.unregister(ac)
 	}
 }
 
@@ -248,16 +247,15 @@ func (h *Hub) DisconnectAndWait(ctx context.Context, serverID uint) error {
 		return nil
 	}
 	ac.close()
+	if ac.stopped != nil {
+		select {
+		case <-ac.stopped:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	h.unregister(ac)
-	if ac.stopped == nil {
-		return nil
-	}
-	select {
-	case <-ac.stopped:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return nil
 }
 
 // OnlineServerIDs returns the currently-connected server IDs.
@@ -472,13 +470,19 @@ func (h *Hub) handleEvent(ac *agentConn, env protocol.Envelope) {
 	case protocol.EvtTraffic:
 		var e protocol.TrafficEvt
 		if env.Decode(&e) == nil && e.Traffic != nil {
-			recordErr := h.traffic.record(serverID, e.Traffic)
-			if recordErr != nil && !errors.Is(recordErr, errFutureTrafficBucket) {
-				log.Printf("traffic: record server %d: %v", serverID, recordErr)
-				return
-			}
-			if recordErr != nil {
-				log.Printf("traffic: record server %d: %v", serverID, recordErr)
+			var recordErr error
+			// V2 rate-only traffic frames arrive every few seconds solely for
+			// live UI charts; heartbeats and v2 report batches already persist
+			// database state, so skip opening a write transaction on live ticks.
+			if e.Traffic.AccountingVersion < 2 || e.Traffic.Report != nil {
+				recordErr = h.traffic.record(serverID, e.Traffic)
+				if recordErr != nil && !errors.Is(recordErr, errFutureTrafficBucket) {
+					log.Printf("traffic: record server %d: %v", serverID, recordErr)
+					return
+				}
+				if recordErr != nil {
+					log.Printf("traffic: record server %d: %v", serverID, recordErr)
+				}
 			}
 			if report := e.Traffic.Report; e.Traffic.AccountingVersion >= 2 && report != nil {
 				ackSeq := report.Sequence

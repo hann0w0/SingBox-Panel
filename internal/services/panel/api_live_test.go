@@ -589,3 +589,54 @@ func TestDisconnectUnregistersClosedConnectionAndAdminExpiryRejected(t *testing.
 		t.Fatalf("CORS rejected canonical browser Origin against uppercase/:443 base_url: %d", corsRec.Code)
 	}
 }
+
+func TestDisconnectAndWaitRespectsContextWhileStateLocked(t *testing.T) {
+	db := testDB(t)
+	srv := model.Server{Name: "lock-node", AgentToken: "lock-token"}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(db)
+	_ = hub.register(srv.ID, "203.0.113.10", nil)
+	// Simulate an in-flight handleEvent holding the per-server state lock while
+	// the read pump has not exited yet.
+	unlock := hub.state.lock(srv.ID)
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	err := hub.DisconnectAndWait(ctx, srv.ID)
+	if err == nil {
+		t.Fatal("expected context deadline exceeded while read pump holds state lock")
+	}
+}
+
+func TestV2RateOnlyEvtTrafficSkipsDBWrite(t *testing.T) {
+	db := testDB(t)
+	srv := model.Server{Name: "rate-node", AgentToken: "rate-token"}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(db)
+	ac := hub.register(srv.ID, "203.0.113.11", nil)
+	env, err := protocol.NewEnvelope(protocol.EvtTraffic, "", protocol.TrafficEvt{
+		Traffic: &protocol.TrafficSnapshot{
+			AccountingVersion: 2,
+			UploadRate:        999,
+			DownloadRate:      888,
+			SampledAt:         time.Now().Unix(),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.handleEvent(ac, env)
+
+	var after model.Server
+	if err := db.First(&after, srv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.TrafficUploadRate != 0 || after.TrafficDownloadRate != 0 {
+		t.Fatalf("v2 rate-only EvtTraffic unexpectedly wrote to DB: up=%d down=%d", after.TrafficUploadRate, after.TrafficDownloadRate)
+	}
+}

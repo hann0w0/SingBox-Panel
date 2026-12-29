@@ -88,10 +88,21 @@ func recordLatencySamples(db *gorm.DB, serverID uint, samples []protocol.Latency
 	err := db.Transaction(func(tx *gorm.DB) error {
 		ids := make([]uint, 0, len(samples))
 		for _, sample := range samples {
-			ids = append(ids, sample.TaskID)
+			if sample.TaskID != 0 {
+				ids = append(ids, sample.TaskID)
+			}
 		}
+		if len(ids) == 0 {
+			return nil
+		}
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
 		var tasks []model.LatencyTask
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("enabled = ? AND id IN ?", true, ids).Find(&tasks).Error; err != nil {
+		q := tx.Where("enabled = ? AND id IN ?", true, ids).Order("id ASC")
+		if tx.Dialector.Name() != "sqlite" {
+			q = q.Clauses(clause.Locking{Strength: "SHARE"})
+		}
+		if err := q.Find(&tasks).Error; err != nil {
 			return err
 		}
 		allowed := make(map[uint]bool, len(tasks))
@@ -508,11 +519,9 @@ func (a *App) serverLatency(c *gin.Context) {
 		return
 	}
 	var applicable []model.LatencyTask
-	taskIDs := make([]uint, 0, len(tasks))
 	for i := range tasks {
 		if tasks[i].AppliesToServer(id) {
 			applicable = append(applicable, tasks[i])
-			taskIDs = append(taskIDs, tasks[i].ID)
 		}
 	}
 	if len(applicable) == 0 {
@@ -525,25 +534,23 @@ func (a *App) serverLatency(c *gin.Context) {
 		})
 		return
 	}
-	var records []model.LatencyRecord
-	if err := a.db.Select("task_id", "latency_ms", "loss", "sampled_at").
-		Where("server_id = ? AND task_id IN ? AND sampled_at >= ?", id, taskIDs, since).
-		Order("sampled_at DESC").
-		Limit(maxLatencyQueryRows).
-		Find(&records).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
-		records[i], records[j] = records[j], records[i]
-	}
-	byTask := make(map[uint][]model.LatencyRecord, len(applicable))
-	for _, r := range records {
-		byTask[r.TaskID] = append(byTask[r.TaskID], r)
-	}
+	// Query per task using idx_latency_server_task_time so high-frequency tasks
+	// cannot crowd out low-frequency tasks under a shared global row cap, and
+	// peak memory stays bounded to one task's rows at a time.
 	series := make([]latencySeries, 0, len(applicable))
 	for _, task := range applicable {
-		recs := byTask[task.ID]
+		var recs []model.LatencyRecord
+		if err := a.db.Select("task_id", "latency_ms", "loss", "sampled_at").
+			Where("server_id = ? AND task_id = ? AND sampled_at >= ?", id, task.ID, since).
+			Order("sampled_at DESC").
+			Limit(maxLatencyQueryRows).
+			Find(&recs).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		for i, j := 0, len(recs)-1; i < j; i, j = i+1, j-1 {
+			recs[i], recs[j] = recs[j], recs[i]
+		}
 		s := latencySeries{
 			TaskID:      task.ID,
 			Name:        task.Name,

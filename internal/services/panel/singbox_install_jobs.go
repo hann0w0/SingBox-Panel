@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"context"
 	"net/http"
 	"sort"
 	"strings"
@@ -16,11 +15,12 @@ import (
 )
 
 const (
-	singboxInstallJobRetention   = 30 * time.Minute
-	singboxInstallJobMaxEntries  = 64
-	singboxInstallJobConcurrency = 4
-	singboxInstallOutputLimit    = 16000
-	singboxInstallErrorLimit     = 1000
+	singboxInstallJobRetention      = 30 * time.Minute
+	singboxInstallJobMaxEntries     = 64
+	singboxInstallJobConcurrency    = 4
+	maxConcurrentSingboxInstallJobs = 8
+	singboxInstallOutputLimit       = 16000
+	singboxInstallErrorLimit        = 1000
 )
 
 type singboxInstallJobRequest struct {
@@ -103,7 +103,7 @@ func (a *App) startSingboxInstallJob(c *gin.Context) {
 		return
 	}
 	var req singboxInstallJobRequest
-	if !bindOptionalJSON(c, &req) {
+	if !bindOptionalJSON(c, &req) || rejectTooManyIDs(c, req.ServerIDs) {
 		return
 	}
 	cmd := protocol.InstallSingboxCmd{
@@ -191,6 +191,17 @@ func (a *App) startSingboxInstallJob(c *gin.Context) {
 		a.singboxInstallJobs = make(map[string]*singboxInstallJob)
 	}
 	a.pruneSingboxInstallJobsLocked(now)
+	running := 0
+	for _, existing := range a.singboxInstallJobs {
+		if existing != nil && existing.FinishedAt == nil {
+			running++
+		}
+	}
+	if running >= maxConcurrentSingboxInstallJobs {
+		a.singboxInstallJobsMu.Unlock()
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "进行中的 sing-box 安装任务过多，请稍后再试"})
+		return
+	}
 	a.singboxInstallJobs[job.ID] = job
 	snapshot := cloneSingboxInstallJob(job)
 	a.singboxInstallJobsMu.Unlock()
@@ -231,6 +242,7 @@ func (a *App) runSingboxInstallJob(job *singboxInstallJob, serverIDs []uint, cmd
 		workers = len(serverIDs)
 	}
 
+	baseCtx := a.shutdownCtx()
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for range workers {
@@ -238,6 +250,16 @@ func (a *App) runSingboxInstallJob(job *singboxInstallJob, serverIDs []uint, cmd
 			defer wg.Done()
 			for index := range jobs {
 				serverID := serverIDs[index]
+				if baseCtx.Err() != nil {
+					a.singboxInstallJobsMu.Lock()
+					job.Results[index].Status = "failed"
+					job.Results[index].Error = "面板正在关闭"
+					job.Completed++
+					job.Failed++
+					job.UpdatedAt = time.Now()
+					a.singboxInstallJobsMu.Unlock()
+					continue
+				}
 				a.singboxInstallJobsMu.Lock()
 				hasServer := job.Results[index].ServerName != ""
 				if !hasServer {
@@ -253,7 +275,7 @@ func (a *App) runSingboxInstallJob(job *singboxInstallJob, serverIDs []uint, cmd
 				job.UpdatedAt = time.Now()
 				a.singboxInstallJobsMu.Unlock()
 
-				output, version, _, err := a.executeSingboxInstall(context.Background(), serverID, cmd, actor)
+				output, version, _, err := a.executeSingboxInstall(baseCtx, serverID, cmd, actor)
 
 				a.singboxInstallJobsMu.Lock()
 				res := &job.Results[index]

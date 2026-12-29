@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	agentUpdateJobRetention   = 30 * time.Minute
-	agentUpdateJobMaxEntries  = 64
-	agentUpdateJobConcurrency = 4
+	agentUpdateJobRetention     = 30 * time.Minute
+	agentUpdateJobMaxEntries    = 64
+	agentUpdateJobConcurrency   = 4
+	maxConcurrentAgentUpdateJob = 8
 )
 
 type agentUpdateJobRequest struct {
@@ -93,7 +94,7 @@ func (a *App) startAgentUpdateJob(c *gin.Context) {
 		return
 	}
 	var req agentUpdateJobRequest
-	if !bindOptionalJSON(c, &req) {
+	if !bindOptionalJSON(c, &req) || rejectTooManyIDs(c, req.ServerIDs) {
 		return
 	}
 
@@ -166,6 +167,17 @@ func (a *App) startAgentUpdateJob(c *gin.Context) {
 		a.agentUpdateJobs = make(map[string]*agentUpdateJob)
 	}
 	a.pruneAgentUpdateJobsLocked(now)
+	running := 0
+	for _, existing := range a.agentUpdateJobs {
+		if existing != nil && existing.FinishedAt == nil {
+			running++
+		}
+	}
+	if running >= maxConcurrentAgentUpdateJob {
+		a.agentUpdateJobsMu.Unlock()
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "进行中的 Agent 更新任务过多，请稍后再试"})
+		return
+	}
 	a.agentUpdateJobs[job.ID] = job
 	snapshot := cloneAgentUpdateJob(job)
 	a.agentUpdateJobsMu.Unlock()
@@ -195,6 +207,7 @@ func (a *App) runAgentUpdateJob(job *agentUpdateJob, serverIDs []uint) {
 		workers = len(serverIDs)
 	}
 
+	baseCtx := a.shutdownCtx()
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for range workers {
@@ -202,6 +215,16 @@ func (a *App) runAgentUpdateJob(job *agentUpdateJob, serverIDs []uint) {
 			defer wg.Done()
 			for index := range jobs {
 				serverID := serverIDs[index]
+				if baseCtx.Err() != nil {
+					a.agentUpdateJobsMu.Lock()
+					job.Results[index].Status = "failed"
+					job.Results[index].Error = "面板正在关闭"
+					job.Completed++
+					job.Failed++
+					job.UpdatedAt = time.Now()
+					a.agentUpdateJobsMu.Unlock()
+					continue
+				}
 				a.agentUpdateJobsMu.Lock()
 				hasServer := job.Results[index].ServerName != ""
 				if !hasServer {
@@ -218,7 +241,7 @@ func (a *App) runAgentUpdateJob(job *agentUpdateJob, serverIDs []uint) {
 				a.agentUpdateJobsMu.Unlock()
 
 				unlockOperation := a.lockServerOperation(serverID)
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+				ctx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
 				res, err := a.sendAgentUpdateCommand(ctx, serverID)
 				cancel()
 				unlockOperation()

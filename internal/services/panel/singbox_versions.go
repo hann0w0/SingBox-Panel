@@ -1,12 +1,14 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,6 +27,8 @@ type SingboxLatestReleases struct {
 }
 
 const (
+	defaultSBReleaseURL       = "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=50"
+	defaultSBLatestReleaseURL = "https://api.github.com/repos/SagerNet/sing-box/releases/latest"
 	singboxReleaseCacheTTL    = time.Hour
 	singboxReleaseNegativeTTL = time.Minute
 	maxSingboxReleaseRespSize = 16 << 20
@@ -32,15 +36,18 @@ const (
 )
 
 var (
-	sbReleaseURL       = "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=20"
-	sbReleaseCache     SingboxLatestReleases
-	sbReleaseCacheTime time.Time
-	sbReleaseFailTime  time.Time
-	sbReleaseMutex     sync.RWMutex
+	sbReleaseURL        = defaultSBReleaseURL
+	sbLatestReleaseURL  = ""
+	sbReleaseCache      SingboxLatestReleases
+	sbReleaseCacheTime  time.Time
+	sbReleaseFailTime   time.Time
+	sbReleaseMutex      sync.RWMutex
+	sbReleaseFetchMu    sync.Mutex
+	sbReleaseRefreshing atomic.Bool
 )
 
 func (a *App) listSingboxReleases(c *gin.Context) {
-	c.JSON(http.StatusOK, getLatestSingboxReleases())
+	c.JSON(http.StatusOK, getLatestSingboxReleasesContext(c.Request.Context()))
 }
 
 // invalidateSingboxReleaseCache clears the cached latest versions so the next
@@ -51,6 +58,7 @@ func invalidateSingboxReleaseCache() {
 	defer sbReleaseMutex.Unlock()
 	sbReleaseCache = SingboxLatestReleases{}
 	sbReleaseCacheTime = time.Time{}
+	sbReleaseFailTime = time.Time{}
 }
 
 // cachedLatestSingboxReleases returns the in-memory cached release snapshot
@@ -61,28 +69,105 @@ func cachedLatestSingboxReleases() SingboxLatestReleases {
 	return sbReleaseCache
 }
 
-func getLatestSingboxReleases() SingboxLatestReleases {
+func sbReleaseCacheUsableLocked(now time.Time) bool {
+	if now.Sub(sbReleaseCacheTime) < singboxReleaseCacheTTL && (sbReleaseCache.Stable != "" || sbReleaseCache.Beta != "") {
+		return true
+	}
+	if !sbReleaseFailTime.IsZero() && now.Sub(sbReleaseFailTime) < singboxReleaseNegativeTTL {
+		return true
+	}
+	return false
+}
+
+// cachedOrRefreshSingboxReleases returns the cached snapshot immediately and,
+// if stale, triggers a single non-blocking background refresh so interactive
+// API handlers never stall on GitHub network latency.
+func (a *App) cachedOrRefreshSingboxReleases() SingboxLatestReleases {
 	sbReleaseMutex.RLock()
-	if (time.Since(sbReleaseCacheTime) < singboxReleaseCacheTTL && (sbReleaseCache.Stable != "" || sbReleaseCache.Beta != "")) ||
-		(!sbReleaseFailTime.IsZero() && time.Since(sbReleaseFailTime) < singboxReleaseNegativeTTL) {
-		defer sbReleaseMutex.RUnlock()
-		return sbReleaseCache
+	cached := sbReleaseCache
+	usable := sbReleaseCacheUsableLocked(time.Now())
+	sbReleaseMutex.RUnlock()
+	if usable || !sbReleaseRefreshing.CompareAndSwap(false, true) {
+		return cached
+	}
+	if a == nil || !a.runBackgroundJob(func() {
+		defer sbReleaseRefreshing.Store(false)
+		getLatestSingboxReleasesContext(a.shutdownCtx())
+	}) {
+		sbReleaseRefreshing.Store(false)
+	}
+	return cached
+}
+
+func getLatestSingboxReleases() SingboxLatestReleases {
+	return getLatestSingboxReleasesContext(context.Background())
+}
+
+func fetchSingboxLatestStableRelease(ctx context.Context, client *http.Client, latestURL string) string {
+	if latestURL == "" {
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "singbox-panel")
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var rel githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
+		return ""
+	}
+	if rel.Prerelease {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+}
+
+func getLatestSingboxReleasesContext(ctx context.Context) SingboxLatestReleases {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sbReleaseMutex.RLock()
+	if sbReleaseCacheUsableLocked(time.Now()) {
+		cached := sbReleaseCache
+		sbReleaseMutex.RUnlock()
+		return cached
 	}
 	sbReleaseMutex.RUnlock()
 
-	sbReleaseMutex.Lock()
-	defer sbReleaseMutex.Unlock()
+	// Serialize upstream fetches separately from sbReleaseMutex so hot-path
+	// cache readers never block while waiting on GitHub HTTP I/O.
+	sbReleaseFetchMu.Lock()
+	defer sbReleaseFetchMu.Unlock()
 
-	if (time.Since(sbReleaseCacheTime) < singboxReleaseCacheTTL && (sbReleaseCache.Stable != "" || sbReleaseCache.Beta != "")) ||
-		(!sbReleaseFailTime.IsZero() && time.Since(sbReleaseFailTime) < singboxReleaseNegativeTTL) {
-		return sbReleaseCache
+	sbReleaseMutex.RLock()
+	if sbReleaseCacheUsableLocked(time.Now()) {
+		cached := sbReleaseCache
+		sbReleaseMutex.RUnlock()
+		return cached
 	}
+	releaseURL := sbReleaseURL
+	latestURL := sbLatestReleaseURL
+	if latestURL == "" && releaseURL == defaultSBReleaseURL {
+		latestURL = defaultSBLatestReleaseURL
+	}
+	sbReleaseMutex.RUnlock()
 
 	client := &http.Client{Timeout: 15 * time.Second}
-	req, err := http.NewRequest("GET", sbReleaseURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseURL, nil)
 	if err != nil {
+		sbReleaseMutex.Lock()
 		sbReleaseFailTime = time.Now()
-		return sbReleaseCache
+		cached := sbReleaseCache
+		sbReleaseMutex.Unlock()
+		return cached
 	}
 	req.Header.Set("User-Agent", "singbox-panel")
 
@@ -91,16 +176,22 @@ func getLatestSingboxReleases() SingboxLatestReleases {
 		if resp != nil {
 			resp.Body.Close()
 		}
+		sbReleaseMutex.Lock()
 		sbReleaseFailTime = time.Now()
-		return sbReleaseCache
+		cached := sbReleaseCache
+		sbReleaseMutex.Unlock()
+		return cached
 	}
 	defer resp.Body.Close()
 
 	dec := json.NewDecoder(io.LimitReader(resp.Body, maxSingboxReleaseRespSize))
 	tok, err := dec.Token()
 	if err != nil || tok != json.Delim('[') {
+		sbReleaseMutex.Lock()
 		sbReleaseFailTime = time.Now()
-		return sbReleaseCache
+		cached := sbReleaseCache
+		sbReleaseMutex.Unlock()
+		return cached
 	}
 
 	var stable, beta string
@@ -134,6 +225,17 @@ func getLatestSingboxReleases() SingboxLatestReleases {
 		}
 	}
 
+	// If a burst of prereleases pushed every stable release past the page
+	// window, fall back to /releases/latest so stable installs still get updates.
+	if stable == "" && latestURL != "" {
+		if fallback := fetchSingboxLatestStableRelease(ctx, client, latestURL); fallback != "" {
+			stable = fallback
+			stableVersions = append(stableVersions, fallback)
+		}
+	}
+
+	sbReleaseMutex.Lock()
+	defer sbReleaseMutex.Unlock()
 	if stable != "" || beta != "" {
 		sbReleaseCache = SingboxLatestReleases{
 			Stable:         stable,
@@ -224,6 +326,9 @@ func cmpInt(a, b int) int {
 }
 
 func splitSemver(v string) (core, pre string) {
+	if i := strings.IndexByte(v, '+'); i >= 0 {
+		v = v[:i]
+	}
 	if i := strings.IndexByte(v, '-'); i >= 0 {
 		return v[:i], v[i+1:]
 	}

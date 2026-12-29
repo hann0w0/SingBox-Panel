@@ -171,7 +171,12 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	}
 	hub.AfterLatencyReport = func(serverID uint, samples []protocol.LatencySample, now time.Time) {
 		if a.notifier != nil {
-			a.notifier.OnLatencySamples(serverID, samples, now)
+			recovered := a.notifier.recordLatencySamplesState(serverID, samples, now)
+			if len(recovered) > 0 {
+				a.runBackgroundJob(func() {
+					a.notifier.notifyLatencyRecovered(serverID, recovered, now)
+				})
+			}
 		}
 	}
 	hub.AfterStatsCapabilityChange = func(serverID uint) {
@@ -183,6 +188,13 @@ func NewApp(cfg config.PanelConfig, db *gorm.DB) *App {
 	}
 	a.engine = a.routes()
 	return a
+}
+
+func (a *App) shutdownCtx() context.Context {
+	if a != nil && a.orch != nil {
+		return a.orch.shutdownCtx()
+	}
+	return context.Background()
 }
 
 // Closing the gate before Wait prevents late registrations from racing shutdown.

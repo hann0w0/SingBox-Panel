@@ -239,7 +239,7 @@ func (a *App) listServers(c *gin.Context) {
 		return
 	}
 	applyServerOrder(a.db, servers)
-	releases := getLatestSingboxReleases()
+	releases := a.cachedOrRefreshSingboxReleases()
 	latestAgentVersion := a.latestAgentVersion()
 	for i := range servers {
 		if servers[i].LogLevel == "" {
@@ -329,7 +329,7 @@ func (a *App) getServer(c *gin.Context) {
 	srv.Online = a.hub.IsOnline(srv.ID)
 	setServerAddressAvailability(&srv)
 	if srv.SingboxInstalled && srv.SingboxVersion != "" {
-		releases := getLatestSingboxReleases()
+		releases := a.cachedOrRefreshSingboxReleases()
 		hasUp, latest := checkSingboxUpdate(srv.SingboxVersion, releases)
 		srv.SingboxHasUpdate = hasUp
 		srv.SingboxLatestVersion = latest

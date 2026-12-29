@@ -433,7 +433,11 @@ const RANGE_OPTIONS: { label: string; value: TrafficRange }[] = [
   { label: '30天', value: '30d' },
 ]
 
-type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'tag' | 'port' | 'type' | 'upload' | 'download'>
+type PortRow = Pick<TrafficPortSeries, 'inbound_id' | 'port' | 'type' | 'upload' | 'download'> & {
+  key: string
+  label: string
+  title: string
+}
 type SortKey = 'port' | 'download' | 'upload' | 'total'
 
 function useIsCompact() {
@@ -515,9 +519,34 @@ export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverI
 
   const portRows: PortRow[] = useMemo(() => {
     if (!data) return []
-    const rows = data.ports.map((p) => ({
-      inbound_id: p.inbound_id, tag: p.tag, port: p.port, type: p.type, upload: p.upload, download: p.download,
-    }))
+    const rows: PortRow[] = []
+    for (const p of data.ports) {
+      if (p.users && p.users.length > 0) {
+        for (const u of p.users) {
+          rows.push({
+            key: `${p.inbound_id}-u-${u.user_id}`,
+            inbound_id: p.inbound_id,
+            label: u.email,
+            title: `${u.email} · ${p.tag}`,
+            port: p.port,
+            type: p.type,
+            upload: u.upload,
+            download: u.download,
+          })
+        }
+      } else {
+        rows.push({
+          key: `p-${p.inbound_id}`,
+          inbound_id: p.inbound_id,
+          label: p.tag,
+          title: p.tag,
+          port: p.port,
+          type: p.type,
+          upload: p.upload,
+          download: p.download,
+        })
+      }
+    }
     const cmp = sortKey === 'port'
       ? (a: PortRow, b: PortRow) => a.port - b.port
       : bytesSorter<PortRow>(sortKey)
@@ -630,9 +659,9 @@ export default function ServerTraffic({ serverId, toolbar, onStatus }: { serverI
                     </TableCell>
                   </TableRow>
                 ) : portRows.map((row) => (
-                  <TableRow key={row.inbound_id} className="border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70">
-                    <TableCell className="truncate px-4 py-3">
-                      <Link className="tr-tag-name entity-link" to={`/admin/servers/${serverId}/inbounds`}>{row.tag}</Link>
+                  <TableRow key={row.key} className="border-b border-[var(--console-border)] last:border-0 hover:bg-[var(--console-surface)]/70">
+                    <TableCell className="truncate px-4 py-3" title={row.title}>
+                      <Link className="tr-tag-name entity-link" to={`/admin/servers/${serverId}/inbounds`}>{row.label}</Link>
                     </TableCell>
                     <TableCell className="px-4 py-3"><ProtocolTag type={row.type} /></TableCell>
                     <TableCell className="px-4 py-3"><span className="mono">{row.port}</span></TableCell>

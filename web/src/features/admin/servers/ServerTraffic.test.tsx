@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerTraffic } from '../../../lib/api'
 import { useSSE, type SSEMessage } from '../../../hooks/useSSE'
@@ -231,5 +232,62 @@ describe('live traffic freshness', () => {
     expect(clientXToViewBoxX(160, rect, 600, 250)).toBeCloseTo(0, 5)
     expect(clientXToViewBoxX(400, rect, 600, 250)).toBeCloseTo(300, 5)
     expect(clientXToViewBoxX(640, rect, 600, 250)).toBeCloseTo(600, 5)
+  })
+
+  it('expands multi-user inbounds into per-user usage rows in the traffic table', async () => {
+    vi.useRealTimers()
+    vi.mocked(getServerTraffic).mockResolvedValue({
+      available: true,
+      range: '24h',
+      step_seconds: 3600,
+      timezone: 'Asia/Shanghai',
+      traffic_reset_day: 1,
+      updated_at: '2026-12-29T09:00:00Z',
+      upload: 3072,
+      download: 6144,
+      upload_rate: 0,
+      download_rate: 0,
+      tcp_connections: 0,
+      udp_connections: 0,
+      unattributed_upload: 0,
+      unattributed_download: 0,
+      points: [],
+      ports: [
+        {
+          inbound_id: 10,
+          tag: 'vless-in',
+          port: 443,
+          type: 'vless',
+          upload: 3072,
+          download: 6144,
+          points: [],
+          users: [
+            { user_id: 1, email: 'alice', upload: 1024, download: 2048 },
+            { user_id: 2, email: 'bob', upload: 2048, download: 4096 },
+          ],
+        },
+        {
+          inbound_id: 11,
+          tag: 'ss-single',
+          port: 8388,
+          type: 'shadowsocks',
+          upload: 512,
+          download: 1024,
+          points: [],
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter>
+        <ServerTraffic serverId={1} />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('alice')).toBeTruthy()
+      expect(screen.getByText('bob')).toBeTruthy()
+      expect(screen.getByText('ss-single')).toBeTruthy()
+    })
   })
 })

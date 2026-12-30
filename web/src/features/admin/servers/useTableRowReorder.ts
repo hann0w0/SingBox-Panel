@@ -105,7 +105,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return
     event.preventDefault()
     event.stopPropagation()
-    event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.setPointerCapture?.(event.pointerId)
     pointerDragRef.current = { pointerId: event.pointerId, sourceIndex }
     setDraggedIndex(sourceIndex)
     setDropIndex(sourceIndex)
@@ -118,7 +118,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     const edgeMargin = 48
     if (event.clientY < edgeMargin) window.scrollBy?.(0, -16)
     else if (window.innerHeight - event.clientY < edgeMargin) window.scrollBy?.(0, 16)
-    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('tr[data-row-key]')
+    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-row-key]')
     const rowID = Number(row?.getAttribute('data-row-key'))
     const targetIndex = itemsRef.current.findIndex((item) => item.id === rowID)
     if (targetIndex >= 0) setDropIndex(targetIndex)
@@ -128,7 +128,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
     const drag = pointerDragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     event.preventDefault()
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId)
     pointerDragRef.current = null
     const targetIndex = dropIndexRef.current
     setDraggedIndex(null)
@@ -139,7 +139,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
   const cancelPointerDrag = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = pointerDragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId)
     pointerDragRef.current = null
     setDraggedIndex(null)
     setDropIndex(null)
@@ -155,7 +155,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
   }, [draggedIndex, dropIndex])
 
   const onRow = useCallback((index: number) => ({
-    onDragOver: (event: ReactDragEvent<HTMLTableRowElement>) => {
+    onDragOver: (event: ReactDragEvent<HTMLElement>) => {
       event.preventDefault()
       if (draggedIndexRef.current !== null && dropIndexRef.current !== index) setDropIndex(index)
     },
@@ -172,7 +172,7 @@ export function useTableRowReorder<T extends { id: number }, R = unknown>(option
       setDraggedIndex(index)
       event.dataTransfer.effectAllowed = 'move'
       event.dataTransfer.setData('text/plain', String(index))
-      const row = event.currentTarget.closest('tr')
+      const row = event.currentTarget.closest('[data-row-key], tr')
       if (row && typeof event.dataTransfer.setDragImage === 'function') event.dataTransfer.setDragImage(row, 24, 24)
     },
     onDragEnd: () => {

@@ -423,3 +423,75 @@ it('retries route auth user load failures lightly without reloading the whole se
   expect(listOutbounds).toHaveBeenCalledTimes(1)
   expect(listRules).toHaveBeenCalledTimes(1)
 })
+
+it('renders and supports touch reordering for inbounds, outbounds, and rules on mobile', async () => {
+  const originalWidth = window.innerWidth
+  const originalElementFromPoint = document.elementFromPoint
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 })
+  try {
+    vi.mocked(reorderInbounds).mockResolvedValue({ ok: true })
+    vi.mocked(reorderOutbounds).mockResolvedValue({ ok: true })
+    vi.mocked(reorderRules).mockResolvedValue({ apply_state: 'staged', config_dirty: true })
+    vi.mocked(getServer).mockResolvedValue({
+      server: {
+        id: 1,
+        name: 'Server 1',
+        address: 'example.com',
+        config_mode: 'managed',
+        inbounds: [
+          { id: 101, server_id: 1, tag: 'Snell', type: 'snell', listen_port: 53916, enabled: true, settings: { single_user: true }, remark: '', sort: 0, created_at: '', updated_at: '' },
+          { id: 102, server_id: 1, tag: 'Anytls', type: 'anytls', listen_port: 6443, enabled: true, settings: { multi_user: true }, remark: '', sort: 10, created_at: '', updated_at: '' },
+        ],
+      } as unknown as Server,
+      install_command: '',
+      public_url: '',
+    })
+    vi.mocked(listOutbounds).mockResolvedValue([
+      { id: 201, server_id: 1, tag: 'hk-1', type: 'snell', settings: { server: '1.1.1.1', server_port: 443 }, remark: '', sort: 0 },
+      { id: 202, server_id: 1, tag: 'jp-1', type: 'anytls', settings: { server: '1.1.1.2', server_port: 443 }, remark: '', sort: 10 },
+    ])
+    vi.mocked(listRules).mockResolvedValue([
+      { id: 301, server_id: 1, outbound: 'direct', match: { domain: ['a.example'] }, enabled: true, sort: 0, remark: '' },
+      { id: 302, server_id: 1, outbound: 'hk-1', match: { domain: ['b.example'] }, enabled: true, sort: 10, remark: '' },
+    ])
+
+    const dispatchTouchPointer = (target: HTMLElement, type: string, clientY: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.assign(event, { pointerId: 1, pointerType: 'touch', clientX: 20, clientY })
+      fireEvent(target, event)
+    }
+
+    const dragTouch = (handle: HTMLElement, targetRow: Element) => {
+      document.elementFromPoint = vi.fn(() => targetRow)
+      dispatchTouchPointer(handle, 'pointerdown', 100)
+      dispatchTouchPointer(handle, 'pointermove', 180)
+      dispatchTouchPointer(handle, 'pointerup', 180)
+    }
+
+    const firstView = mount('/admin/servers/1/inbounds')
+    const inboundHandle1 = await screen.findByRole('button', { name: '调整入站 Snell 顺序' })
+    const inboundHandle2 = screen.getByRole('button', { name: '调整入站 Anytls 顺序' })
+    expect(inboundHandle1.closest('table')).toBeNull()
+    dragTouch(inboundHandle1, inboundHandle2.closest('[data-row-key]')!)
+    await waitFor(() => expect(reorderInbounds).toHaveBeenCalledWith(1, [102, 101]))
+    firstView.unmount()
+
+    const secondView = mount('/admin/servers/1/outbounds')
+    const outboundHandle1 = await screen.findByRole('button', { name: '调整出站 hk-1 顺序' })
+    const outboundHandle2 = screen.getByRole('button', { name: '调整出站 jp-1 顺序' })
+    expect(outboundHandle1.closest('table')).toBeNull()
+    dragTouch(outboundHandle1, outboundHandle2.closest('[data-row-key]')!)
+    await waitFor(() => expect(reorderOutbounds).toHaveBeenCalledWith(1, [202, 201]))
+    secondView.unmount()
+
+    mount('/admin/servers/1/rules')
+    const ruleHandle1 = await screen.findByRole('button', { name: '调整第 1 条规则顺序' })
+    const ruleHandle2 = screen.getByRole('button', { name: '调整第 2 条规则顺序' })
+    expect(ruleHandle1.closest('table')).toBeNull()
+    dragTouch(ruleHandle1, ruleHandle2.closest('[data-row-key]')!)
+    await waitFor(() => expect(reorderRules).toHaveBeenCalledWith(1, [302, 301]))
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalWidth })
+    document.elementFromPoint = originalElementFromPoint
+  }
+})

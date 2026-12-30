@@ -1119,9 +1119,17 @@ export default function ServerDetail() {
     </div>
   ) : (
     <div className="ui-card sd-m-list">
-      {inbounds.length === 0 ? <div className="ui-empty">暂无入站</div> : inbounds.map((ib) => (
-        <div key={ib.id} className={`sd-m-row${ib.enabled === false ? ' is-disabled' : ''}`}>
+      {inbounds.length === 0 ? <div className="ui-empty">暂无入站</div> : inbounds.map((ib, index) => (
+        <div
+          key={ib.id}
+          data-row-key={ib.id}
+          {...inboundReorder.onRow(index)}
+          className={cn('sd-m-row', inboundReorder.rowClassName(index, ib.enabled === false ? 'is-disabled' : ''))}
+        >
           <div className="sd-m-head">
+            <button {...inboundReorder.dragHandleProps(index, `调整入站 ${ib.tag} 顺序`, 'table-sort-help')}>
+              <ChevronsUpDown className="size-3.5" />
+            </button>
             <span className="sd-strong">{ib.tag}</span>
             <ProtocolTag type={ib.type} />
             <div className="sd-m-actions">
@@ -1229,12 +1237,20 @@ export default function ServerDetail() {
     </div>
   ) : (
     <div className="ui-card sd-m-list">
-      {outbounds.length === 0 ? <div className="ui-empty">暂无出站</div> : outbounds.map((o) => {
+      {outbounds.length === 0 ? <div className="ui-empty">暂无出站</div> : outbounds.map((o, index) => {
         const t = obTests[o.id]
         const isTesting = testing.has(o.id)
         return (
-          <div key={o.id} className="sd-m-row">
+          <div
+            key={o.id}
+            data-row-key={o.id}
+            {...outboundReorder.onRow(index)}
+            className={cn('sd-m-row', outboundReorder.rowClassName(index))}
+          >
             <div className="sd-m-head">
+              <button {...outboundReorder.dragHandleProps(index, `调整出站 ${o.tag} 顺序`, 'table-sort-help')}>
+                <ChevronsUpDown className="size-3.5" />
+              </button>
               <span className="sd-strong">{o.tag}</span>
               <ProtocolTag type={o.type} />
               <div className="sd-m-actions">
@@ -1414,9 +1430,19 @@ export default function ServerDetail() {
       ) : (
         <div className="ui-card sd-m-list">
           {rules.length === 0 ? <div className="ui-empty">暂无规则</div> : rules.map((r, index) => (
-            <div key={r.id} className={`sd-m-row${r.enabled ? '' : ' is-disabled'}`}>
+            <div
+              key={r.id}
+              data-row-key={r.id}
+              {...ruleReorder.onRow(index)}
+              className={cn('sd-m-row', ruleReorder.rowClassName(index, r.enabled ? '' : 'is-disabled'))}
+            >
               <div className="sd-m-head">
-                <span className="sd-rule-idx">#{index + 1}</span>
+                <span className="sd-rule-order">
+                  <button {...ruleReorder.dragHandleProps(index, `调整第 ${index + 1} 条规则顺序`, 'rule-sort-help')}>
+                    <ChevronsUpDown className="size-3.5" />
+                  </button>
+                  <span className="sd-rule-idx">#{index + 1}</span>
+                </span>
                 {ruleTarget(r)}
                 <div className="sd-m-actions">
                   <Switch
